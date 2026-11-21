@@ -9,7 +9,7 @@
   automatically.
 - **Jump in.** Open any repo in VS Code (Remote - SSH for remote hosts) or a shell.
 - **Own the sessions.** Start, watch, and resume Claude Code, OpenCode, Gemini CLI and Grok Build sessions from
-  one sidebar. *(milestone 2)*
+  one sidebar.
 
 ## Shape
 
@@ -20,13 +20,15 @@
                      WebSocket /ws (JSON-RPC + "snapshot" pushes)
  ┌──────────────────────────────▼─────────────────────────────────┐
  │ apps/hub   Node · node:sqlite (~/.projai/hub.db) · ws          │
- │   Store ─ HostManager ─ RepoStatusTracker ─ actions (code/ssh) │
+ │   Store ─ HostManager ─ RepoStatusTracker ─ SessionManager     │
  └───────┬───────────────────────────────┬────────────────────────┘
    child process stdio             `ssh -T host node .projai/hostd-<hash>.cjs`
  ┌───────▼────────┐              ┌───────▼────────┐
  │ apps/hostd     │              │ apps/hostd     │   one per machine,
  │ (this machine) │              │ (Linux/Windows)│   single bundled file
- └────────────────┘              └────────────────┘
+ └───────┬────────┘              └───────┬────────┘
+     ACP over stdio (JSON-RPC 2.0), one process per session
+   gemini --acp · opencode acp · claude-agent-acp · grok agent stdio
 ```
 
 ### Packages
@@ -58,6 +60,22 @@
 - **Status polling.** `git status` every 30s per connected repo; `git fetch --prune` every 5 minutes (and on
   connect / manual refresh), with `GIT_TERMINAL_PROMPT=0` so fetches never block on credentials. A failed fetch keeps
   the last counts and shows the error.
+- **Agents speak ACP.** Every supported CLI has an Agent Client Protocol mode (verified: `gemini --acp` and
+  `opencode acp` from their `--help`; Zed's `claude-agent-acp` adapter for Claude Code; `grok agent stdio` from
+  T3 Code's Grok provider). hostd implements the client side with a ~150-line JSON-RPC layer and takes only *types*
+  from `@agentclientprotocol/sdk`, so the bundle stays small. projAI advertises no fs/terminal client capabilities,
+  so agents use their own file and shell tools.
+- **Agents run where the code is.** hostd spawns the agent in the repo folder on the repo's machine. Commands come
+  from `packages/contracts/src/agents.ts`; override per machine with `PROJAI_AGENT_<KIND>` (e.g.
+  `PROJAI_AGENT_GEMINI="/opt/gemini/bin/gemini --acp"`, or a JSON array).
+- **Transcripts are event logs.** The hub stores each session as ordered events: our own (`user`, `permission`,
+  `turn_end`, `error`, ...) plus the agent's raw ACP `session/update` payloads, so nothing is lost and newer update
+  kinds don't break anything. Streamed text chunks are merged into one row as they arrive. The pure
+  `reduceTranscript` turns events into display items; the UI loads a transcript when a session is opened and then
+  applies `sessionEvents` pushes (upsert by seq).
+- **Resume via `session/load`.** An agent process lives only as long as its hostd connection (and the hub). When a
+  session is stopped, or after a restart, sending a message relaunches the agent and reloads the agent's own session
+  (replayed history is ignored, since the transcript already has it). Agents without `loadSession` can't resume.
 - **Loopback-only hub.** Binds 127.0.0.1 and rejects WebSocket upgrades from non-local origins. Remote access to the
   hub itself (phone, other laptop) is a later feature and will need real auth.
 
@@ -65,16 +83,19 @@
 
 `Host` (local | ssh target, platform) · `Project` · `Repo` (project, host, native path) ·
 `RepoStatus` (in memory: branch, upstream, ahead, behind, dirty, fetchedAt, fetchError) ·
-`Session` (project, repo, agent, status — table exists, populated in milestone 2).
+`Session` (project, repo, agent, status, ACP session id, canResume) · `session_events` (seq, ts, event JSON).
+
+Session status: `starting → idle ⇄ running ⇄ awaiting-approval`, and `stopped` (no agent process; resumable) or
+`error` (could not start).
 
 ## Roadmap
 
 1. **Milestone 1 (done):** hosts, projects, repos, live git status, open in VS Code / shell, desktop app.
-2. **Agent sessions.** hostd spawns agents next to the repo and relays events. Plan: use the Agent Client Protocol
-   (ACP, JSON-RPC over stdio) as the common interface — Gemini CLI is ACP-native, Grok Build reportedly exposes
-   `grok agent stdio`, Claude Code via an ACP adapter or the Claude Agent SDK directly, OpenCode via its server/SDK
-   or ACP. Verify each before building on it. Chat view with tool calls, diffs and approval prompts.
-3. **Import existing sessions** each CLI already has on disk, so the sidebar shows history, not just new work.
+2. **Milestone 2 (done):** agent sessions over ACP: start, chat with streaming, tool calls with diffs, plans,
+   permission prompts, cancel, end, resume; sessions in the sidebar.
+3. **Import existing sessions** each CLI already has (ACP `session/list` where agents support it), so the sidebar
+   shows history, not just new work. Also: model and mode pickers (`session/set_mode`, config options), full
+   markdown rendering, attachments, agents that keep running when the app closes.
 4. **Embedded terminal** (xterm.js over a hostd PTY: node-pty on Linux, ConPTY on Windows).
 5. **Worktrees per session**, diff review, commit/push/PR.
 6. Remote access to the hub with auth; packaging and auto-update.
@@ -86,3 +107,7 @@
 - Remote hosts need Node.js on the non-interactive `PATH` (nvm users: make sure `ssh host node --version` works).
 - "Open in shell" for Windows remote hosts assumes OpenSSH's default `cmd.exe` shell.
 - SSH hosts have only been exercised through unit tests so far; the build container has no SSH client.
+- Agent processes stop when the hub stops or the SSH link drops; the session is then resumable, not still running.
+- Verified against real CLIs in the build container only up to the model call (no credentials or model network
+  access there): Gemini CLI 0.70 (handshake, then a clear sign-in error), OpenCode 1.19.6 (session created, prompt
+  sent), claude-agent-acp 0.23.1 (session created). Grok Build has not been run.

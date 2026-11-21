@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Host, Platform, Project, Repo, Session } from "@projai/contracts";
+import type { Host, Platform, Project, Repo, Session, SessionEvent, StoredEvent } from "@projai/contracts";
 
 export const LOCAL_HOST_ID = "local";
 
@@ -39,7 +39,22 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS session_events (
+  session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  seq         INTEGER NOT NULL,
+  ts          TEXT NOT NULL,
+  data        TEXT NOT NULL,
+  PRIMARY KEY (session_id, seq)
+);
 `;
+
+/** Columns added after a table first shipped: [table, column, definition]. */
+const ADDED_COLUMNS: [string, string, string][] = [
+  ["sessions", "acp_session_id", "TEXT"],
+  ["sessions", "agent_info", "TEXT"],
+  ["sessions", "can_resume", "INTEGER NOT NULL DEFAULT 0"],
+  ["sessions", "error", "TEXT"],
+];
 
 type Row = Record<string, unknown>;
 const s = (v: unknown) => (v == null ? null : String(v));
@@ -68,9 +83,24 @@ const toSession = (r: Row): Session => ({
   agent: r.agent as Session["agent"],
   title: String(r.title),
   status: r.status as Session["status"],
+  acpSessionId: s(r.acp_session_id),
+  agentInfo: s(r.agent_info),
+  canResume: Number(r.can_resume) === 1,
+  error: s(r.error),
   createdAt: String(r.created_at),
   updatedAt: String(r.updated_at),
 });
+
+export type SessionPatch = Partial<Pick<Session, "title" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "error">>;
+
+const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
+  title: "title",
+  status: "status",
+  acpSessionId: "acp_session_id",
+  agentInfo: "agent_info",
+  canResume: "can_resume",
+  error: "error",
+};
 
 export class Store {
   private db: DatabaseSync;
@@ -80,6 +110,11 @@ export class Store {
     this.db = new DatabaseSync(dbPath);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    this.migrate();
+    // No agent process survives a hub restart.
+    this.db
+      .prepare("UPDATE sessions SET status = 'stopped' WHERE status IN ('starting','idle','running','awaiting-approval')")
+      .run();
     this.db
       .prepare("INSERT OR IGNORE INTO hosts (id, name, kind, ssh_target, platform, created_at) VALUES (?, ?, 'local', NULL, ?, ?)")
       .run(LOCAL_HOST_ID, "This computer", process.platform, new Date().toISOString());
@@ -87,6 +122,13 @@ export class Store {
 
   close() {
     this.db.close();
+  }
+
+  private migrate() {
+    for (const [table, column, def] of ADDED_COLUMNS) {
+      const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+      if (!cols.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
+    }
   }
 
   // hosts
@@ -167,8 +209,65 @@ export class Store {
     this.db.prepare("DELETE FROM repos WHERE id = ?").run(id);
   }
 
-  // sessions (read-only until agents are wired up)
+  // sessions
   listSessions(): Session[] {
-    return (this.db.prepare("SELECT * FROM sessions ORDER BY updated_at DESC").all() as Row[]).map(toSession);
+    return (this.db.prepare("SELECT * FROM sessions ORDER BY created_at DESC").all() as Row[]).map(toSession);
+  }
+  getSession(id: string): Session | undefined {
+    const r = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as Row | undefined;
+    return r ? toSession(r) : undefined;
+  }
+  createSession(input: { projectId: string; repoId: string; agent: Session["agent"]; title: string }): Session {
+    const now = new Date().toISOString();
+    const id = randomUUID();
+    this.db
+      .prepare(
+        "INSERT INTO sessions (id, project_id, repo_id, agent, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'starting', ?, ?)",
+      )
+      .run(id, input.projectId, input.repoId, input.agent, input.title, now, now);
+    return this.getSession(id)!;
+  }
+  updateSession(id: string, patch: SessionPatch): Session | undefined {
+    const sets: string[] = [];
+    const values: (string | number | null)[] = [];
+    for (const [k, v] of Object.entries(patch) as [keyof SessionPatch, unknown][]) {
+      if (v === undefined) continue;
+      sets.push(`${SESSION_COLUMNS[k]} = ?`);
+      values.push(typeof v === "boolean" ? (v ? 1 : 0) : (v as string | null));
+    }
+    if (sets.length) {
+      sets.push("updated_at = ?");
+      values.push(new Date().toISOString(), id);
+      this.db.prepare(`UPDATE sessions SET ${sets.join(", ")} WHERE id = ?`).run(...values);
+    }
+    return this.getSession(id);
+  }
+  removeSession(id: string) {
+    this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+  }
+
+  // session transcript
+  listEvents(sessionId: string): StoredEvent[] {
+    const rows = this.db.prepare("SELECT seq, ts, data FROM session_events WHERE session_id = ? ORDER BY seq").all(sessionId) as Row[];
+    return rows.map((r) => ({ seq: Number(r.seq), ts: String(r.ts), event: JSON.parse(String(r.data)) as SessionEvent }));
+  }
+  lastEvent(sessionId: string): StoredEvent | undefined {
+    const r = this.db
+      .prepare("SELECT seq, ts, data FROM session_events WHERE session_id = ? ORDER BY seq DESC LIMIT 1")
+      .get(sessionId) as Row | undefined;
+    return r ? { seq: Number(r.seq), ts: String(r.ts), event: JSON.parse(String(r.data)) as SessionEvent } : undefined;
+  }
+  appendEvent(sessionId: string, event: SessionEvent): StoredEvent {
+    const ts = new Date().toISOString();
+    const { n } = this.db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM session_events WHERE session_id = ?").get(sessionId) as {
+      n: number;
+    };
+    this.db.prepare("INSERT INTO session_events (session_id, seq, ts, data) VALUES (?, ?, ?, ?)").run(sessionId, n, ts, JSON.stringify(event));
+    return { seq: Number(n), ts, event };
+  }
+  replaceEvent(sessionId: string, stored: StoredEvent) {
+    this.db
+      .prepare("UPDATE session_events SET ts = ?, data = ? WHERE session_id = ? AND seq = ?")
+      .run(stored.ts, JSON.stringify(stored.event), sessionId, stored.seq);
   }
 }

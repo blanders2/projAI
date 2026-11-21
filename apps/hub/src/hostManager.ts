@@ -13,6 +13,13 @@ interface Entry {
   removed: boolean;
 }
 
+export interface HostHooks {
+  /** A notification hostd sent on its own (agent activity). */
+  onNotification?: (hostId: string, method: string, params: unknown) => void;
+  /** The hostd process for a host went away; anything it was running is gone. */
+  onDisconnected?: (hostId: string, reason: string) => void;
+}
+
 /** Keeps one hostd connection per host, reconnecting with backoff. */
 export class HostManager {
   private entries = new Map<string, Entry>();
@@ -22,6 +29,7 @@ export class HostManager {
     private onChange: () => void,
     private onConnected: (hostId: string) => void,
     private log: (hostId: string, msg: string) => void,
+    private hooks: HostHooks = {},
   ) {}
 
   states(): HostState[] {
@@ -70,7 +78,11 @@ export class HostManager {
   private async open(host: Host, e: Entry): Promise<HostdPeer> {
     this.set(e, { state: "connecting", error: null });
     try {
-      const conn = await connectHost(host, (m) => this.log(host.id, m));
+      const conn = await connectHost(
+        host,
+        (m) => this.log(host.id, m),
+        (method, params) => this.hooks.onNotification?.(host.id, method, params),
+      );
       const info = await conn.peer.call("ping", {});
       if (e.removed) {
         conn.close();
@@ -82,6 +94,7 @@ export class HostManager {
       this.set(e, { state: "connected", error: null, hostdVersion: info.version });
       this.log(host.id, `connected: ${info.hostname} (${info.platform}, node ${info.nodeVersion})`);
       void conn.closed.then((why) => {
+        this.hooks.onDisconnected?.(host.id, why);
         if (e.conn !== conn) return;
         e.conn = null;
         if (e.removed) return;

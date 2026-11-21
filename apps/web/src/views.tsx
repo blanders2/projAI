@@ -1,9 +1,11 @@
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { Bot, FolderGit2, Plus, RotateCw, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AddHostDialog, AddRepoDialog } from "./dialogs.tsx";
 import { call, useHub } from "./hub.ts";
 import { AgentWorkbench } from "./plugins.tsx";
+import { AgentBadge, SessionStatusPill } from "./session/meta.tsx";
+import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "./repo.tsx";
 import { attempt, Button, cx, IconButton } from "./ui.tsx";
 
@@ -45,6 +47,7 @@ export function ProjectView() {
   const snapshot = useHub((s) => s.snapshot);
   const navigate = useNavigate();
   const [addRepo, setAddRepo] = useState(false);
+  const [newSession, setNewSession] = useState(false);
   const project = snapshot?.projects.find((p) => p.id === projectId);
   if (!snapshot) return null;
   if (!project) return <div className="p-6 text-muted">Project not found.</div>;
@@ -137,15 +140,45 @@ export function ProjectView() {
           )}
         </Section>
 
-        <Section title={`Sessions · ${sessions.length}`}>
-          <Empty>
-            <Bot className="mb-1 size-4" />
-            Agent sessions (Claude Code, OpenCode, Gemini, Grok) arrive in the next milestone.
-          </Empty>
+        <Section
+          title={`Sessions · ${sessions.length}`}
+          action={
+            <Button disabled={repos.length === 0} onClick={() => setNewSession(true)}>
+              <Plus className="size-3.5" /> New session
+            </Button>
+          }
+        >
+          {sessions.length === 0 ? (
+            <Empty>
+              <Bot className="mb-1 size-4" />
+              {repos.length === 0
+                ? "Add a repository, then start Claude Code, OpenCode, Gemini or Grok in it."
+                : "Start an agent session in one of this project's repositories."}
+            </Empty>
+          ) : (
+            <div className="overflow-hidden rounded-lg border border-line">
+              {sessions.map((s) => (
+                <Link
+                  key={s.id}
+                  to="/sessions/$sessionId"
+                  params={{ sessionId: s.id }}
+                  className="flex items-center gap-3 border-b border-line bg-panel px-3 py-2.5 last:border-b-0 hover:bg-raised"
+                >
+                  <AgentBadge agent={s.agent} />
+                  <span className="min-w-0 flex-1 truncate font-medium">{s.title}</span>
+                  <span className="hidden truncate text-[11.5px] text-faint sm:block">
+                    {repos.find((r) => r.id === s.repoId)?.name} · {timeAgo(s.updatedAt)}
+                  </span>
+                  <SessionStatusPill status={s.status} />
+                </Link>
+              ))}
+            </div>
+          )}
         </Section>
       </div>
       </AgentWorkbench>
       <AddRepoDialog projectId={projectId} open={addRepo} onOpenChange={setAddRepo} />
+      <NewSessionDialog projectId={projectId} open={newSession} onOpenChange={setNewSession} />
     </div>
   );
 }

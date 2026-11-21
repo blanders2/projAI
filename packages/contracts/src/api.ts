@@ -1,5 +1,18 @@
 import { z } from "zod";
-import { DirListing, GitStatus, Host, Platform, Project, Repo, Snapshot } from "./model.ts";
+import {
+  AgentAvailability,
+  AgentKind,
+  DirListing,
+  GitStatus,
+  Host,
+  PermissionOption,
+  Platform,
+  Project,
+  Repo,
+  Session,
+  Snapshot,
+  StoredEvent,
+} from "./model.ts";
 
 /**
  * Method tables. Each entry is { params, result } as zod schemas. The server
@@ -44,12 +57,33 @@ export const HubMethods = {
 
   "actions.openInEditor": { params: z.object({ repoId: z.string() }), result: z.object({ command: z.string() }) },
   "actions.openInShell": { params: z.object({ repoId: z.string() }), result: z.object({ command: z.string() }) },
+
+  /** Which agent CLIs are installed on a host. */
+  "agents.detect": { params: z.object({ hostId: z.string() }), result: z.object({ agents: z.array(AgentAvailability) }) },
+
+  /** Starts the agent on the repo's host and opens an ACP session. Resolves once the session is ready. */
+  "sessions.create": { params: z.object({ repoId: z.string(), agent: AgentKind }), result: Session },
+  /** Sends a message. Returns once accepted; the turn streams in via `sessionEvents`. Resumes a stopped session first. */
+  "sessions.prompt": { params: z.object({ sessionId: z.string(), text: z.string().min(1) }), result: Ok },
+  /** Asks the agent to stop the current turn. */
+  "sessions.cancel": { params: z.object({ sessionId: z.string() }), result: Ok },
+  "sessions.respondPermission": {
+    params: z.object({ sessionId: z.string(), requestId: z.string(), optionId: z.string().nullable() }),
+    result: Ok,
+  },
+  /** Ends the agent process. The transcript is kept; the session can be resumed if the agent supports it. */
+  "sessions.stop": { params: z.object({ sessionId: z.string() }), result: Ok },
+  "sessions.remove": { params: z.object({ sessionId: z.string() }), result: Ok },
+  "sessions.rename": { params: z.object({ sessionId: z.string(), title: z.string().min(1) }), result: Ok },
+  "sessions.transcript": { params: z.object({ sessionId: z.string() }), result: z.object({ events: z.array(StoredEvent) }) },
 } satisfies MethodTable;
 export type HubMethods = typeof HubMethods;
 
 /** Hub -> UI push notifications. */
 export const HubEvents = {
   snapshot: Snapshot,
+  /** New or changed transcript events (upsert by seq: streamed text grows the last event). */
+  sessionEvents: z.object({ sessionId: z.string(), events: z.array(StoredEvent) }),
 } as const;
 export type HubEvents = typeof HubEvents;
 
@@ -70,8 +104,40 @@ export const HostdMethods = {
     result: GitStatus,
   },
   "fs.list": { params: z.object({ path: z.string().nullable() }), result: DirListing },
+
+  "agent.detect": { params: z.object({}), result: z.object({ agents: z.array(AgentAvailability) }) },
+  /**
+   * Launches an agent and creates (or, with loadSessionId, reloads) an ACP session.
+   * `key` is the hub's session id; every later call and notification uses it.
+   */
+  "agent.start": {
+    params: z.object({ key: z.string(), agent: AgentKind, cwd: z.string(), loadSessionId: z.string().nullable() }),
+    result: z.object({ acpSessionId: z.string(), agentInfo: z.string().nullable(), canResume: z.boolean() }),
+  },
+  /** Runs one turn. Resolves when the turn ends (can take many minutes). */
+  "agent.prompt": { params: z.object({ key: z.string(), text: z.string() }), result: z.object({ stopReason: z.string() }) },
+  "agent.cancel": { params: z.object({ key: z.string() }), result: Ok },
+  "agent.permission": {
+    params: z.object({ key: z.string(), requestId: z.string(), optionId: z.string().nullable() }),
+    result: Ok,
+  },
+  "agent.stop": { params: z.object({ key: z.string() }), result: Ok },
 } satisfies MethodTable;
 export type HostdMethods = typeof HostdMethods;
+
+/** hostd -> hub notifications. */
+export const HostdNotifications = {
+  /** A raw ACP session/update payload. `replay` is true while session/load replays history. */
+  "agent.update": z.object({ key: z.string(), update: z.record(z.string(), z.unknown()), replay: z.boolean() }),
+  "agent.permissionRequest": z.object({
+    key: z.string(),
+    requestId: z.string(),
+    toolCall: z.record(z.string(), z.unknown()).nullable(),
+    options: z.array(PermissionOption),
+  }),
+  /** The agent process ended (crash, killed, host shutting down). */
+  "agent.exited": z.object({ key: z.string(), reason: z.string() }),
+} as const;
 
 export type ParamsOf<T extends MethodTable, M extends keyof T> = z.input<T[M]["params"]>;
 export type ResultOf<T extends MethodTable, M extends keyof T> = z.output<T[M]["result"]>;

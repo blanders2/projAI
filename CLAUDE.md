@@ -5,16 +5,18 @@ project. A project groups git repositories that can live on any machine, local o
 and stack follow T3 Code (https://github.com/pingdotgg/t3code), but this is a fresh codebase in **plain
 TypeScript. Do not introduce Effect.**
 
-Read `docs/ARCHITECTURE.md` for the design and roadmap. Current state: milestone 1 is done (hosts, projects,
-repos with live git status, open in VS Code / shell, Electron shell, plugin slots). Agent sessions are milestone 2.
+Read `docs/ARCHITECTURE.md` for the design and roadmap. Current state: milestones 1 and 2 are done: hosts,
+projects, repos with live git status, open in VS Code / shell, Electron shell, plugin slots, and agent sessions
+over ACP (Agent Client Protocol).
 
 ## Layout
 
 ```
 packages/contracts   zod data model, RPC method tables, RPC peer, pure git/VS Code helpers (TS source, no build)
 packages/plugin-api  types for UI plugins (TS source, no build)
-apps/hostd           per-machine daemon, JSON-RPC over stdio, bundled to one file and copied to remote hosts
-apps/hub             server: node:sqlite store, host connections, repo status polling, WebSocket API
+apps/hostd           per-machine daemon, JSON-RPC over stdio, bundled to one file and copied to remote hosts;
+                     runs agent CLIs as ACP clients (src/agents.ts, src/jsonrpc.ts)
+apps/hub             server: node:sqlite store, host connections, repo status polling, SessionManager, WebSocket API
 apps/web             React 19 + Vite + TanStack Router + Tailwind v4 + Base UI + zustand
 apps/desktop         Electron: runs the hub in-process, frameless window (T3-style title bar)
 plugins              UI plugins, one folder each; plugins/index.ts lists the enabled ones
@@ -27,14 +29,24 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
 - `pnpm start:web`: serve the built UI at http://127.0.0.1:4317 instead
 - `pnpm dev`: hub with reload on :4317 plus the Vite UI on :5317
 - `pnpm typecheck`: run before every commit
-- `pnpm test`: vitest; includes an end-to-end test that runs a real hub and hostd against temp git repos
+- `pnpm test`: vitest; end-to-end tests run a real hub and hostd against temp git repos, and drive a scripted ACP
+  agent (`apps/hub/test/fixtures/fake-agent.mjs`, built on the official SDK) through every session feature
+- Try the UI without real agents: start the hub with
+  `PROJAI_AGENT_GEMINI="node $PWD/apps/hub/test/fixtures/fake-agent.mjs"` (absolute: agents start in the repo
+  folder), then pick "Gemini CLI". Prompts: `use tool`,
+  `wait`, `crash`, or anything else.
 
 ## Conventions
 
 - **Contracts first.** Every hub or hostd method is declared in `packages/contracts/src/api.ts` (zod params and
   result) before it is implemented. Servers validate params against the table; clients get types from it.
 - **The hub owns state and the UI renders the snapshot.** Mutations go through hub methods, and the hub pushes a
-  fresh `snapshot` to every client. Don't add client-side caches of server state.
+  fresh `snapshot` to every client. Transcripts are the one exception: they are too big for the snapshot, so the
+  UI loads an open session's events and applies `sessionEvents` pushes (`useTranscript` in `apps/web/src/hub.ts`).
+  Don't add other client-side caches of server state.
+- **Agents: ACP only.** New agents are added in `packages/contracts/src/agents.ts` (command candidates plus an
+  install hint), not with bespoke integrations. Keep raw ACP updates in the transcript and teach `reduceTranscript`
+  new update kinds; unknown kinds must be ignored, not errors.
 - **hostd stays small and dependency-light.** It is uploaded to every remote host. Anything platform-specific
   (Windows paths, `cmd.exe`) is handled there or in contracts helpers, with a test.
 - **Remote hosts are reached with the system `ssh`/`scp`** (`BatchMode=yes`), never an SSH library, so the user's
@@ -68,5 +80,8 @@ Don't build plugins unless asked.**
 ## Working in the cloud container
 
 - There is no `ssh` client here, so SSH hosts can only be tested with unit tests. Say so when reporting.
+- Real agent CLIs can be installed in a scratch folder (`npm i @google/gemini-cli opencode-ai
+  @zed-industries/claude-agent-acp`), but there are no model credentials and model hosts are blocked, so they can be
+  tested only up to the first model call.
 - Electron runs headless with `xvfb-run -a` and needs `--no-sandbox` as root. Playwright's `_electron` can drive
   it, and `import -window root` captures the real window including the native title-bar buttons.

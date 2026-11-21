@@ -1,8 +1,10 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { Bot, ChevronRight, FolderGit2, Plus, Server } from "lucide-react";
+import { ChevronRight, FolderGit2, Plus, Server } from "lucide-react";
 import { useState } from "react";
 import type { Project, Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
+import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
+import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { SidebarPluginSections } from "./plugins.tsx";
 import { useHub } from "./hub.ts";
 import { RepoActions, repoSync, SyncCounts, SyncDot } from "./repo.tsx";
@@ -66,6 +68,7 @@ export function Sidebar() {
 
 function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snapshot }) {
   const [open, setOpen] = useState(true);
+  const [newSession, setNewSession] = useState(false);
   const params = useParams({ strict: false });
   const repos = snapshot.repos.filter((r) => r.projectId === project.id);
   const sessions = snapshot.sessions.filter((s) => s.projectId === project.id);
@@ -89,7 +92,16 @@ function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snaps
         >
           <span className="truncate">{project.name}</span>
         </Link>
+        <IconButton
+          label="New agent session"
+          className="invisible size-5 group-hover:visible"
+          disabled={repos.length === 0}
+          onClick={() => setNewSession(true)}
+        >
+          <Plus />
+        </IconButton>
       </div>
+      <NewSessionDialog projectId={project.id} open={newSession} onOpenChange={setNewSession} />
 
       {open && (
         <div className="ml-3 border-l border-line pl-1.5">
@@ -119,11 +131,19 @@ function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snaps
             );
           })}
 
+          {sessions.length > 0 && <div className="mx-2 my-1 border-t border-line" />}
           {sessions.map((s) => (
-            <div key={s.id} className="flex h-7 items-center gap-2 rounded-md px-2 text-[12.5px] text-muted hover:bg-raised">
-              <Bot className="size-3.5 shrink-0" />
-              <span className="truncate">{s.title}</span>
-            </div>
+            <Link
+              key={s.id}
+              to="/sessions/$sessionId"
+              params={{ sessionId: s.id }}
+              title={`${s.title} — ${snapshot.repos.find((r) => r.id === s.repoId)?.name ?? ""}`}
+              className="flex h-7 items-center gap-2 rounded-md px-2 text-[12.5px] text-muted hover:bg-raised hover:text-fg [&.active]:bg-raised [&.active]:text-fg"
+            >
+              <AgentBadge agent={s.agent} />
+              <span className="min-w-0 flex-1 truncate">{s.title}</span>
+              <SessionStatusIcon status={s.status} />
+            </Link>
           ))}
         </div>
       )}

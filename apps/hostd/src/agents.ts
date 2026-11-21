@@ -1,0 +1,246 @@
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
+import path from "node:path";
+import type {
+  InitializeResponse,
+  LoadSessionRequest,
+  NewSessionRequest,
+  NewSessionResponse,
+  PromptRequest,
+  PromptResponse,
+  RequestPermissionRequest,
+  RequestPermissionResponse,
+  SessionNotification,
+} from "@agentclientprotocol/sdk";
+import { AGENTS, parseCommandOverride, type AgentAvailability, type AgentKind, type PermissionOption } from "@projai/contracts";
+import { JsonRpcConnection, JsonRpcError } from "./jsonrpc.ts";
+
+const ACP_PROTOCOL_VERSION = 1;
+const isWindows = process.platform === "win32";
+
+export interface AgentEvents {
+  update(key: string, update: Record<string, unknown>, replay: boolean): void;
+  permissionRequest(key: string, requestId: string, toolCall: Record<string, unknown> | null, options: PermissionOption[]): void;
+  exited(key: string, reason: string): void;
+}
+
+/** Finds an executable on PATH (with PATHEXT on Windows). */
+export function which(cmd: string): string | null {
+  const exts = isWindows ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";").filter(Boolean) : [""];
+  const isFile = (p: string) => {
+    try {
+      return statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (cmd.includes("/") || cmd.includes("\\")) {
+    for (const e of ["", ...exts]) if (isFile(cmd + e)) return cmd + e;
+    return null;
+  }
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)) {
+    for (const e of exts) {
+      const full = path.join(dir, cmd + e);
+      if (isFile(full)) return full;
+    }
+  }
+  return null;
+}
+
+export function resolveAgentCommand(kind: AgentKind): AgentAvailability {
+  const spec = AGENTS[kind];
+  const override = parseCommandOverride(process.env[`PROJAI_AGENT_${kind.toUpperCase()}`]);
+  if (override) return { kind, available: which(override[0]!) !== null || existsSync(override[0]!), command: override, hint: spec.hint };
+  for (const c of spec.candidates) if (which(c[0]!)) return { kind, available: true, command: c, hint: null };
+  return { kind, available: false, command: spec.candidates[0]!, hint: spec.hint };
+}
+
+export function detectAgents(): AgentAvailability[] {
+  return (Object.keys(AGENTS) as AgentKind[]).map(resolveAgentCommand);
+}
+
+class AgentProcess {
+  readonly conn: JsonRpcConnection;
+  acpSessionId: string | null = null;
+  replaying = false;
+  private permissions = new Map<string, (optionId: string | null) => void>();
+  private nextPermission = 1;
+  private stderrTail = "";
+  private exited = false;
+
+  constructor(
+    readonly key: string,
+    readonly kind: AgentKind,
+    readonly child: ChildProcess,
+    private events: AgentEvents,
+    log: (m: string) => void,
+  ) {
+    this.conn = new JsonRpcConnection(child.stdin!, child.stdout!);
+    this.conn.onNotification = (method, params) => {
+      if (method !== "session/update") return;
+      const n = params as SessionNotification;
+      if (n?.update && typeof n.update === "object") {
+        this.events.update(key, n.update as unknown as Record<string, unknown>, this.replaying);
+      }
+    };
+    this.conn.onRequest = (method, params) => {
+      if (method === "session/request_permission") return this.askPermission(params as RequestPermissionRequest);
+      // We advertise no fs/terminal capabilities, so agents use their own tools.
+      throw new JsonRpcError(-32601, `projAI does not implement ${method}`);
+    };
+    child.stderr!.setEncoding("utf8");
+    child.stderr!.on("data", (chunk: string) => {
+      this.stderrTail = (this.stderrTail + chunk).slice(-4000);
+      for (const line of chunk.split(/\r?\n/)) if (line.trim()) log(`[${kind} ${key.slice(0, 8)}] ${line.trim()}`);
+    });
+    const onExit = (why: string) => {
+      if (this.exited) return;
+      this.exited = true;
+      this.cancelPermissions();
+      this.conn.close(why);
+      this.events.exited(key, why);
+    };
+    child.on("error", (err) => onExit(`could not start ${kind}: ${err.message}`));
+    child.on("exit", (code, signal) => onExit(`${AGENTS[kind].label} exited (${signal ?? `code ${code}`})${this.lastStderr()}`));
+  }
+
+  lastStderr(): string {
+    const lines = this.stderrTail.trim().split(/\r?\n/).filter(Boolean).slice(-3).join(" ");
+    return lines ? `: ${lines.slice(0, 600)}` : "";
+  }
+
+  private askPermission(req: RequestPermissionRequest): Promise<RequestPermissionResponse> {
+    const requestId = String(this.nextPermission++);
+    return new Promise((resolve) => {
+      this.permissions.set(requestId, (optionId) => {
+        this.permissions.delete(requestId);
+        resolve({ outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } });
+      });
+      const options = (req.options ?? []).map((o) => ({ optionId: String(o.optionId), name: String(o.name), kind: String(o.kind) }));
+      this.events.permissionRequest(this.key, requestId, (req.toolCall as unknown as Record<string, unknown>) ?? null, options);
+    });
+  }
+
+  answerPermission(requestId: string, optionId: string | null) {
+    const done = this.permissions.get(requestId);
+    if (!done) throw new Error("That permission request is no longer pending");
+    done(optionId);
+  }
+
+  /** ACP requires pending permission requests to be answered "cancelled" on cancel. */
+  cancelPermissions() {
+    for (const done of [...this.permissions.values()]) done(null);
+  }
+
+  kill() {
+    if (this.exited || this.child.pid === undefined) return;
+    if (isWindows) {
+      // With shell:true the direct child is cmd.exe; take the whole tree down.
+      spawnSync("taskkill", ["/pid", String(this.child.pid), "/T", "/F"], { windowsHide: true });
+    } else this.child.kill("SIGTERM");
+  }
+}
+
+/** Runs agent CLIs in ACP mode, one process per projAI session. */
+export class AgentManager {
+  private agents = new Map<string, AgentProcess>();
+
+  constructor(
+    private events: AgentEvents,
+    private log: (m: string) => void,
+  ) {}
+
+  private get(key: string): AgentProcess {
+    const a = this.agents.get(key);
+    if (!a) throw new Error("The agent for this session is not running");
+    return a;
+  }
+
+  async start(key: string, kind: AgentKind, cwd: string, loadSessionId: string | null) {
+    if (this.agents.has(key)) throw new Error("This session's agent is already running");
+    if (!existsSync(cwd)) throw new Error(`Repository folder not found: ${cwd}`);
+    const resolved = resolveAgentCommand(kind);
+    const spec = AGENTS[kind];
+    if (!resolved.available) throw new Error(`${spec.label} is not installed on this machine. ${spec.hint}`);
+
+    const [cmd, ...args] = resolved.command;
+    const child = spawn(cmd!, args, {
+      cwd,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: process.env,
+      shell: isWindows, // npm-installed CLIs are .cmd shims on Windows
+      windowsHide: true,
+    });
+    const agent = new AgentProcess(key, kind, child, this.events, this.log);
+    this.agents.set(key, agent);
+    child.once("exit", () => this.agents.delete(key));
+    child.once("error", () => this.agents.delete(key));
+
+    try {
+      const init = await agent.conn.request<InitializeResponse>("initialize", {
+        protocolVersion: ACP_PROTOCOL_VERSION,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: { name: "projai", title: "projAI", version: "0.2.0" },
+      });
+      const canResume = init.agentCapabilities?.loadSession === true;
+      const info = init.agentInfo ? [init.agentInfo.name, init.agentInfo.version].filter(Boolean).join(" ") : null;
+
+      let acpSessionId: string;
+      if (loadSessionId) {
+        if (!canResume) throw new Error(`${spec.label} cannot resume earlier sessions (no session/load support)`);
+        agent.replaying = true;
+        try {
+          await agent.conn.request("session/load", { sessionId: loadSessionId, cwd, mcpServers: [] } satisfies LoadSessionRequest);
+        } finally {
+          agent.replaying = false;
+        }
+        acpSessionId = loadSessionId;
+      } else {
+        const res = await agent.conn.request<NewSessionResponse>("session/new", { cwd, mcpServers: [] } satisfies NewSessionRequest);
+        acpSessionId = res.sessionId;
+      }
+      agent.acpSessionId = acpSessionId;
+      return { acpSessionId, agentInfo: info, canResume };
+    } catch (err) {
+      agent.kill();
+      this.agents.delete(key);
+      throw friendlyStartError(err, kind, agent.lastStderr());
+    }
+  }
+
+  async prompt(key: string, text: string): Promise<{ stopReason: string }> {
+    const a = this.get(key);
+    const res = await a.conn.request<PromptResponse>("session/prompt", {
+      sessionId: a.acpSessionId!,
+      prompt: [{ type: "text", text }],
+    } satisfies PromptRequest);
+    return { stopReason: String(res?.stopReason ?? "end_turn") };
+  }
+
+  cancel(key: string) {
+    const a = this.get(key);
+    a.conn.notify("session/cancel", { sessionId: a.acpSessionId });
+    a.cancelPermissions();
+  }
+
+  answerPermission(key: string, requestId: string, optionId: string | null) {
+    this.get(key).answerPermission(requestId, optionId);
+  }
+
+  stop(key: string) {
+    this.agents.get(key)?.kill();
+  }
+
+  stopAll() {
+    for (const a of this.agents.values()) a.kill();
+  }
+}
+
+function friendlyStartError(err: unknown, kind: AgentKind, stderr: string): Error {
+  const spec = AGENTS[kind];
+  if (err instanceof JsonRpcError && (err.code === -32000 || /auth/i.test(err.message))) {
+    return new Error(`${spec.label} needs you to sign in on this machine first (${err.message}). ${spec.hint}`);
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return new Error(`${spec.label} failed to start: ${msg}${stderr && !msg.includes(stderr.slice(2, 40)) ? stderr : ""}`);
+}

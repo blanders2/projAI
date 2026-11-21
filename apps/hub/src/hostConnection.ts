@@ -78,7 +78,11 @@ export interface HostConnection {
 }
 
 /** Starts hostd for a host and returns an RPC peer wired to its stdio. */
-export async function connectHost(host: Host, log: (m: string) => void): Promise<HostConnection> {
+export async function connectHost(
+  host: Host,
+  log: (m: string) => void,
+  onNotification: (method: string, params: unknown) => void = () => {},
+): Promise<HostConnection> {
   const bundle = resolveHostdBundle();
   let child: ChildProcess;
   if (host.kind === "local") {
@@ -101,6 +105,7 @@ export async function connectHost(host: Host, log: (m: string) => void): Promise
       if (!child.stdin?.writable) throw new Error("hostd is not running");
       child.stdin.write(`${JSON.stringify(msg)}\n`);
     },
+    onNotification,
     timeoutMs: 150_000,
   });
 

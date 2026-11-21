@@ -1,9 +1,10 @@
 import os from "node:os";
 import { HostdMethods, RpcPeer, createLineDecoder, type Platform } from "@projai/contracts";
+import { AgentManager, detectAgents } from "./agents.ts";
 import { listDir } from "./fs.ts";
 import { gitStatus } from "./git.ts";
 
-export const HOSTD_VERSION = "0.2.0";
+export const HOSTD_VERSION = "0.3.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -11,8 +12,9 @@ if (process.argv.includes("--version")) {
 }
 
 const log = (...args: unknown[]) => process.stderr.write(`[hostd] ${args.map(String).join(" ")}\n`);
+const ok = { ok: true as const };
 
-const peer = new RpcPeer<Record<never, never>, typeof HostdMethods>({
+const peer: RpcPeer<Record<never, never>, typeof HostdMethods> = new RpcPeer({
   send: (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`),
   localTable: HostdMethods,
   handlers: {
@@ -25,8 +27,26 @@ const peer = new RpcPeer<Record<never, never>, typeof HostdMethods>({
     }),
     "git.status": ({ path, fetch }) => gitStatus(path, fetch),
     "fs.list": ({ path }) => listDir(path),
+
+    "agent.detect": () => ({ agents: detectAgents() }),
+    "agent.start": ({ key, agent, cwd, loadSessionId }) => agents.start(key, agent, cwd, loadSessionId),
+    "agent.prompt": ({ key, text }) => agents.prompt(key, text),
+    "agent.cancel": ({ key }) => (agents.cancel(key), ok),
+    "agent.permission": ({ key, requestId, optionId }) => (agents.answerPermission(key, requestId, optionId), ok),
+    "agent.stop": ({ key }) => (agents.stop(key), ok),
   },
 });
+
+// Agent activity flows to the hub as notifications (see HostdNotifications).
+const agents = new AgentManager(
+  {
+    update: (key, update, replay) => peer.notify("agent.update", { key, update, replay }),
+    permissionRequest: (key, requestId, toolCall, options) =>
+      peer.notify("agent.permissionRequest", { key, requestId, toolCall, options }),
+    exited: (key, reason) => peer.notify("agent.exited", { key, reason }),
+  },
+  (m) => log(m),
+);
 
 process.stdin.setEncoding("utf8");
 process.stdin.on(
@@ -36,6 +56,9 @@ process.stdin.on(
     (line) => log("ignoring non-JSON input:", line.slice(0, 200)),
   ),
 );
-// The hub owns our lifetime: when the pipe (or ssh session) closes, exit.
-process.stdin.on("end", () => process.exit(0));
+// The hub owns our lifetime: when the pipe (or ssh session) closes, stop the agents and exit.
+process.stdin.on("end", () => {
+  agents.stopAll();
+  process.exit(0);
+});
 log(`ready v${HOSTD_VERSION} on ${os.platform()} node ${process.version}`);

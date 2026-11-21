@@ -4,9 +4,10 @@ One place to manage coding-agent sessions (Claude Code, OpenCode, Gemini CLI, Gr
 projects and machines. Projects group repositories that can live on any computer — local, or Linux/Windows over
 SSH — and show whether each checkout is up to date. Layout and stack follow [T3 Code](https://github.com/pingdotgg/t3code).
 
-**Status: milestone 1.** Hosts, projects, repositories with live git status, open in VS Code / shell, desktop app.
-Agent sessions are next — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#roadmap). UI plugins go in
-[plugins/](plugins/README.md) (slots exist, none built yet).
+**Status: milestone 2.** Hosts, projects, repositories with live git status, open in VS Code / shell, desktop app,
+and agent sessions (streaming chat, tool calls with diffs, permission prompts, cancel, resume). See
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#roadmap). UI plugins go in [plugins/](plugins/README.md) (slots exist,
+none built yet).
 
 ## Requirements
 
@@ -15,6 +16,14 @@ Agent sessions are next — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#road
 - For remote hosts: an OpenSSH client locally, key or agent auth to the host (no password prompts), and Node.js
   on the remote `PATH` for non-interactive sessions (`ssh host node --version` must work)
 - For "Open in VS Code" on remote hosts: the `code` CLI and the Remote - SSH extension
+- Agents, installed and signed in on the machine that holds the repo (projAI runs them in ACP mode):
+
+  | Agent | Install | Run as |
+  |---|---|---|
+  | Claude Code | `npm i -g @zed-industries/claude-agent-acp` (falls back to `npx` if missing) | `claude-agent-acp` |
+  | Gemini CLI | `npm i -g @google/gemini-cli`, run `gemini` once to sign in | `gemini --acp` |
+  | OpenCode | `npm i -g opencode-ai`, `opencode auth login` | `opencode acp` |
+  | Grok Build | xAI's Grok Build CLI | `grok agent stdio` |
 
 ## Run it
 
@@ -55,4 +64,5 @@ pnpm test
 | `PROJAI_PORT` | `4317` | Hub HTTP/WebSocket port (binds 127.0.0.1 only) |
 | `PROJAI_EDITOR` | `code` | Editor CLI for "Open in VS Code" |
 | `PROJAI_TERMINAL` | per-OS | Terminal launcher prefix for "Open in shell", e.g. `kitty -e` or `wezterm start --` |
+| `PROJAI_AGENT_<KIND>` | see above | Command for an agent on that machine, e.g. `PROJAI_AGENT_GEMINI="/opt/bin/gemini --acp"` (or a JSON array) |
 | `PROJAI_HUB` | `http://127.0.0.1:4317` | Hub address the Vite dev server proxies to |

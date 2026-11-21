@@ -48,6 +48,10 @@ importers:
       '@projai/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+    devDependencies:
+      '@agentclientprotocol/sdk':
+        specifier: 2.9.1
+        version: 2.9.1(zod@4.6.7)
 
   apps/hub:
     dependencies:
@@ -58,6 +62,9 @@ importers:
         specifier: ^8.23.0
         version: 8.23.0
     devDependencies:
+      '@agentclientprotocol/sdk':
+        specifier: 2.9.1
+        version: 2.9.1(zod@4.6.7)
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.2
@@ -153,6 +160,15 @@ importers:
         version: 19.3.1
 
 packages:
+
+  '@agentclientprotocol/sdk@2.9.1':
+    resolution: {integrity: sha512-8iJdxGa3SunLfzqLLb3RfQFmr4hnmWeAyeAK6MbkJiXJbrRlMRgKsVnDl/7Hu48yu/30gAlytNDzh5W77rv5SA==}
+    peerDependencies:
+      '@modelcontextprotocol/server': ^2.4.0
+      zod: ^3.25.76 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
 
   '@babel/runtime@8.1.3':
     resolution: {integrity: sha512-tno/enifiFAE77kbJadRE5wKfmzxlYvdB5Dj8yqmWoT49mDJE+wvLgvJY/EKt/jQllv369GMxyyJ9tKfTL33Nw==}
@@ -1077,6 +1093,10 @@ packages:
         optional: true
 
 snapshots:
+
+  '@agentclientprotocol/sdk@2.9.1(zod@4.6.7)':
+    dependencies:
+      zod: 4.6.7
 
   '@babel/runtime@8.1.3': {}
 

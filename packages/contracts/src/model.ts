@@ -95,13 +95,21 @@ export const DirListing = z.object({
 });
 export type DirListing = z.infer<typeof DirListing>;
 
-export const AgentKind =z.enum(["claude", "opencode", "gemini", "grok"]);
+export const AgentKind = z.enum(["claude", "opencode", "gemini", "grok"]);
 export type AgentKind = z.infer<typeof AgentKind>;
 
-export const SessionStatus = z.enum(["idle", "running", "awaiting-approval", "error", "stopped"]);
+/**
+ * starting           agent process launching / session being created or resumed
+ * idle               ready for a prompt
+ * running            a turn is in progress
+ * awaiting-approval  the agent is blocked on a permission prompt
+ * stopped            no agent process (stopped by the user, app restarted, host dropped); resumable if canResume
+ * error              could not start; see `error`
+ */
+export const SessionStatus = z.enum(["starting", "idle", "running", "awaiting-approval", "stopped", "error"]);
 export type SessionStatus = z.infer<typeof SessionStatus>;
 
-/** An agent session working out of one repo. Agent wiring lands in milestone 2. */
+/** An agent session working out of one repo. The agent runs on the repo's host. */
 export const Session = z.object({
   id: z.string(),
   projectId: z.string(),
@@ -109,10 +117,58 @@ export const Session = z.object({
   agent: AgentKind,
   title: z.string(),
   status: SessionStatus,
+  /** The agent's own session id (ACP), used to resume. */
+  acpSessionId: z.string().nullable(),
+  /** "gemini-cli 0.70.0", as the agent reported itself. */
+  agentInfo: z.string().nullable(),
+  /** The agent supports session/load, so a stopped session can be continued. */
+  canResume: z.boolean(),
+  error: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
 export type Session = z.infer<typeof Session>;
+
+export const PermissionOption = z.object({
+  optionId: z.string(),
+  name: z.string(),
+  kind: z.string(), // allow_once | allow_always | reject_once | reject_always
+});
+export type PermissionOption = z.infer<typeof PermissionOption>;
+
+/**
+ * What a session's transcript is made of, as stored by the hub.
+ * `update` carries the agent's raw ACP `session/update` payload so nothing is
+ * lost; `reduceTranscript` (transcript.ts) turns events into display items.
+ */
+export const SessionEvent = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("user"), text: z.string() }),
+  z.object({ kind: z.literal("update"), update: z.record(z.string(), z.unknown()) }),
+  z.object({
+    kind: z.literal("permission"),
+    requestId: z.string(),
+    toolCall: z.record(z.string(), z.unknown()).nullable(),
+    options: z.array(PermissionOption),
+  }),
+  z.object({ kind: z.literal("permission_resolved"), requestId: z.string(), optionId: z.string().nullable() }),
+  z.object({ kind: z.literal("turn_end"), stopReason: z.string() }),
+  z.object({ kind: z.literal("error"), message: z.string() }),
+  z.object({ kind: z.literal("notice"), message: z.string() }),
+]);
+export type SessionEvent = z.infer<typeof SessionEvent>;
+
+export const StoredEvent = z.object({ seq: z.number().int(), ts: z.string(), event: SessionEvent });
+export type StoredEvent = z.infer<typeof StoredEvent>;
+
+export const AgentAvailability = z.object({
+  kind: AgentKind,
+  available: z.boolean(),
+  /** The command that will be run, e.g. ["gemini", "--acp"]. */
+  command: z.array(z.string()),
+  /** How to install it when unavailable. */
+  hint: z.string().nullable(),
+});
+export type AgentAvailability = z.infer<typeof AgentAvailability>;
 
 export const Snapshot = z.object({
   hosts: z.array(Host),

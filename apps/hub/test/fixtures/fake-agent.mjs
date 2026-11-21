@@ -1,0 +1,104 @@
+// A scripted ACP agent built on the official SDK's agent side, so tests check
+// projAI against a real protocol implementation. Behavior depends on the prompt:
+//   "use tool"  -> tool call that needs permission, then a diff
+//   "wait"      -> blocks until session/cancel
+//   "crash"     -> exits mid-turn
+//   anything else -> streams "Hello world"
+// Session ids are persisted in $FAKE_AGENT_STATE so session/load works across restarts.
+import fs from "node:fs";
+import { Readable, Writable } from "node:stream";
+import { agent, methods, ndJsonStream } from "@agentclientprotocol/sdk";
+
+const stateFile = process.env.FAKE_AGENT_STATE;
+const load = () => (stateFile && fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : {});
+const save = (s) => stateFile && fs.writeFileSync(stateFile, JSON.stringify(s));
+const cancelled = new Map(); // sessionId -> resolve fn
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const text = (t) => ({ type: "text", text: t });
+
+const app = agent({ name: "fake-agent" })
+  .onRequest(methods.agent.initialize, () => ({
+    protocolVersion: 1,
+    agentCapabilities: { loadSession: true },
+    agentInfo: { name: "fake-agent", version: "1.0.0" },
+    authMethods: [],
+  }))
+  .onRequest(methods.agent.session.new, () => {
+    const s = load();
+    const sessionId = `fake-${Object.keys(s).length + 1}-${process.pid}`;
+    s[sessionId] = { history: [] };
+    save(s);
+    return { sessionId };
+  })
+  .onRequest(methods.agent.session.load, async ({ params, client }) => {
+    const s = load();
+    if (!s[params.sessionId]) throw new Error(`unknown session ${params.sessionId}`);
+    for (const h of s[params.sessionId].history) {
+      await client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "user_message_chunk", content: text(h) },
+      });
+    }
+    return {};
+  })
+  .onNotification(methods.agent.session.cancel, ({ params }) => {
+    cancelled.get(params.sessionId)?.();
+  })
+  .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+    const sessionId = params.sessionId;
+    const prompt = params.prompt.map((b) => b.text ?? "").join("");
+    const s = load();
+    s[sessionId]?.history.push(prompt);
+    save(s);
+    const update = (u) => client.notify(methods.client.session.update, { sessionId, update: u });
+
+    if (prompt === "crash") {
+      await update({ sessionUpdate: "agent_message_chunk", content: text("about to crash") });
+      setTimeout(() => process.exit(3), 20);
+      return new Promise(() => {});
+    }
+
+    if (prompt === "wait") {
+      await update({ sessionUpdate: "agent_message_chunk", content: text("waiting…") });
+      await new Promise((resolve) => cancelled.set(sessionId, resolve));
+      cancelled.delete(sessionId);
+      return { stopReason: "cancelled" };
+    }
+
+    if (prompt === "use tool") {
+      await update({ sessionUpdate: "plan", entries: [{ content: "Edit README", status: "in_progress", priority: "high" }] });
+      await update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Edit README.md", kind: "edit", status: "pending" });
+      const res = await client.request(methods.client.session.requestPermission, {
+        sessionId,
+        toolCall: { toolCallId: "t1", title: "Edit README.md", kind: "edit" },
+        options: [
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "reject", name: "Reject", kind: "reject_once" },
+        ],
+      });
+      if (res.outcome.outcome === "cancelled") return { stopReason: "cancelled" };
+      if (res.outcome.optionId === "allow") {
+        await update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "t1",
+          status: "completed",
+          content: [{ type: "diff", path: "README.md", oldText: "old", newText: "new" }],
+        });
+        await update({ sessionUpdate: "plan", entries: [{ content: "Edit README", status: "completed", priority: "high" }] });
+        await update({ sessionUpdate: "agent_message_chunk", content: text("Edited.") });
+      } else {
+        await update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "failed" });
+        await update({ sessionUpdate: "agent_message_chunk", content: text("Okay, skipped.") });
+      }
+      return { stopReason: "end_turn" };
+    }
+
+    await update({ sessionUpdate: "agent_thought_chunk", content: text("Thinking about it") });
+    for (const chunk of ["Hel", "lo", " wor", "ld"]) {
+      await update({ sessionUpdate: "agent_message_chunk", content: text(chunk) });
+      await sleep(5);
+    }
+    return { stopReason: "end_turn" };
+  });
+
+app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));

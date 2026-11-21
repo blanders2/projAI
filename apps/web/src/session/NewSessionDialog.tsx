@@ -1,0 +1,126 @@
+import { AGENT_KINDS, AGENTS, type AgentAvailability, type AgentKind } from "@projai/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { Loader2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { call, useHub } from "../hub.ts";
+import { hostLabel } from "../repo.tsx";
+import { cx, Field, FormDialog } from "../ui.tsx";
+import { AgentBadge } from "./meta.tsx";
+
+/** Pick a repo and an agent; the agent starts on the repo's machine. */
+export function NewSessionDialog({
+  projectId,
+  open,
+  onOpenChange,
+  initialRepoId,
+}: {
+  projectId: string;
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  initialRepoId?: string;
+}) {
+  const snapshot = useHub((s) => s.snapshot);
+  const repos = snapshot?.repos.filter((r) => r.projectId === projectId) ?? [];
+  const [repoId, setRepoId] = useState(initialRepoId ?? "");
+  const [agent, setAgent] = useState<AgentKind | null>(null);
+  const [avail, setAvail] = useState<AgentAvailability[] | null>(null);
+  const [detectError, setDetectError] = useState<string | null>(null);
+  const navigate = useNavigate();
+
+  const repo = repos.find((r) => r.id === repoId) ?? repos[0];
+  const host = snapshot?.hosts.find((h) => h.id === repo?.hostId);
+
+  useEffect(() => {
+    if (open) setRepoId(initialRepoId ?? repos[0]?.id ?? "");
+  }, [open, initialRepoId]);
+
+  // Ask the repo's machine which agents it has.
+  useEffect(() => {
+    if (!open || !repo) return;
+    let alive = true;
+    setAvail(null);
+    setDetectError(null);
+    call("agents.detect", { hostId: repo.hostId })
+      .then((r) => {
+        if (!alive) return;
+        setAvail(r.agents);
+        setAgent((cur) => (cur && r.agents.find((a) => a.kind === cur)?.available ? cur : (r.agents.find((a) => a.available)?.kind ?? null)));
+      })
+      .catch((err: Error) => alive && setDetectError(err.message));
+    return () => {
+      alive = false;
+    };
+  }, [open, repo?.hostId]);
+
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="New agent session"
+      description="The agent runs on the machine that holds the repository, working in that folder."
+      submitLabel="Start session"
+      onSubmit={async () => {
+        if (!repo) throw new Error("Add a repository to this project first.");
+        if (!agent) throw new Error("Pick an agent.");
+        const s = await call("sessions.create", { repoId: repo.id, agent });
+        await navigate({ to: "/sessions/$sessionId", params: { sessionId: s.id } });
+      }}
+    >
+      <Field label="Repository">
+        <select
+          value={repo?.id ?? ""}
+          onChange={(e) => setRepoId(e.target.value)}
+          className="h-8 w-full rounded-md border border-line bg-bg px-2 text-[13px] text-fg outline-none focus:border-accent"
+        >
+          {repos.length === 0 && <option value="">No repositories in this project</option>}
+          {repos.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name} — {hostLabel(snapshot?.hosts.find((h) => h.id === r.hostId))}
+            </option>
+          ))}
+        </select>
+      </Field>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[12px] font-medium text-muted">Agent on {hostLabel(host)}</span>
+        {detectError && <p className="text-[12px] text-bad">{detectError}</p>}
+        {!avail && !detectError && (
+          <p className="flex items-center gap-2 text-[12px] text-faint">
+            <Loader2 className="size-3.5 animate-spin" /> Checking installed agents…
+          </p>
+        )}
+        {avail && (
+          <div className="grid grid-cols-2 gap-2">
+            {AGENT_KINDS.map((kind) => {
+              const a = avail.find((x) => x.kind === kind);
+              const ok = a?.available ?? false;
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  disabled={!ok}
+                  onClick={() => setAgent(kind)}
+                  title={ok ? a?.command.join(" ") : (a?.hint ?? undefined)}
+                  className={cx(
+                    "flex flex-col items-start gap-1 rounded-lg border px-3 py-2 text-left transition-colors",
+                    agent === kind ? "border-accent bg-accent/10" : "border-line bg-bg hover:border-faint",
+                    !ok && "cursor-not-allowed opacity-50 hover:border-line",
+                  )}
+                >
+                  <span className="flex items-center gap-2 font-medium">
+                    <AgentBadge agent={kind} />
+                    {AGENTS[kind].label}
+                  </span>
+                  <span className="line-clamp-2 text-[11px] text-faint">{ok ? a?.command.join(" ") : "Not installed"}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {avail && agent === null && (
+          <p className="text-[11.5px] text-faint">No supported agent found on this machine. Hover one for install instructions.</p>
+        )}
+      </div>
+    </FormDialog>
+  );
+}

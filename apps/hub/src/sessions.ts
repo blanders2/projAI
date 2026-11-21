@@ -1,0 +1,250 @@
+import {
+  AGENTS,
+  HostdNotifications,
+  canCoalesce,
+  coalesce,
+  type AgentKind,
+  type Session,
+  type SessionEvent,
+  type StoredEvent,
+} from "@projai/contracts";
+import type { HostManager } from "./hostManager.ts";
+import type { SessionPatch, Store } from "./store.ts";
+
+const START_TIMEOUT_MS = 3 * 60_000; // npx-based adapters can download on first run
+const PUSH_DEBOUNCE_MS = 30;
+
+/**
+ * Owns agent sessions: starts agents on the repo's host through hostd,
+ * records everything they say as transcript events, and pushes changes to
+ * the UI. A session's agent is "live" while its hostd process runs it.
+ */
+export class SessionManager {
+  /** sessionId -> hostId, for sessions whose agent process is running. */
+  private live = new Map<string, string>();
+  /** Sessions being stopped on purpose, so their exit is not reported as a crash. */
+  private stopping = new Set<string>();
+  private lastEvent = new Map<string, StoredEvent>();
+  private outbox = new Map<string, Map<number, StoredEvent>>();
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    private store: Store,
+    private hosts: HostManager,
+    private changed: () => void,
+    private pushEvents: (sessionId: string, events: StoredEvent[]) => void,
+    private log: (msg: string) => void,
+  ) {}
+
+  // ---- commands from the UI -------------------------------------------------
+
+  async create(repoId: string, agent: AgentKind): Promise<Session> {
+    const repo = this.store.getRepo(repoId);
+    if (!repo) throw new Error("No such repo");
+    const session = this.store.createSession({
+      projectId: repo.projectId,
+      repoId,
+      agent,
+      title: `New ${AGENTS[agent].label} session`,
+    });
+    this.changed();
+    await this.startAgent(session, null);
+    return this.store.getSession(session.id)!;
+  }
+
+  async prompt(sessionId: string, text: string): Promise<void> {
+    let session = this.require(sessionId);
+    if (session.status === "running" || session.status === "awaiting-approval" || session.status === "starting") {
+      throw new Error("The agent is still working. Wait for it to finish, or press Stop.");
+    }
+    if (!this.live.has(sessionId)) {
+      if (!session.acpSessionId || !session.canResume) {
+        throw new Error(`This ${AGENTS[session.agent].label} session cannot be resumed. Start a new session.`);
+      }
+      await this.startAgent(session, session.acpSessionId);
+      session = this.require(sessionId);
+      if (session.status !== "idle") throw new Error(session.error ?? "Could not resume the session");
+    }
+
+    if (this.store.listEvents(sessionId).every((e) => e.event.kind !== "user")) {
+      this.update(sessionId, { title: titleFrom(text) });
+    }
+    this.record(sessionId, { kind: "user", text });
+    this.update(sessionId, { status: "running", error: null });
+
+    const hostId = this.live.get(sessionId)!;
+    void this.hosts
+      .peer(hostId)
+      .then((peer) => peer.call("agent.prompt", { key: sessionId, text }, { timeoutMs: 0 }))
+      .then(({ stopReason }) => {
+        this.record(sessionId, { kind: "turn_end", stopReason });
+        if (this.live.has(sessionId)) this.update(sessionId, { status: "idle" });
+      })
+      .catch((err: unknown) => {
+        // If the agent died, onExited already recorded why.
+        if (!this.live.has(sessionId)) return;
+        this.record(sessionId, { kind: "error", message: errorText(err) });
+        this.update(sessionId, { status: "idle" });
+      });
+  }
+
+  async cancel(sessionId: string) {
+    const hostId = this.live.get(sessionId);
+    if (!hostId) return;
+    await (await this.hosts.peer(hostId)).call("agent.cancel", { key: sessionId });
+    this.resolveOpenPermissions(sessionId);
+  }
+
+  async respondPermission(sessionId: string, requestId: string, optionId: string | null) {
+    const hostId = this.live.get(sessionId);
+    if (!hostId) throw new Error("The agent for this session is no longer running");
+    await (await this.hosts.peer(hostId)).call("agent.permission", { key: sessionId, requestId, optionId });
+    this.record(sessionId, { kind: "permission_resolved", requestId, optionId });
+    if (this.require(sessionId).status === "awaiting-approval") this.update(sessionId, { status: "running" });
+  }
+
+  async stop(sessionId: string) {
+    const hostId = this.live.get(sessionId);
+    this.resolveOpenPermissions(sessionId);
+    if (hostId) {
+      this.stopping.add(sessionId);
+      this.live.delete(sessionId);
+      await (await this.hosts.peer(hostId)).call("agent.stop", { key: sessionId }).catch(() => {});
+    }
+    this.update(sessionId, { status: "stopped" });
+  }
+
+  async remove(sessionId: string) {
+    await this.stop(sessionId).catch(() => {});
+    this.store.removeSession(sessionId);
+    this.lastEvent.delete(sessionId);
+    this.changed();
+  }
+
+  rename(sessionId: string, title: string) {
+    this.require(sessionId);
+    this.update(sessionId, { title: title.trim() });
+  }
+
+  transcript(sessionId: string): StoredEvent[] {
+    this.require(sessionId);
+    return this.store.listEvents(sessionId);
+  }
+
+  // ---- notifications from hostd ----------------------------------------------
+
+  onHostNotification(hostId: string, method: string, params: unknown) {
+    if (method === "agent.update") {
+      const p = HostdNotifications["agent.update"].safeParse(params);
+      if (!p.success || p.data.replay || this.live.get(p.data.key) !== hostId) return;
+      const { key, update } = p.data;
+      if (update.sessionUpdate === "session_info_update" && typeof update.title === "string" && update.title.trim()) {
+        this.update(key, { title: update.title.trim() });
+      }
+      this.record(key, { kind: "update", update });
+    } else if (method === "agent.permissionRequest") {
+      const p = HostdNotifications["agent.permissionRequest"].safeParse(params);
+      if (!p.success || !this.store.getSession(p.data.key)) return;
+      const { key, requestId, toolCall, options } = p.data;
+      this.record(key, { kind: "permission", requestId, toolCall, options });
+      this.update(key, { status: "awaiting-approval" });
+    } else if (method === "agent.exited") {
+      const p = HostdNotifications["agent.exited"].safeParse(params);
+      if (p.success) this.onExited(p.data.key, p.data.reason);
+    }
+  }
+
+  /** The hostd connection to a host dropped: every agent it ran is gone. */
+  onHostDisconnected(hostId: string, reason: string) {
+    for (const [sessionId, h] of [...this.live]) {
+      if (h === hostId) this.onExited(sessionId, `Lost connection to the host (${reason})`);
+    }
+  }
+
+  // ---- internals ---------------------------------------------------------------
+
+  private onExited(sessionId: string, reason: string) {
+    const wasLive = this.live.delete(sessionId);
+    const deliberate = this.stopping.delete(sessionId);
+    if (!this.store.getSession(sessionId)) return;
+    this.resolveOpenPermissions(sessionId);
+    if (wasLive && !deliberate) this.record(sessionId, { kind: "error", message: reason });
+    this.update(sessionId, { status: "stopped" });
+  }
+
+  private async startAgent(session: Session, loadSessionId: string | null) {
+    const repo = this.store.getRepo(session.repoId);
+    if (!repo) throw new Error("This session's repo was removed");
+    this.update(session.id, { status: "starting", error: null });
+    try {
+      const peer = await this.hosts.peer(repo.hostId);
+      const res = await peer.call(
+        "agent.start",
+        { key: session.id, agent: session.agent, cwd: repo.path, loadSessionId },
+        { timeoutMs: START_TIMEOUT_MS },
+      );
+      this.live.set(session.id, repo.hostId);
+      this.update(session.id, { status: "idle", acpSessionId: res.acpSessionId, agentInfo: res.agentInfo, canResume: res.canResume });
+      if (loadSessionId) this.record(session.id, { kind: "notice", message: "Resumed the session" });
+      this.log(`[session ${session.id.slice(0, 8)}] ${loadSessionId ? "resumed" : "started"} ${res.agentInfo ?? session.agent}`);
+    } catch (err) {
+      const message = errorText(err);
+      this.record(session.id, { kind: "error", message });
+      this.update(session.id, { status: loadSessionId ? "stopped" : "error", error: message });
+    }
+  }
+
+  private resolveOpenPermissions(sessionId: string) {
+    const open = new Set<string>();
+    for (const { event } of this.store.listEvents(sessionId)) {
+      if (event.kind === "permission") open.add(event.requestId);
+      if (event.kind === "permission_resolved") open.delete(event.requestId);
+    }
+    for (const requestId of open) this.record(sessionId, { kind: "permission_resolved", requestId, optionId: null });
+  }
+
+  /** Appends an event, merging streamed text into the previous event when possible. */
+  private record(sessionId: string, event: SessionEvent) {
+    const prev = this.lastEvent.get(sessionId) ?? this.store.lastEvent(sessionId);
+    let stored: StoredEvent;
+    if (prev && canCoalesce(prev.event, event)) {
+      stored = { seq: prev.seq, ts: new Date().toISOString(), event: coalesce(prev.event, event) };
+      this.store.replaceEvent(sessionId, stored);
+    } else {
+      stored = this.store.appendEvent(sessionId, event);
+    }
+    this.lastEvent.set(sessionId, stored);
+    this.queuePush(sessionId, stored);
+  }
+
+  private queuePush(sessionId: string, stored: StoredEvent) {
+    let box = this.outbox.get(sessionId);
+    if (!box) this.outbox.set(sessionId, (box = new Map()));
+    box.set(stored.seq, stored);
+    this.flushTimer ??= setTimeout(() => {
+      this.flushTimer = null;
+      for (const [id, events] of this.outbox) this.pushEvents(id, [...events.values()]);
+      this.outbox.clear();
+    }, PUSH_DEBOUNCE_MS);
+  }
+
+  private update(sessionId: string, patch: SessionPatch) {
+    this.store.updateSession(sessionId, patch);
+    this.changed();
+  }
+
+  private require(sessionId: string): Session {
+    const s = this.store.getSession(sessionId);
+    if (!s) throw new Error("No such session");
+    return s;
+  }
+}
+
+function titleFrom(text: string): string {
+  const line = text.trim().split(/\r?\n/)[0] ?? "";
+  return line.length > 60 ? `${line.slice(0, 57)}…` : line || "Untitled session";
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}

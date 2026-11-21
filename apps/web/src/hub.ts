@@ -1,10 +1,13 @@
+import { useEffect } from "react";
 import { create } from "zustand";
 import {
+  HubEvents,
   RpcPeer,
   Snapshot,
   type HubMethods,
   type ParamsOf,
   type ResultOf,
+  type StoredEvent,
   type WireMessage,
 } from "@projai/contracts";
 
@@ -30,6 +33,9 @@ const peer = new RpcPeer<typeof HubMethods>({
       const parsed = Snapshot.safeParse(params);
       if (parsed.success) useHub.setState({ snapshot: parsed.data });
       else console.error("Bad snapshot from hub", parsed.error);
+    } else if (method === "sessionEvents") {
+      const parsed = HubEvents.sessionEvents.safeParse(params);
+      if (parsed.success) mergeEvents(parsed.data.sessionId, parsed.data.events);
     }
   },
   timeoutMs: 180_000,
@@ -67,4 +73,49 @@ export function connectHub() {
 
 export function call<M extends keyof HubMethods & string>(method: M, params: ParamsOf<HubMethods, M>): Promise<ResultOf<HubMethods, M>> {
   return peer.call(method, params);
+}
+
+// ---- session transcripts --------------------------------------------------
+// The open session's events, loaded on demand and kept current by the hub's
+// `sessionEvents` pushes (which upsert by seq, as streamed text grows).
+
+interface TranscriptState {
+  /** sessionId -> events sorted by seq. Only sessions that have been opened are tracked. */
+  events: Record<string, StoredEvent[]>;
+}
+export const useTranscripts = create<TranscriptState>(() => ({ events: {} }));
+
+/**
+ * Upserts events by seq, keeping the newest version of each (streamed text
+ * re-stamps its event), so a push and a full load can arrive in any order.
+ */
+function mergeEvents(sessionId: string, incoming: StoredEvent[], track = false) {
+  useTranscripts.setState((s) => {
+    const current = s.events[sessionId];
+    if (!current && !track) return s; // not open; it loads fully when opened
+    const bySeq = new Map((current ?? []).map((e) => [e.seq, e]));
+    for (const e of incoming) {
+      const have = bySeq.get(e.seq);
+      if (!have || e.ts >= have.ts) bySeq.set(e.seq, e);
+    }
+    return { events: { ...s.events, [sessionId]: [...bySeq.values()].sort((a, b) => a.seq - b.seq) } };
+  });
+}
+
+/** Loads a session's transcript and keeps it live; reloads after reconnecting. */
+export function useTranscript(sessionId: string): StoredEvent[] | null {
+  const conn = useHub((s) => s.conn);
+  const events = useTranscripts((s) => s.events[sessionId]);
+  useEffect(() => {
+    if (conn !== "open") return;
+    let alive = true;
+    mergeEvents(sessionId, [], true); // start tracking pushes before the load returns
+    call("sessions.transcript", { sessionId })
+      .then((r) => alive && mergeEvents(sessionId, r.events, true))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [sessionId, conn]);
+  return events ?? null;
 }

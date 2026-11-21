@@ -10,5 +10,8 @@
   },
   "dependencies": {
     "@projai/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@agentclientprotocol/sdk": "2.9.1"
   }
 }

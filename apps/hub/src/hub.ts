@@ -8,6 +8,7 @@ import { openInEditor, openInShell } from "./actions.ts";
 import { besideThisFile } from "./hostConnection.ts";
 import { HostManager } from "./hostManager.ts";
 import { DEFAULT_INTERVALS, RepoStatusTracker, type PollIntervals } from "./repoStatus.ts";
+import { SessionManager } from "./sessions.ts";
 import { Store } from "./store.ts";
 
 export interface HubOptions {
@@ -89,8 +90,25 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     changed,
     (hostId) => statuses.refreshHost(hostId, true),
     (hostId, msg) => log(`[${store.getHost(hostId)?.name ?? hostId}] ${msg}`),
+    {
+      onNotification: (hostId, method, params) => sessions.onHostNotification(hostId, method, params),
+      onDisconnected: (hostId, reason) => sessions.onHostDisconnected(hostId, reason),
+    },
   );
   const statuses: RepoStatusTracker = new RepoStatusTracker(store, hosts, changed, opts.intervals ?? DEFAULT_INTERVALS);
+  const sessions: SessionManager = new SessionManager(
+    store,
+    hosts,
+    changed,
+    (sessionId, events) => {
+      for (const c of clients) c.notify("sessionEvents", { sessionId, events });
+    },
+    log,
+  );
+  /** Stops the agents of sessions that are about to disappear with their repo or project. */
+  const stopSessionsWhere = async (match: (s: { repoId: string; projectId: string }) => boolean) => {
+    await Promise.all(store.listSessions().filter(match).map((s) => sessions.stop(s.id).catch(() => {})));
+  };
 
   const repoAndHost = (repoId: string) => {
     const repo = store.getRepo(repoId);
@@ -132,7 +150,8 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       changed();
       return p;
     },
-    "projects.remove": ({ projectId }) => {
+    "projects.remove": async ({ projectId }) => {
+      await stopSessionsWhere((s) => s.projectId === projectId);
       for (const r of store.listRepos()) if (r.projectId === projectId) statuses.forget(r.id);
       store.removeProject(projectId);
       changed();
@@ -155,7 +174,8 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       void statuses.refresh(repo.id, true);
       return repo;
     },
-    "repos.remove": ({ repoId }) => {
+    "repos.remove": async ({ repoId }) => {
+      await stopSessionsWhere((s) => s.repoId === repoId);
       store.removeRepo(repoId);
       statuses.forget(repoId);
       changed();
@@ -165,6 +185,33 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       await statuses.refresh(repoId, fetch);
       return { ok: true as const };
     },
+    "agents.detect": async ({ hostId }) => (await hosts.peer(hostId)).call("agent.detect", {}),
+    "sessions.create": ({ repoId, agent }) => sessions.create(repoId, agent),
+    "sessions.prompt": async ({ sessionId, text }) => {
+      await sessions.prompt(sessionId, text);
+      return { ok: true as const };
+    },
+    "sessions.cancel": async ({ sessionId }) => {
+      await sessions.cancel(sessionId);
+      return { ok: true as const };
+    },
+    "sessions.respondPermission": async ({ sessionId, requestId, optionId }) => {
+      await sessions.respondPermission(sessionId, requestId, optionId);
+      return { ok: true as const };
+    },
+    "sessions.stop": async ({ sessionId }) => {
+      await sessions.stop(sessionId);
+      return { ok: true as const };
+    },
+    "sessions.remove": async ({ sessionId }) => {
+      await sessions.remove(sessionId);
+      return { ok: true as const };
+    },
+    "sessions.rename": ({ sessionId, title }) => {
+      sessions.rename(sessionId, title);
+      return { ok: true as const };
+    },
+    "sessions.transcript": ({ sessionId }) => ({ events: sessions.transcript(sessionId) }),
     "actions.openInEditor": async ({ repoId }) => {
       const { repo, host } = repoAndHost(repoId);
       return { command: await openInEditor(repo, host) };

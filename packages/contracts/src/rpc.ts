@@ -41,10 +41,15 @@ export class RpcPeer<Remote extends MethodTable, Local extends MethodTable = Rec
 
   constructor(private readonly opts: RpcPeerOptions<Local>) {}
 
-  call<M extends keyof Remote & string>(method: M, params: ParamsOf<Remote, M>): Promise<ResultOf<Remote, M>> {
+  /** `timeoutMs: 0` waits forever (e.g. an agent turn). */
+  call<M extends keyof Remote & string>(
+    method: M,
+    params: ParamsOf<Remote, M>,
+    options: { timeoutMs?: number } = {},
+  ): Promise<ResultOf<Remote, M>> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      const timeoutMs = this.opts.timeoutMs ?? 60_000;
+      const timeoutMs = options.timeoutMs ?? this.opts.timeoutMs ?? 60_000;
       const timer =
         timeoutMs > 0
           ? setTimeout(() => {
