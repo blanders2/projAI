@@ -3,6 +3,7 @@ import { Bot, ChevronRight, FolderGit2, Plus, Server } from "lucide-react";
 import { useState } from "react";
 import type { Project, Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
+import { SidebarPluginSections } from "./plugins.tsx";
 import { useHub } from "./hub.ts";
 import { RepoActions, repoSync, SyncCounts, SyncDot } from "./repo.tsx";
 import { cx, IconButton } from "./ui.tsx";
@@ -11,6 +12,7 @@ export function Sidebar() {
   const snapshot = useHub((s) => s.snapshot);
   const conn = useHub((s) => s.conn);
   const [newProject, setNewProject] = useState(false);
+  const params = useParams({ strict: false });
 
   const connected = snapshot?.hostStates.filter((h) => h.state === "connected").length ?? 0;
   const total = snapshot?.hosts.length ?? 0;
@@ -42,6 +44,8 @@ export function Sidebar() {
         )}
         {snapshot?.projects.map((p) => <ProjectGroup key={p.id} project={p} snapshot={snapshot} />)}
       </nav>
+
+      <SidebarPluginSections scope={{ project: snapshot?.projects.find((p) => p.id === params.projectId) ?? null, repo: null, session: null }} />
 
       <div className="border-t border-line p-1.5">
         <Link

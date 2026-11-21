@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Plugins live outside this app; scan them for class names too. */
+@source "../../../plugins";
 
 /* Dark-first neutral palette, close in spirit to T3 Code's look. */
 @theme {

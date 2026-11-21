@@ -5,7 +5,8 @@ projects and machines. Projects group repositories that can live on any computer
 SSH — and show whether each checkout is up to date. Layout and stack follow [T3 Code](https://github.com/pingdotgg/t3code).
 
 **Status: milestone 1.** Hosts, projects, repositories with live git status, open in VS Code / shell, desktop app.
-Agent sessions are next — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#roadmap).
+Agent sessions are next — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#roadmap). UI plugins go in
+[plugins/](plugins/README.md) (slots exist, none built yet).
 
 ## Requirements
 

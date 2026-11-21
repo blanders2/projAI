@@ -37,7 +37,9 @@
 | `apps/hostd` | Per-machine daemon. Newline-delimited JSON-RPC on stdin/stdout, logs on stderr, exits when stdin closes. Bundled with esbuild into one `hostd.cjs` (Node 20+) so the hub can copy it anywhere. |
 | `apps/hub` | The brain. Owns the SQLite store, keeps one hostd connection per host (reconnects with backoff), polls repo status, runs open-in actions, serves the built UI and the WebSocket API. |
 | `apps/web` | The UI. Subscribes to the hub's snapshot and renders the T3-style sidebar (projects → repos → sessions) and views. |
-| `apps/desktop` | Electron shell. Runs the hub in-process on a random loopback port and loads the UI from it. |
+| `apps/desktop` | Electron shell. Runs the hub in-process on a random loopback port and loads the UI from it. Frameless, T3-style: no menu row, native window buttons drawn over the app's top bar. |
+| `packages/plugin-api` | Types for UI plugins: slots, contributions, the host API given to plugin components. |
+| `plugins/` | UI plugins, one folder each, enabled via `plugins/index.ts` (none yet). See `plugins/README.md`. |
 
 ### Decisions
 
@@ -76,6 +78,8 @@
 4. **Embedded terminal** (xterm.js over a hostd PTY: node-pty on Linux, ConPTY on Windows).
 5. **Worktrees per session**, diff review, commit/push/PR.
 6. Remote access to the hub with auth; packaging and auto-update.
+7. Plugins: the slots exist (`sidebar`, `agent.left`, `agent.right`) with no plugins built. Later: settings,
+   enable/disable in the UI, hub- and hostd-side hooks.
 
 ## Known limitations
 

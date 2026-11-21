@@ -3,6 +3,7 @@ import { Bot, FolderGit2, Plus, RotateCw, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AddHostDialog, AddRepoDialog } from "./dialogs.tsx";
 import { call, useHub } from "./hub.ts";
+import { AgentWorkbench } from "./plugins.tsx";
 import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "./repo.tsx";
 import { attempt, Button, cx, IconButton } from "./ui.tsx";
 
@@ -75,7 +76,9 @@ export function ProjectView() {
         </Button>
       </Header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">
+      {/* Stand-in for the agent window until sessions land; plugins can add panels either side. */}
+      <AgentWorkbench scope={{ project, repo: null, session: null }}>
+      <div className="p-5">
         <Section
           title={`Repositories · ${repos.length}`}
           action={
@@ -141,6 +144,7 @@ export function ProjectView() {
           </Empty>
         </Section>
       </div>
+      </AgentWorkbench>
       <AddRepoDialog projectId={projectId} open={addRepo} onOpenChange={setAddRepo} />
     </div>
   );

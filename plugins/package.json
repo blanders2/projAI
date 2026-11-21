@@ -1,0 +1,25 @@
+{
+  "name": "@projai/plugins",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Built-in plugins. Each folder is one plugin; index.ts lists the enabled ones.",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@projai/contracts": "workspace:*",
+    "@projai/plugin-api": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "lucide-react": "^1.77.0",
+    "react": "^19.3.1"
+  }
+}

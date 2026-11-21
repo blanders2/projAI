@@ -1,0 +1,72 @@
+# projAI
+
+Desktop app for managing coding-agent sessions (Claude Code, OpenCode, Gemini CLI, Grok Build) organized by
+project. A project groups git repositories that can live on any machine, local or Linux/Windows over SSH. Layout
+and stack follow T3 Code (https://github.com/pingdotgg/t3code), but this is a fresh codebase in **plain
+TypeScript. Do not introduce Effect.**
+
+Read `docs/ARCHITECTURE.md` for the design and roadmap. Current state: milestone 1 is done (hosts, projects,
+repos with live git status, open in VS Code / shell, Electron shell, plugin slots). Agent sessions are milestone 2.
+
+## Layout
+
+```
+packages/contracts   zod data model, RPC method tables, RPC peer, pure git/VS Code helpers (TS source, no build)
+packages/plugin-api  types for UI plugins (TS source, no build)
+apps/hostd           per-machine daemon, JSON-RPC over stdio, bundled to one file and copied to remote hosts
+apps/hub             server: node:sqlite store, host connections, repo status polling, WebSocket API
+apps/web             React 19 + Vite + TanStack Router + Tailwind v4 + Base UI + zustand
+apps/desktop         Electron: runs the hub in-process, frameless window (T3-style title bar)
+plugins              UI plugins, one folder each; plugins/index.ts lists the enabled ones
+```
+
+## Commands
+
+- `pnpm install`: Node >= 22.13 is required (enforced via `.npmrc` engine-strict)
+- `pnpm build && pnpm start`: build everything and open the desktop app
+- `pnpm start:web`: serve the built UI at http://127.0.0.1:4317 instead
+- `pnpm dev`: hub with reload on :4317 plus the Vite UI on :5317
+- `pnpm typecheck`: run before every commit
+- `pnpm test`: vitest; includes an end-to-end test that runs a real hub and hostd against temp git repos
+
+## Conventions
+
+- **Contracts first.** Every hub or hostd method is declared in `packages/contracts/src/api.ts` (zod params and
+  result) before it is implemented. Servers validate params against the table; clients get types from it.
+- **The hub owns state and the UI renders the snapshot.** Mutations go through hub methods, and the hub pushes a
+  fresh `snapshot` to every client. Don't add client-side caches of server state.
+- **hostd stays small and dependency-light.** It is uploaded to every remote host. Anything platform-specific
+  (Windows paths, `cmd.exe`) is handled there or in contracts helpers, with a test.
+- **Remote hosts are reached with the system `ssh`/`scp`** (`BatchMode=yes`), never an SSH library, so the user's
+  `~/.ssh/config` applies.
+- Keep pure logic in `packages/contracts` so it can be unit-tested without spawning processes.
+- Imports use explicit `.ts`/`.tsx` extensions. Workspace packages are consumed as TS source and bundled by
+  esbuild or Vite.
+- UI: dark neutral palette tokens in `apps/web/src/styles.css` (`bg-panel`, `bg-raised`, `border-line`,
+  `text-muted`, `text-faint`, `text-ok`, `text-warn`, `text-bad`, `text-accent`). Top bars are `h-11` and carry
+  the `titlebar` class (with `titlebar-leading` or `titlebar-trailing`) so the desktop window can be dragged by
+  them. Anything that overlaps them (dialogs, popovers) needs `no-drag`.
+
+## Plugins
+
+Plugins add UI to three slots: **`sidebar`** (sections in the left bar), **`agent.left`** and **`agent.right`**
+(panels either side of the agent window). The capability is in place, but **no plugins are built yet, by design.
+Don't build plugins unless asked.**
+
+- Plugin code lives in `plugins/<plugin-id>/index.tsx` and default-exports `definePlugin({...})`.
+  `plugins/_template/` is the reference; it is not enabled.
+- Enable a plugin by adding it to `plugins/index.ts`, which is the only registry. It is empty today.
+- Types and the stable surface are in `packages/plugin-api/src/index.ts` (API v0, unstable). Plugins import only
+  from `@projai/plugin-api`, `@projai/contracts`, React and small UI libraries. Never from `apps/*`.
+- The app side is `apps/web/src/plugins.tsx`: registry validation, per-plugin error boundaries,
+  `SidebarPluginSections`, and `AgentWorkbench`. The workbench wraps the agent window (today the project view)
+  with the left and right panels.
+- When the agent window is built in milestone 2, render it inside `AgentWorkbench` and pass the real
+  `scope.session`.
+- Full author docs: `plugins/README.md`.
+
+## Working in the cloud container
+
+- There is no `ssh` client here, so SSH hosts can only be tested with unit tests. Say so when reporting.
+- Electron runs headless with `xvfb-run -a` and needs `--no-sandbox` as root. Playwright's `_electron` can drive
+  it, and `import -window root` captures the real window including the native title-bar buttons.
