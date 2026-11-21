@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { FolderPicker } from "./FolderPicker.tsx";
 import { call, useHub } from "./hub.ts";
 import { hostLabel } from "./repo.tsx";
 import { Field, FormDialog, Input } from "./ui.tsx";
@@ -40,24 +41,25 @@ export function AddRepoDialog({
 }) {
   const hosts = useHub((s) => s.snapshot?.hosts ?? []);
   const [hostId, setHostId] = useState("local");
-  const [path, setPath] = useState("");
+  const [path, setPath] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const host = hosts.find((h) => h.id === hostId);
-  const examplePath = host?.platform === "win32" ? "C:\\src\\my-app" : "/home/me/src/my-app";
+  const defaultName = path?.split(/[\\/]/).filter(Boolean).pop() ?? "";
   return (
     <FormDialog
       open={open}
       onOpenChange={(o) => {
         if (!o) {
-          setPath("");
+          setPath(null);
           setName("");
         }
         onOpenChange(o);
       }}
+      wide
       title="Add repository"
-      description="Point at an existing git checkout. Clone it on that machine first if it is not there yet."
+      description="Pick an existing git checkout on any of your machines. Clone it there first if it is not there yet."
       submitLabel="Add repository"
       onSubmit={async () => {
+        if (!path) throw new Error("Select a git repository first (the green folders).");
         await call("repos.add", { projectId, hostId, path, name: name || null });
       }}
     >
@@ -75,11 +77,12 @@ export function AddRepoDialog({
           ))}
         </select>
       </Field>
-      <Field label="Path on that machine">
-        <Input autoFocus required value={path} onChange={(e) => setPath(e.target.value)} placeholder={examplePath} className="font-mono" />
-      </Field>
-      <Field label="Display name" hint="Optional. Defaults to the folder name.">
-        <Input value={name} onChange={(e) => setName(e.target.value)} />
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[12px] font-medium text-muted">Repository</span>
+        <FolderPicker hostId={hostId} value={path} onChange={setPath} />
+      </div>
+      <Field label="Display name" hint="Optional.">
+        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={defaultName || "Defaults to the folder name"} />
       </Field>
     </FormDialog>
   );

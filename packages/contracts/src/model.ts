@@ -72,7 +72,30 @@ export const RepoStatus = z.object({
 });
 export type RepoStatus = z.infer<typeof RepoStatus>;
 
-export const AgentKind = z.enum(["claude", "opencode", "gemini", "grok"]);
+/** One folder in a directory listing from a host. */
+export const DirEntry = z.object({
+  name: z.string(),
+  path: z.string(),
+  isGitRepo: z.boolean(),
+  hidden: z.boolean(),
+});
+export type DirEntry = z.infer<typeof DirEntry>;
+
+export const DirListing = z.object({
+  /** Absolute, normalized path that was listed. "" means "the drives" on Windows. */
+  path: z.string(),
+  /** Parent folder, or null at the top. */
+  parent: z.string().nullable(),
+  isGitRepo: z.boolean(),
+  home: z.string(),
+  separator: z.enum(["/", "\\"]),
+  entries: z.array(DirEntry),
+  /** True if the folder had more subfolders than were returned. */
+  truncated: z.boolean(),
+});
+export type DirListing = z.infer<typeof DirListing>;
+
+export const AgentKind =z.enum(["claude", "opencode", "gemini", "grok"]);
 export type AgentKind = z.infer<typeof AgentKind>;
 
 export const SessionStatus = z.enum(["idle", "running", "awaiting-approval", "error", "stopped"]);

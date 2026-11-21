@@ -1,8 +1,9 @@
 import os from "node:os";
 import { HostdMethods, RpcPeer, createLineDecoder, type Platform } from "@projai/contracts";
+import { listDir } from "./fs.ts";
 import { gitStatus } from "./git.ts";
 
-export const HOSTD_VERSION = "0.1.0";
+export const HOSTD_VERSION = "0.2.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -23,6 +24,7 @@ const peer = new RpcPeer<Record<never, never>, typeof HostdMethods>({
       home: os.homedir(),
     }),
     "git.status": ({ path, fetch }) => gitStatus(path, fetch),
+    "fs.list": ({ path }) => listDir(path),
   },
 });
 

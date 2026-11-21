@@ -99,6 +99,28 @@ describe("hub end to end", () => {
     await expect(client.call("repos.add", { projectId: project.id, hostId: "local", path: p, name: null })).rejects.toThrow(/already/);
   });
 
+  it("lists folders on a host and flags git repos", async () => {
+    fs.mkdirSync(path.join(tmp, ".hidden-dir"), { recursive: true });
+    const listing = await client.call("hosts.listDir", { hostId: "local", path: tmp });
+    expect(listing.path).toBe(tmp);
+    expect(listing.parent).toBe(path.dirname(tmp));
+    expect(listing.isGitRepo).toBe(false);
+    const byName = Object.fromEntries(listing.entries.map((e) => [e.name, e]));
+    expect(byName.work).toMatchObject({ isGitRepo: true, hidden: false, path: path.join(tmp, "work") });
+    expect(byName["origin.git"]?.isGitRepo).toBe(false); // bare repos have no .git inside
+    expect(byName[".hidden-dir"]?.hidden).toBe(true);
+    expect(byName.data).toBeDefined();
+
+    const inside = await client.call("hosts.listDir", { hostId: "local", path: path.join(tmp, "work") });
+    expect(inside.isGitRepo).toBe(true);
+    expect(inside.entries.map((e) => e.name)).not.toContain(".git-not-a-folder");
+
+    const home = await client.call("hosts.listDir", { hostId: "local", path: null });
+    expect(home.path).toBe(os.homedir());
+
+    await expect(client.call("hosts.listDir", { hostId: "local", path: path.join(tmp, "nope") })).rejects.toThrow(/No such folder/);
+  });
+
   it("persists across restarts", async () => {
     const names = (await client.call("state.snapshot", {})).projects.map((p) => p.name);
     expect(names).toEqual(["Demo", "Bad"]);

@@ -118,6 +118,10 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       await hosts.reconnect(hostId);
       return { ok: true as const };
     },
+    "hosts.listDir": async ({ hostId, path: dir }) => {
+      const peer = await hosts.peer(hostId);
+      return peer.call("fs.list", { path: dir });
+    },
     "projects.create": ({ name }) => {
       const p = store.createProject(name.trim());
       changed();

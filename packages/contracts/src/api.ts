@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GitStatus, Host, Platform, Project, Repo, Snapshot } from "./model.ts";
+import { DirListing, GitStatus, Host, Platform, Project, Repo, Snapshot } from "./model.ts";
 
 /**
  * Method tables. Each entry is { params, result } as zod schemas. The server
@@ -23,6 +23,8 @@ export const HubMethods = {
   },
   "hosts.remove": { params: z.object({ hostId: z.string() }), result: Ok },
   "hosts.connect": { params: z.object({ hostId: z.string() }), result: Ok },
+  /** Browse folders on a host. `path: null` starts at the host's home directory. */
+  "hosts.listDir": { params: z.object({ hostId: z.string(), path: z.string().nullable() }), result: DirListing },
 
   "projects.create": { params: z.object({ name: z.string().min(1) }), result: Project },
   "projects.rename": { params: z.object({ projectId: z.string(), name: z.string().min(1) }), result: Project },
@@ -67,6 +69,7 @@ export const HostdMethods = {
     params: z.object({ path: z.string(), fetch: z.boolean() }),
     result: GitStatus,
   },
+  "fs.list": { params: z.object({ path: z.string().nullable() }), result: DirListing },
 } satisfies MethodTable;
 export type HostdMethods = typeof HostdMethods;
 
