@@ -2,6 +2,7 @@ import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider } fr
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { connectHub } from "./hub.ts";
+import { applyShellClasses } from "./shell.ts";
 import { Sidebar } from "./Sidebar.tsx";
 import { Toaster } from "./ui.tsx";
 import { HomeView, HostsView, ProjectView } from "./views.tsx";
@@ -33,6 +34,7 @@ declare module "@tanstack/react-router" {
   }
 }
 
+applyShellClasses();
 connectHub();
 
 createRoot(document.getElementById("root")!).render(

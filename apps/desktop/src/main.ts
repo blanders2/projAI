@@ -10,6 +10,30 @@ process.env.PROJAI_HOSTD_BUNDLE ??= path.join(__dirname, "hostd.cjs");
 
 let hub: RunningHub | null = null;
 
+/** Height of the app's top bar; the native window buttons are drawn inside it. */
+const TITLEBAR_HEIGHT = 44;
+
+/**
+ * No OS title bar and no File/Edit/View menu row: the app's own top bars
+ * double as the title bar (same approach as T3 Code).
+ * - macOS: traffic lights inset into the sidebar's top bar.
+ * - Windows/Linux: Electron draws min/max/close over the top-right corner
+ *   (Window Controls Overlay); the page reserves that space via CSS env().
+ */
+function titleBarOptions(): Electron.BrowserWindowConstructorOptions {
+  if (process.platform === "darwin") {
+    return { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: TITLEBAR_HEIGHT / 2 - 7 } };
+  }
+  return {
+    titleBarStyle: "hidden",
+    titleBarOverlay: {
+      color: "#01000000", // transparent; #00000000 misbehaves on Linux
+      symbolColor: "#e5e5e5",
+      height: TITLEBAR_HEIGHT,
+    },
+  };
+}
+
 async function createWindow() {
   hub ??= await startHub({
     port: 0, // any free port; the UI is loaded from it directly
@@ -23,7 +47,8 @@ async function createWindow() {
     minHeight: 560,
     backgroundColor: "#1a1a1a",
     title: "projAI",
-    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    autoHideMenuBar: true,
+    ...titleBarOptions(),
     webPreferences: { contextIsolation: true, sandbox: true },
   });
   // Links to the outside world open in the real browser.
@@ -31,7 +56,9 @@ async function createWindow() {
     void shell.openExternal(url);
     return { action: "deny" };
   });
-  await win.loadURL(hub.url);
+  // Tell the UI it is inside the desktop shell, and on which OS, so it can
+  // make its top bars draggable and leave room for the window buttons.
+  await win.loadURL(`${hub.url}/?shell=desktop&os=${process.platform}`);
 }
 
 app.whenReady().then(createWindow).catch((err) => {

@@ -94,8 +94,8 @@ export function FormDialog({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 bg-black/50 backdrop-blur-[1px]" />
-        <Dialog.Popup className={clsx("fixed left-1/2 max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-xl border border-line bg-panel p-5 shadow-2xl outline-none", wide ? "top-[8%] w-[600px]" : "top-[18%] w-[440px]")}
+        <Dialog.Backdrop className="no-drag fixed inset-0 bg-black/50 backdrop-blur-[1px]" />
+        <Dialog.Popup className={clsx("no-drag fixed left-1/2 max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-xl border border-line bg-panel p-5 shadow-2xl outline-none", wide ? "top-[8%] w-[600px]" : "top-[18%] w-[440px]")}
         >
           <Dialog.Title className="text-[15px] font-semibold">{title}</Dialog.Title>
           {description && <Dialog.Description className="mt-1 text-[12.5px] text-muted">{description}</Dialog.Description>}

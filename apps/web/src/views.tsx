@@ -8,7 +8,7 @@ import { attempt, Button, cx, IconButton } from "./ui.tsx";
 
 function Header({ title, children }: { title: ReactNode; children?: ReactNode }) {
   return (
-    <header className="flex h-11 shrink-0 items-center justify-between border-b border-line px-5">
+    <header className="titlebar titlebar-trailing flex h-11 shrink-0 items-center justify-between border-b border-line px-5">
       <h1 className="truncate text-[14px] font-semibold">{title}</h1>
       <div className="flex items-center gap-2">{children}</div>
     </header>

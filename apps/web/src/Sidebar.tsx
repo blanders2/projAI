@@ -17,7 +17,7 @@ export function Sidebar() {
 
   return (
     <aside className="flex h-full w-[280px] shrink-0 flex-col border-r border-line bg-panel">
-      <div className="flex h-11 items-center justify-between px-3">
+      <div className="titlebar titlebar-leading flex h-11 shrink-0 items-center justify-between px-3">
         <div className="flex items-center gap-2">
           <span className="text-[14px] font-semibold tracking-tight">projAI</span>
           <span

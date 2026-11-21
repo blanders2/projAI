@@ -35,3 +35,24 @@ body {
 ::selection {
   background: color-mix(in oklch, var(--color-accent) 35%, transparent);
 }
+
+/*
+ * Desktop shell: there is no OS title bar, so the top bars (.titlebar) move
+ * the window. Controls inside them stay clickable.
+ */
+.desktop .titlebar {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.desktop .titlebar :is(button, a, input, select, textarea, [role="button"]),
+.desktop .no-drag {
+  -webkit-app-region: no-drag;
+}
+/* macOS: leave room for the traffic lights in the sidebar's top bar. */
+.desktop.os-darwin .titlebar-leading {
+  padding-left: 84px;
+}
+/* Windows/Linux: leave room for the min/max/close buttons Electron draws top-right. */
+.desktop:not(.os-darwin) .titlebar-trailing {
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px);
+}
