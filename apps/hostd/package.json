@@ -1,0 +1,14 @@
+{
+  "name": "@projai/hostd",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Per-machine daemon. Speaks newline-delimited JSON-RPC on stdio. Bundled to one file so the hub can copy it to remote hosts.",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/hostd.cjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@projai/contracts": "workspace:*"
+  }
+}

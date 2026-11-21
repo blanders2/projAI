@@ -1,0 +1,46 @@
+import { execFile } from "node:child_process";
+import { parsePorcelainV2, type GitStatus } from "@projai/contracts";
+
+const GIT_ENV = {
+  ...process.env,
+  // Never block on a credential prompt; there is no terminal attached.
+  GIT_TERMINAL_PROMPT: "0",
+  GCM_INTERACTIVE: "never",
+  LC_ALL: "C",
+};
+
+function git(cwd: string, args: string[], timeoutMs: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile("git", ["-C", cwd, ...args], { env: GIT_ENV, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      if (err) {
+        const detail = (stderr || err.message).trim().split(/\r?\n/).slice(-3).join(" ");
+        reject(new Error(detail || `git ${args[0]} failed`));
+      } else resolve(stdout);
+    });
+  });
+}
+
+/** Last successful fetch per checkout, for this daemon's lifetime. */
+const lastFetch = new Map<string, string>();
+/** Avoid piling up fetches if the hub asks faster than the network answers. */
+const inflightFetch = new Map<string, Promise<void>>();
+
+export async function gitStatus(path: string, fetch: boolean): Promise<GitStatus> {
+  let fetchError: string | null = null;
+  if (fetch) {
+    let p = inflightFetch.get(path);
+    if (!p) {
+      p = git(path, ["fetch", "--quiet", "--prune"], 120_000)
+        .then(() => void lastFetch.set(path, new Date().toISOString()))
+        .finally(() => inflightFetch.delete(path));
+      inflightFetch.set(path, p);
+    }
+    try {
+      await p;
+    } catch (err) {
+      fetchError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  const out = await git(path, ["status", "--porcelain=v2", "--branch"], 30_000);
+  return parsePorcelainV2(out, lastFetch.get(path) ?? null, fetchError);
+}

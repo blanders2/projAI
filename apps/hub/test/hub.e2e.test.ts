@@ -1,0 +1,106 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import WebSocket from "ws";
+import { RpcPeer, type HubMethods, type Snapshot, type WireMessage } from "@projai/contracts";
+import { startHub, type RunningHub } from "../src/hub.ts";
+
+/**
+ * Real hub + real hostd (local host) against throwaway git repos:
+ *   origin.git  <- upstream that gets a new commit after we clone
+ *   work/       <- our checkout: 1 behind, 1 ahead, 1 untracked file
+ */
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-e2e-"));
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, {
+    cwd,
+    env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+  }).toString();
+
+let hub: RunningHub;
+let ws: WebSocket;
+let client: RpcPeer<typeof HubMethods>;
+let latest: Snapshot | null = null;
+
+async function until<T>(fn: () => T | undefined | null | false, ms = 20_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out; last snapshot: ${JSON.stringify(latest?.repoStatuses)}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+beforeAll(async () => {
+  const origin = path.join(tmp, "origin.git");
+  const seed = path.join(tmp, "seed");
+  const work = path.join(tmp, "work");
+  git(tmp, "init", "-q", "--bare", "-b", "main", origin);
+  git(tmp, "clone", "-q", origin, seed);
+  fs.writeFileSync(path.join(seed, "a.txt"), "1");
+  git(seed, "add", ".");
+  git(seed, "commit", "-q", "-m", "one");
+  git(seed, "push", "-q", "origin", "HEAD:main");
+  git(tmp, "clone", "-q", origin, work);
+  fs.writeFileSync(path.join(seed, "b.txt"), "2");
+  git(seed, "add", ".");
+  git(seed, "commit", "-q", "-m", "two");
+  git(seed, "push", "-q", "origin", "HEAD:main");
+  fs.writeFileSync(path.join(work, "c.txt"), "3");
+  git(work, "add", ".");
+  git(work, "commit", "-q", "-m", "local");
+  fs.writeFileSync(path.join(work, "untracked.txt"), "?");
+
+  hub = await startHub({ port: 0, dataDir: path.join(tmp, "data"), webDist: null, log: () => {} });
+  ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws`);
+  client = new RpcPeer<typeof HubMethods>({
+    send: (m) => ws.send(JSON.stringify(m)),
+    onNotification: (method, params) => {
+      if (method === "snapshot") latest = params as Snapshot;
+    },
+  });
+  ws.on("message", (d) => void client.receive(JSON.parse(String(d)) as WireMessage));
+  await new Promise((r, j) => {
+    ws.once("open", r);
+    ws.once("error", j);
+  });
+});
+
+afterAll(async () => {
+  ws?.close();
+  await hub?.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+describe("hub end to end", () => {
+  it("connects the local host and reports repo status after fetch", async () => {
+    await until(() => latest?.hostStates.find((h) => h.hostId === "local" && h.state === "connected"));
+
+    const project = await client.call("projects.create", { name: "Demo" });
+    const repo = await client.call("repos.add", { projectId: project.id, hostId: "local", path: path.join(tmp, "work"), name: null });
+    expect(repo.name).toBe("work");
+
+    const status = await until(() => latest?.repoStatuses.find((s) => s.repoId === repo.id && s.git?.fetchedAt));
+    expect(status.error).toBeNull();
+    expect(status.git).toMatchObject({ branch: "main", upstream: "origin/main", ahead: 1, behind: 1, dirty: 1, fetchError: null });
+  });
+
+  it("rejects paths that are not git repos, and duplicates", async () => {
+    const project = await client.call("projects.create", { name: "Bad" });
+    await expect(client.call("repos.add", { projectId: project.id, hostId: "local", path: tmp, name: null })).rejects.toThrow(
+      /Not a usable git repository/,
+    );
+    const p = path.join(tmp, "work");
+    await client.call("repos.add", { projectId: project.id, hostId: "local", path: p, name: null });
+    await expect(client.call("repos.add", { projectId: project.id, hostId: "local", path: p, name: null })).rejects.toThrow(/already/);
+  });
+
+  it("persists across restarts", async () => {
+    const names = (await client.call("state.snapshot", {})).projects.map((p) => p.name);
+    expect(names).toEqual(["Demo", "Bad"]);
+  });
+});

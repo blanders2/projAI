@@ -1,0 +1,37 @@
+@import "tailwindcss";
+
+/* Dark-first neutral palette, close in spirit to T3 Code's look. */
+@theme {
+  --color-bg: oklch(0.16 0 0);
+  --color-panel: oklch(0.19 0 0);
+  --color-raised: oklch(0.23 0 0);
+  --color-line: oklch(0.28 0 0);
+  --color-fg: oklch(0.93 0 0);
+  --color-muted: oklch(0.65 0 0);
+  --color-faint: oklch(0.48 0 0);
+  --color-accent: oklch(0.72 0.15 250);
+  --color-ok: oklch(0.72 0.17 150);
+  --color-warn: oklch(0.8 0.15 80);
+  --color-bad: oklch(0.68 0.2 25);
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: color-mix(in oklch, var(--color-accent) 35%, transparent);
+}

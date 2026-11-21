@@ -1,0 +1,27 @@
+{
+  "name": "@projai/hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Central server: owns projects/hosts/repos, connects to hostd on each machine, serves the UI over HTTP + WebSocket.",
+  "bin": {
+    "projai": "./dist/hub.js"
+  },
+  "scripts": {
+    "predev": "pnpm --filter @projai/hostd build",
+    "dev": "tsx watch src/main.ts",
+    "build": "pnpm --filter @projai/hostd build && esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --external:ws --outfile=dist/hub.js && node -e \"require('fs').copyFileSync('../hostd/dist/hostd.cjs','dist/hostd.cjs')\"",
+    "start": "node dist/hub.js",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@projai/contracts": "workspace:*",
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
+  },
+  "exports": {
+    ".": "./src/hub.ts"
+  }
+}
