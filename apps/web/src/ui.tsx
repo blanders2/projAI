@@ -1,5 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import clsx from "clsx";
+import { Menu } from "lucide-react";
 import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { create } from "zustand";
 
@@ -156,7 +157,7 @@ export async function attempt<T>(fn: () => Promise<T>, success?: (v: T) => strin
 export function Toaster() {
   const items = useToasts((s) => s.items);
   return (
-    <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[360px] flex-col gap-2">
+    <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[360px] max-w-[calc(100vw-32px)] flex-col gap-2">
       {items.map((t) => (
         <div
           key={t.id}
@@ -169,5 +170,16 @@ export function Toaster() {
         </div>
       ))}
     </div>
+  );
+}
+
+/** Phone layout: the sidebar becomes a drawer opened from the top bar. */
+export const useDrawer = create<{ open: boolean }>(() => ({ open: false }));
+
+export function MenuButton() {
+  return (
+    <IconButton label="Menu" className="-ml-1 size-8 md:hidden [&_svg]:size-4.5" onClick={() => useDrawer.setState({ open: true })}>
+      <Menu />
+    </IconButton>
   );
 }

@@ -1,6 +1,6 @@
 import { syncState, type Host, type HostState, type Repo, type RepoStatus, type SyncState } from "@projai/contracts";
 import { ArrowDown, ArrowUp, Code2, RefreshCw, SquareTerminal } from "lucide-react";
-import { call } from "./hub.ts";
+import { call, useHub } from "./hub.ts";
 import { attempt, cx, IconButton } from "./ui.tsx";
 
 const DOT: Record<SyncState, string> = {
@@ -68,26 +68,32 @@ export function SyncCounts({ status }: { status: RepoStatus | undefined }) {
 }
 
 export function RepoActions({ repo, className }: { repo: Repo; className?: string }) {
+  // Opening an editor or terminal happens on the computer, so phones don't get these.
+  const local = useHub((s) => s.client?.remote === false);
   return (
     <span className={cx("flex items-center", className)}>
-      <IconButton
-        label="Open in VS Code"
-        onClick={(e) => {
-          e.stopPropagation();
-          void attempt(() => call("actions.openInEditor", { repoId: repo.id }), (r) => `Launched: ${r.command}`);
-        }}
-      >
-        <Code2 />
-      </IconButton>
-      <IconButton
-        label="Open in shell"
-        onClick={(e) => {
-          e.stopPropagation();
-          void attempt(() => call("actions.openInShell", { repoId: repo.id }), (r) => `Launched: ${r.command}`);
-        }}
-      >
-        <SquareTerminal />
-      </IconButton>
+      {local && (
+        <>
+          <IconButton
+            label="Open in VS Code"
+            onClick={(e) => {
+              e.stopPropagation();
+              void attempt(() => call("actions.openInEditor", { repoId: repo.id }), (r) => `Launched: ${r.command}`);
+            }}
+          >
+            <Code2 />
+          </IconButton>
+          <IconButton
+            label="Open in shell"
+            onClick={(e) => {
+              e.stopPropagation();
+              void attempt(() => call("actions.openInShell", { repoId: repo.id }), (r) => `Launched: ${r.command}`);
+            }}
+          >
+            <SquareTerminal />
+          </IconButton>
+        </>
+      )}
       <IconButton
         label="Fetch and refresh status"
         onClick={(e) => {

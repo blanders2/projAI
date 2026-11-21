@@ -76,8 +76,25 @@
 - **Resume via `session/load`.** An agent process lives only as long as its hostd connection (and the hub). When a
   session is stopped, or after a restart, sending a message relaunches the agent and reloads the agent's own session
   (replayed history is ignored, since the transcript already has it). Agents without `loadSession` can't resume.
-- **Loopback-only hub.** Binds 127.0.0.1 and rejects WebSocket upgrades from non-local origins. Remote access to the
-  hub itself (phone, other laptop) is a later feature and will need real auth.
+- **Two listeners, never one with a switch.** The local listener (127.0.0.1:4317) is trusted: it is this computer,
+  and pages must come from a local origin. Remote access is a *separate* listener (4318) that requires a paired
+  device's key on every WebSocket, so a remote-access bug or misconfiguration can't open the trusted one. Static app
+  files and `/api/pair`, `/api/whoami`, `/api/health` are the only things it serves without a key.
+- **Pairing.** The desktop creates a one-time, 10-minute, 8-character code (shown as a QR code whose URL carries the
+  code in the fragment, so it never reaches server logs). Redeeming it returns a random 256-bit key in an HttpOnly,
+  SameSite=Strict cookie (Secure over HTTPS); only its SHA-256 is stored. 20 wrong codes in 10 minutes block pairing
+  for a while. Unpairing deletes the key and closes that device's connections (WebSocket close code 4401).
+- **Remote devices are almost full clients.** They may use everything except `LOCAL_ONLY_METHODS`
+  (`packages/contracts/src/api.ts`): remote-access settings, pairing, and launching editors/terminals on the
+  desktop.
+- **Tailscale, not a relay.** Modes: `tailscale-serve` keeps the remote listener on loopback and lets
+  `tailscale serve` publish it at `https://<machine>.<tailnet>.ts.net` (TLS by Tailscale); `tailnet-ip` binds the
+  machine's Tailscale IPv4 directly (plain HTTP inside WireGuard). projAI only runs `tailscale serve` when the user
+  picks that mode and turns it off when they leave it. Not verified against a real tailnet yet; tests use a fake CLI.
+- **Background service.** `projai service install` writes a systemd user unit (Linux) that runs the built hub and
+  captures `PATH` and `SSH_AUTH_SOCK`, because services start with a bare environment. API keys are deliberately not
+  copied into the unit. The desktop app probes `127.0.0.1:4317/api/health` and attaches to a running hub; otherwise
+  it runs the hub in-process on the same port, so two hubs can never share one database.
 
 ## Data model
 
@@ -98,7 +115,9 @@ Session status: `starting → idle ⇄ running ⇄ awaiting-approval`, and `stop
    markdown rendering, attachments, agents that keep running when the app closes.
 4. **Embedded terminal** (xterm.js over a hostd PTY: node-pty on Linux, ConPTY on Windows).
 5. **Worktrees per session**, diff review, commit/push/PR.
-6. Remote access to the hub with auth; packaging and auto-update.
+6. **Phone access (done):** remote listener with device pairing, Tailscale HTTPS or direct, background service,
+   phone layout, home-screen manifest. Next: push notifications when an agent needs approval (needs a service
+   worker and HTTPS), macOS/Windows background services, packaging and auto-update.
 7. Plugins: the slots exist (`sidebar`, `agent.left`, `agent.right`) with no plugins built. Later: settings,
    enable/disable in the UI, hub- and hostd-side hooks.
 
@@ -108,6 +127,9 @@ Session status: `starting → idle ⇄ running ⇄ awaiting-approval`, and `stop
 - "Open in shell" for Windows remote hosts assumes OpenSSH's default `cmd.exe` shell.
 - SSH hosts have only been exercised through unit tests so far; the build container has no SSH client.
 - Agent processes stop when the hub stops or the SSH link drops; the session is then resumable, not still running.
+  The background service keeps the hub (and local agents) running when the desktop window is closed.
+- The background service is Linux-only so far and could not be exercised in the build container (no systemd);
+  the generated unit file is unit-tested.
 - Verified against real CLIs in the build container only up to the model call (no credentials or model network
   access there): Gemini CLI 0.70 (handshake, then a clear sign-in error), OpenCode 1.19.6 (session created, prompt
   sent), claude-agent-acp 0.23.1 (session created). Grok Build has not been run.

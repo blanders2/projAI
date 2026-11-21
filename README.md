@@ -4,8 +4,9 @@ One place to manage coding-agent sessions (Claude Code, OpenCode, Gemini CLI, Gr
 projects and machines. Projects group repositories that can live on any computer — local, or Linux/Windows over
 SSH — and show whether each checkout is up to date. Layout and stack follow [T3 Code](https://github.com/pingdotgg/t3code).
 
-**Status: milestone 2.** Hosts, projects, repositories with live git status, open in VS Code / shell, desktop app,
-and agent sessions (streaming chat, tool calls with diffs, permission prompts, cancel, resume). See
+**Status: milestone 2+.** Hosts, projects, repositories with live git status, open in VS Code / shell, desktop app,
+agent sessions (streaming chat, tool calls with diffs, permission prompts, cancel, resume), and use from your phone
+over Tailscale with an optional background service. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#roadmap). UI plugins go in [plugins/](plugins/README.md) (slots exist,
 none built yet).
 
@@ -56,12 +57,37 @@ Tests (unit + an end-to-end test that runs a real hub and hostd against throwawa
 pnpm test
 ```
 
+## Use it from your phone
+
+1. Install [Tailscale](https://tailscale.com/download) on the computer and the phone, signed in to the same
+   account. For the HTTPS mode (recommended, and needed for "Add to Home Screen" to work as an app), turn on MagicDNS
+   and HTTPS certificates in the Tailscale admin console (DNS page).
+2. Optional but recommended, so agents and phone access keep working with the window closed (Linux):
+
+   ```bash
+   pnpm build && pnpm service:install
+   ```
+
+   This installs a systemd *user* service (`systemctl --user status projai`). It records your current `PATH` and
+   ssh agent so it can find `claude`, `gemini`, etc. Re-run it after installing new agent CLIs, and run
+   `systemctl --user restart projai` after rebuilding. The desktop app attaches to the service when it's running.
+   Remove it with `pnpm service:uninstall`.
+3. In projAI: **Remote access** (bottom of the sidebar) → choose **Tailscale, HTTPS** → **Pair a phone**, and scan
+   the QR code with the phone. Each phone gets its own key; unpair it there at any time.
+
+On Linux, `tailscale serve` needs root unless you make yourself the operator once:
+`sudo tailscale set --operator=$USER`. If projAI can't run it, the page shows the command to run yourself.
+
+Paired devices can do everything except change remote-access settings and open programs on the computer.
+
 ## Configuration
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `PROJAI_HOME` | `~/.projai` | Where `hub.db` lives |
 | `PROJAI_PORT` | `4317` | Hub HTTP/WebSocket port (binds 127.0.0.1 only) |
+| `PROJAI_REMOTE_PORT` | `4318` | Port of the remote (paired devices) listener |
+| `PROJAI_TAILSCALE` | `tailscale` | Path to the Tailscale CLI |
 | `PROJAI_EDITOR` | `code` | Editor CLI for "Open in VS Code" |
 | `PROJAI_TERMINAL` | per-OS | Terminal launcher prefix for "Open in shell", e.g. `kitty -e` or `wezterm start --` |
 | `PROJAI_AGENT_<KIND>` | see above | Command for an agent on that machine, e.g. `PROJAI_AGENT_GEMINI="/opt/bin/gemini --acp"` (or a JSON array) |

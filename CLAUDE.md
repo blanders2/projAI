@@ -6,8 +6,8 @@ and stack follow T3 Code (https://github.com/pingdotgg/t3code), but this is a fr
 TypeScript. Do not introduce Effect.**
 
 Read `docs/ARCHITECTURE.md` for the design and roadmap. Current state: milestones 1 and 2 are done: hosts,
-projects, repos with live git status, open in VS Code / shell, Electron shell, plugin slots, and agent sessions
-over ACP (Agent Client Protocol).
+projects, repos with live git status, open in VS Code / shell, Electron shell, plugin slots, agent sessions over
+ACP (Agent Client Protocol), and phone access (paired devices over Tailscale, background service, phone layout).
 
 ## Layout
 
@@ -16,7 +16,9 @@ packages/contracts   zod data model, RPC method tables, RPC peer, pure git/VS Co
 packages/plugin-api  types for UI plugins (TS source, no build)
 apps/hostd           per-machine daemon, JSON-RPC over stdio, bundled to one file and copied to remote hosts;
                      runs agent CLIs as ACP clients (src/agents.ts, src/jsonrpc.ts)
-apps/hub             server: node:sqlite store, host connections, repo status polling, SessionManager, WebSocket API
+apps/hub             server: node:sqlite store, host connections, repo status polling, SessionManager, WebSocket API;
+                     remote access (frontend.ts listeners, deviceAuth.ts pairing, remoteAccess.ts, tailscale.ts),
+                     background service (service.ts)
 apps/web             React 19 + Vite + TanStack Router + Tailwind v4 + Base UI + zustand
 apps/desktop         Electron: runs the hub in-process, frameless window (T3-style title bar)
 plugins              UI plugins, one folder each; plugins/index.ts lists the enabled ones
@@ -29,6 +31,7 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
 - `pnpm start:web`: serve the built UI at http://127.0.0.1:4317 instead
 - `pnpm dev`: hub with reload on :4317 plus the Vite UI on :5317
 - `pnpm typecheck`: run before every commit
+- `pnpm service:install` / `service:uninstall` / `service:status`: the hub as a systemd user service (Linux)
 - `pnpm test`: vitest; end-to-end tests run a real hub and hostd against temp git repos, and drive a scripted ACP
   agent (`apps/hub/test/fixtures/fake-agent.mjs`, built on the official SDK) through every session feature
 - Try the UI without real agents: start the hub with
@@ -47,6 +50,11 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
 - **Agents: ACP only.** New agents are added in `packages/contracts/src/agents.ts` (command candidates plus an
   install hint), not with bespoke integrations. Keep raw ACP updates in the transcript and teach `reduceTranscript`
   new update kinds; unknown kinds must be ignored, not errors.
+- **Remote access is a separate listener.** Never relax the local listener's checks to make remote work. New hub
+  methods are available to paired devices by default; add them to `LOCAL_ONLY_METHODS` if they change remote access
+  or act on the desktop itself (launching programs). UI for such features is hidden when `client.remote` is true.
+- **Phone layout.** Every top bar starts with `<MenuButton />` (opens the sidebar drawer below the `md`
+  breakpoint). Keep views usable at 360px wide.
 - **hostd stays small and dependency-light.** It is uploaded to every remote host. Anything platform-specific
   (Windows paths, `cmd.exe`) is handled there or in contracts helpers, with a test.
 - **Remote hosts are reached with the system `ssh`/`scp`** (`BatchMode=yes`), never an SSH library, so the user's
@@ -71,10 +79,9 @@ Don't build plugins unless asked.**
 - Types and the stable surface are in `packages/plugin-api/src/index.ts` (API v0, unstable). Plugins import only
   from `@projai/plugin-api`, `@projai/contracts`, React and small UI libraries. Never from `apps/*`.
 - The app side is `apps/web/src/plugins.tsx`: registry validation, per-plugin error boundaries,
-  `SidebarPluginSections`, and `AgentWorkbench`. The workbench wraps the agent window (today the project view)
-  with the left and right panels.
-- When the agent window is built in milestone 2, render it inside `AgentWorkbench` and pass the real
-  `scope.session`.
+  `SidebarPluginSections`, and `AgentWorkbench`. The workbench wraps the agent window
+  (`apps/web/src/session/SessionView.tsx`, with the real `scope.session`) and the project view with the left and
+  right panels.
 - Full author docs: `plugins/README.md`.
 
 ## Working in the cloud container
@@ -83,5 +90,8 @@ Don't build plugins unless asked.**
 - Real agent CLIs can be installed in a scratch folder (`npm i @google/gemini-cli opencode-ai
   @zed-industries/claude-agent-acp`), but there are no model credentials and model hosts are blocked, so they can be
   tested only up to the first model call.
+- No Tailscale and no systemd here: remote access is tested with `apps/hub/test/fixtures/fake-tailscale.mjs`
+  (`PROJAI_TAILSCALE` points at it; it reports node "box.tail123.ts.net" at 127.0.0.1), and phone views with
+  Playwright device emulation against the remote listener on 127.0.0.1:4318.
 - Electron runs headless with `xvfb-run -a` and needs `--no-sandbox` as root. Playwright's `_electron` can drive
   it, and `import -window root` captures the real window including the native title-bar buttons.

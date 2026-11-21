@@ -1,5 +1,5 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { ChevronRight, FolderGit2, Plus, Server } from "lucide-react";
+import { ChevronRight, FolderGit2, Plus, Server, Smartphone } from "lucide-react";
 import { useState } from "react";
 import type { Project, Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
@@ -13,6 +13,7 @@ import { cx, IconButton } from "./ui.tsx";
 export function Sidebar() {
   const snapshot = useHub((s) => s.snapshot);
   const conn = useHub((s) => s.conn);
+  const client = useHub((s) => s.client);
   const [newProject, setNewProject] = useState(false);
   const params = useParams({ strict: false });
 
@@ -49,7 +50,7 @@ export function Sidebar() {
 
       <SidebarPluginSections scope={{ project: snapshot?.projects.find((p) => p.id === params.projectId) ?? null, repo: null, session: null }} />
 
-      <div className="border-t border-line p-1.5">
+      <div className="flex flex-col gap-0.5 border-t border-line p-1.5">
         <Link
           to="/hosts"
           className="flex h-8 items-center gap-2 rounded-md px-2 text-muted hover:bg-raised hover:text-fg [&.active]:bg-raised [&.active]:text-fg"
@@ -60,6 +61,16 @@ export function Sidebar() {
             {connected}/{total}
           </span>
         </Link>
+        {client && !client.remote && (
+          <Link
+            to="/remote"
+            className="flex h-8 items-center gap-2 rounded-md px-2 text-muted hover:bg-raised hover:text-fg [&.active]:bg-raised [&.active]:text-fg"
+          >
+            <Smartphone className="size-3.5" />
+            <span className="flex-1">Remote access</span>
+          </Link>
+        )}
+        {client?.remote && <p className="px-2 py-1 text-[11px] text-faint">Connected as {client.deviceName}</p>}
       </div>
       <NewProjectDialog open={newProject} onOpenChange={setNewProject} />
     </aside>

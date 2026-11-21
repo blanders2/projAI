@@ -8,6 +8,8 @@ import {
   PermissionOption,
   Platform,
   Project,
+  RemoteMode,
+  RemoteStatus,
   Repo,
   Session,
   Snapshot,
@@ -25,6 +27,11 @@ const Ok = z.object({ ok: z.literal(true) });
 /** Hub <-> UI (web or desktop), over WebSocket. */
 export const HubMethods = {
   "state.snapshot": { params: z.object({}), result: Snapshot },
+  /** Who is asking: this computer, or a paired remote device. */
+  "client.info": {
+    params: z.object({}),
+    result: z.object({ remote: z.boolean(), deviceName: z.string().nullable() }),
+  },
 
   "hosts.add": {
     params: z.object({
@@ -76,7 +83,30 @@ export const HubMethods = {
   "sessions.remove": { params: z.object({ sessionId: z.string() }), result: Ok },
   "sessions.rename": { params: z.object({ sessionId: z.string(), title: z.string().min(1) }), result: Ok },
   "sessions.transcript": { params: z.object({ sessionId: z.string() }), result: z.object({ events: z.array(StoredEvent) }) },
+
+  // Remote access. These are refused for remote clients (see LOCAL_ONLY_METHODS).
+  "remote.status": { params: z.object({}), result: RemoteStatus },
+  "remote.configure": { params: z.object({ mode: RemoteMode }), result: RemoteStatus },
+  /** A one-time code (shown as a QR code) that pairs one device. */
+  "remote.createPairing": {
+    params: z.object({}),
+    result: z.object({ code: z.string(), url: z.string().nullable(), expiresAt: z.string() }),
+  },
+  "remote.revokeDevice": { params: z.object({ deviceId: z.string() }), result: Ok },
 } satisfies MethodTable;
+
+/**
+ * Methods a paired remote device may not call: managing remote access itself,
+ * and launching programs on this computer's desktop.
+ */
+export const LOCAL_ONLY_METHODS: readonly (keyof typeof HubMethods)[] = [
+  "remote.status",
+  "remote.configure",
+  "remote.createPairing",
+  "remote.revokeDevice",
+  "actions.openInEditor",
+  "actions.openInShell",
+];
 export type HubMethods = typeof HubMethods;
 
 /** Hub -> UI push notifications. */

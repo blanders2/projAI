@@ -1,10 +1,12 @@
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { WebSocketServer, type WebSocket } from "ws";
-import { HubMethods, RpcPeer, type Handlers, type Snapshot, type WireMessage } from "@projai/contracts";
+import type { WebSocket } from "ws";
+import { HubMethods, LOCAL_ONLY_METHODS, RpcPeer, type Handlers, type Snapshot, type WireMessage } from "@projai/contracts";
 import { openInEditor, openInShell } from "./actions.ts";
+import { DeviceAuth } from "./deviceAuth.ts";
+import { closeServer, createFrontend, listen, type ClientIdentity } from "./frontend.ts";
+import { RemoteAccess } from "./remoteAccess.ts";
 import { besideThisFile } from "./hostConnection.ts";
 import { HostManager } from "./hostManager.ts";
 import { DEFAULT_INTERVALS, RepoStatusTracker, type PollIntervals } from "./repoStatus.ts";
@@ -20,34 +22,14 @@ export interface HubOptions {
   webDist?: string | null;
   intervals?: PollIntervals;
   log?: (msg: string) => void;
+  /** Port for the remote (paired devices) listener. Defaults to $PROJAI_REMOTE_PORT or 4318. */
+  remotePort?: number;
 }
 
 export interface RunningHub {
   url: string;
   port: number;
   close(): Promise<void>;
-}
-
-const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript",
-  ".css": "text/css",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".ico": "image/x-icon",
-  ".json": "application/json",
-  ".woff2": "font/woff2",
-};
-
-/** Only pages served from this machine may open the socket. */
-function isAllowedOrigin(origin: string | undefined): boolean {
-  if (!origin) return true; // non-browser clients
-  try {
-    const u = new URL(origin);
-    return ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) || u.protocol === "file:";
-  } catch {
-    return false;
-  }
 }
 
 export function defaultWebDist(): string | null {
@@ -63,7 +45,8 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
   const log = opts.log ?? ((m: string) => console.log(m));
   const dataDir = opts.dataDir ?? process.env.PROJAI_HOME ?? path.join(os.homedir(), ".projai");
   const store = new Store(path.join(dataDir, "hub.db"));
-  const clients = new Set<RpcPeer<Record<never, never>, typeof HubMethods>>();
+  type Client = { peer: RpcPeer<Record<never, never>, typeof HubMethods>; ws: WebSocket; who: ClientIdentity };
+  const clients = new Set<Client>();
 
   const snapshot = (): Snapshot => ({
     hosts: store.listHosts(),
@@ -81,7 +64,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     pushTimer = setTimeout(() => {
       pushTimer = null;
       const snap = snapshot();
-      for (const c of clients) c.notify("snapshot", snap);
+      for (const c of clients) c.peer.notify("snapshot", snap);
     }, 50);
   };
 
@@ -101,7 +84,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     hosts,
     changed,
     (sessionId, events) => {
-      for (const c of clients) c.notify("sessionEvents", { sessionId, events });
+      for (const c of clients) c.peer.notify("sessionEvents", { sessionId, events });
     },
     log,
   );
@@ -118,8 +101,27 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     return { repo, host };
   };
 
+  const auth = new DeviceAuth(store, (deviceId) => {
+    // A revoked device loses its open connections immediately.
+    for (const c of clients) if (c.who.device?.id === deviceId) c.ws.close(4401, "Device access revoked");
+  });
+
   const handlers: Handlers<typeof HubMethods> = {
     "state.snapshot": () => snapshot(),
+    "client.info": () => ({ remote: false, deviceName: null }), // replaced per connection
+    "remote.status": () => remote.status(),
+    "remote.configure": async ({ mode }) => {
+      await remote.configure(mode);
+      return remote.status();
+    },
+    "remote.createPairing": () => {
+      const p = auth.createPairing();
+      return { ...p, url: remote.pairingUrl(p.code) };
+    },
+    "remote.revokeDevice": ({ deviceId }) => {
+      auth.revoke(deviceId);
+      return { ok: true as const };
+    },
     "hosts.add": (p) => {
       const host = store.addHost(p);
       changed();
@@ -223,36 +225,23 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
   };
 
   const webDist = opts.webDist === undefined ? defaultWebDist() : opts.webDist;
-  const server = http.createServer((req, res) => {
-    if (!webDist) {
-      res.writeHead(404, { "content-type": "text/plain" }).end("projAI hub: UI not built. In dev, open the Vite server instead.");
-      return;
-    }
-    const url = new URL(req.url ?? "/", "http://x");
-    const root = path.resolve(webDist);
-    let file = path.resolve(root, `.${decodeURIComponent(url.pathname)}`);
-    if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-      file = path.join(webDist, "index.html"); // SPA fallback
-    }
-    res.writeHead(200, { "content-type": MIME[path.extname(file)] ?? "application/octet-stream" });
-    fs.createReadStream(file).pipe(res);
-  });
 
-  const wss = new WebSocketServer({ noServer: true });
-  server.on("upgrade", (req, socket, head) => {
-    if (new URL(req.url ?? "/", "http://x").pathname !== "/ws" || !isAllowedOrigin(req.headers.origin)) {
-      socket.destroy();
-      return;
-    }
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws));
-  });
-  wss.on("connection", (ws: WebSocket) => {
+  // Remote clients get the same API minus the local-only methods.
+  const refuse = () => {
+    throw new Error("Not available from a remote device");
+  };
+  const remoteHandlers: Handlers<typeof HubMethods> = { ...handlers };
+  for (const m of LOCAL_ONLY_METHODS) (remoteHandlers as Record<string, unknown>)[m] = refuse;
+
+  const onConnection = (ws: WebSocket, who: ClientIdentity) => {
+    const base = who.remote ? remoteHandlers : handlers;
     const peer = new RpcPeer<Record<never, never>, typeof HubMethods>({
       send: (msg) => ws.send(JSON.stringify(msg)),
       localTable: HubMethods,
-      handlers,
+      handlers: { ...base, "client.info": () => ({ remote: who.remote, deviceName: who.device?.name ?? null }) },
     });
-    clients.add(peer);
+    const client: Client = { peer, ws, who };
+    clients.add(client);
     ws.on("message", (data) => {
       try {
         void peer.receive(JSON.parse(String(data)) as WireMessage);
@@ -260,19 +249,32 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
         /* ignore malformed frames */
       }
     });
-    ws.on("close", () => clients.delete(peer));
+    ws.on("close", () => clients.delete(client));
     peer.notify("snapshot", snapshot());
-  });
+  };
+
+  const local = createFrontend({ kind: "local", webDist, auth, onConnection });
+  const remote: RemoteAccess = new RemoteAccess(
+    store,
+    () =>
+      createFrontend({
+        kind: "remote",
+        webDist,
+        auth,
+        secureCookie: () => remote.secure(),
+        allowedHosts: () => remote.allowedHosts(),
+        onConnection,
+      }),
+    opts.remotePort ?? Number(process.env.PROJAI_REMOTE_PORT ?? 4318),
+    log,
+  );
 
   const bindHost = opts.host ?? "127.0.0.1";
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(opts.port ?? 4317, bindHost, resolve);
-  });
-  const port = (server.address() as { port: number }).port;
+  const port = await listen(local.server, opts.port ?? 4317, bindHost);
 
   hosts.connectAll();
   statuses.start();
+  void remote.start();
   const url = `http://${bindHost}:${port}`;
   log(`projAI hub listening on ${url}${webDist ? "" : " (API only)"} — data in ${dataDir}`);
 
@@ -282,8 +284,8 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     close: async () => {
       statuses.stop();
       hosts.closeAll();
-      for (const ws of wss.clients) ws.terminate();
-      await new Promise<void>((r) => server.close(() => r()));
+      await remote.close();
+      await closeServer(local.server, local.wss);
       store.close();
     },
   };

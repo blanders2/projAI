@@ -8,7 +8,41 @@ process.removeAllListeners("warning");
 // Bundled to CJS: tell the hub where its siblings are.
 process.env.PROJAI_HOSTD_BUNDLE ??= path.join(__dirname, "hostd.cjs");
 
+/** A hub we started ourselves (null when attached to the background service). */
 let hub: RunningHub | null = null;
+let hubUrl: string | null = null;
+const HUB_PORT = Number(process.env.PROJAI_PORT ?? 4317);
+
+/** Is a projAI hub (e.g. the background service) already answering on the standard port? */
+async function findRunningHub(): Promise<string | null> {
+  const url = `http://127.0.0.1:${HUB_PORT}`;
+  try {
+    const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(800) });
+    const body = (await res.json()) as { app?: string };
+    return body.app === "projai" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Attach to the background service if it runs; otherwise run the hub inside
+ * this app (it then stops when the app quits). The in-app hub takes the
+ * standard port so that two hubs never share one database.
+ */
+async function ensureHub(): Promise<string> {
+  if (hubUrl) return hubUrl;
+  const running = await findRunningHub();
+  if (running) return (hubUrl = running);
+  const webDist = path.join(__dirname, "web");
+  try {
+    hub = await startHub({ port: HUB_PORT, webDist });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
+    hub = await startHub({ port: 0, webDist }); // something else owns the port
+  }
+  return (hubUrl = hub.url);
+}
 
 /** Height of the app's top bar; the native window buttons are drawn inside it. */
 const TITLEBAR_HEIGHT = 44;
@@ -35,10 +69,7 @@ function titleBarOptions(): Electron.BrowserWindowConstructorOptions {
 }
 
 async function createWindow() {
-  hub ??= await startHub({
-    port: 0, // any free port; the UI is loaded from it directly
-    webDist: path.join(__dirname, "web"),
-  });
+  const url = await ensureHub();
 
   const win = new BrowserWindow({
     width: 1360,
@@ -58,7 +89,7 @@ async function createWindow() {
   });
   // Tell the UI it is inside the desktop shell, and on which OS, so it can
   // make its top bars draggable and leave room for the window buttons.
-  await win.loadURL(`${hub.url}/?shell=desktop&os=${process.platform}`);
+  await win.loadURL(`${url}/?shell=desktop&os=${process.platform}`);
 }
 
 app.whenReady().then(createWindow).catch((err) => {

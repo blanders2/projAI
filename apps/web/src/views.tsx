@@ -7,13 +7,16 @@ import { AgentWorkbench } from "./plugins.tsx";
 import { AgentBadge, SessionStatusPill } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "./repo.tsx";
-import { attempt, Button, cx, IconButton } from "./ui.tsx";
+import { attempt, Button, cx, IconButton, MenuButton } from "./ui.tsx";
 
 function Header({ title, children }: { title: ReactNode; children?: ReactNode }) {
   return (
-    <header className="titlebar titlebar-trailing flex h-11 shrink-0 items-center justify-between border-b border-line px-5">
-      <h1 className="truncate text-[14px] font-semibold">{title}</h1>
-      <div className="flex items-center gap-2">{children}</div>
+    <header className="titlebar titlebar-trailing flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-5">
+      <div className="flex min-w-0 items-center gap-2">
+        <MenuButton />
+        <h1 className="truncate text-[14px] font-semibold">{title}</h1>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">{children}</div>
     </header>
   );
 }

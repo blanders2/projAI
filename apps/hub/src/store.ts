@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Host, Platform, Project, Repo, Session, SessionEvent, StoredEvent } from "@projai/contracts";
+import type { Device, Host, Platform, Project, Repo, Session, SessionEvent, StoredEvent } from "@projai/contracts";
 
 export const LOCAL_HOST_ID = "local";
 
@@ -38,6 +38,17 @@ CREATE TABLE IF NOT EXISTS sessions (
   status      TEXT NOT NULL,
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key         TEXT PRIMARY KEY,
+  value       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS devices (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  token_hash    TEXT NOT NULL UNIQUE,
+  created_at    TEXT NOT NULL,
+  last_seen_at  TEXT
 );
 CREATE TABLE IF NOT EXISTS session_events (
   session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -269,5 +280,39 @@ export class Store {
     this.db
       .prepare("UPDATE session_events SET ts = ?, data = ? WHERE session_id = ? AND seq = ?")
       .run(stored.ts, JSON.stringify(stored.event), sessionId, stored.seq);
+  }
+
+  // settings
+  getSetting(key: string): string | null {
+    const r = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as Row | undefined;
+    return r ? String(r.value) : null;
+  }
+  setSetting(key: string, value: string) {
+    this.db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
+  // paired devices (only a hash of each device token is stored)
+  listDevices(): Device[] {
+    return (this.db.prepare("SELECT * FROM devices ORDER BY created_at").all() as Row[]).map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      createdAt: String(r.created_at),
+      lastSeenAt: s(r.last_seen_at),
+    }));
+  }
+  addDevice(name: string, tokenHash: string): Device {
+    const d: Device = { id: randomUUID(), name, createdAt: new Date().toISOString(), lastSeenAt: null };
+    this.db.prepare("INSERT INTO devices (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)").run(d.id, d.name, tokenHash, d.createdAt);
+    return d;
+  }
+  deviceByTokenHash(tokenHash: string): Device | undefined {
+    const r = this.db.prepare("SELECT * FROM devices WHERE token_hash = ?").get(tokenHash) as Row | undefined;
+    return r ? { id: String(r.id), name: String(r.name), createdAt: String(r.created_at), lastSeenAt: s(r.last_seen_at) } : undefined;
+  }
+  touchDevice(id: string) {
+    this.db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+  }
+  removeDevice(id: string) {
+    this.db.prepare("DELETE FROM devices WHERE id = ?").run(id);
   }
 }

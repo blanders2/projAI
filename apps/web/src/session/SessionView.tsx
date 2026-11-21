@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { call, useHub, useTranscript } from "../hub.ts";
 import { AgentWorkbench } from "../plugins.tsx";
 import { hostLabel } from "../repo.tsx";
-import { attempt, Button, cx } from "../ui.tsx";
+import { attempt, Button, cx, MenuButton } from "../ui.tsx";
 import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
 import { TranscriptView } from "./Transcript.tsx";
 
@@ -38,11 +38,14 @@ export function SessionView() {
   return (
     <div className="flex h-full flex-col">
       <header className="titlebar titlebar-trailing flex h-11 shrink-0 items-center gap-2.5 border-b border-line px-5">
+        <MenuButton />
         <AgentBadge agent={session.agent} />
         <h1 className="min-w-0 truncate text-[14px] font-semibold" title={session.title}>
           {session.title}
         </h1>
-        <SessionStatusPill status={session.status} />
+        <span className="hidden sm:inline-flex">
+          <SessionStatusPill status={session.status} />
+        </span>
         <span className="ml-auto hidden truncate text-[11.5px] text-faint md:block">
           {repo?.name} · {hostLabel(host)}
         </span>

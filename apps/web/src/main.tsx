@@ -1,30 +1,54 @@
-import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
-import { StrictMode } from "react";
+import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useRouterState } from "@tanstack/react-router";
+import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { connectHub } from "./hub.ts";
+import { checkPaired, connectHub } from "./hub.ts";
+import { PairPage } from "./PairPage.tsx";
+import { RemoteView } from "./RemoteView.tsx";
 import { applyShellClasses } from "./shell.ts";
 import { SessionView } from "./session/SessionView.tsx";
 import { Sidebar } from "./Sidebar.tsx";
-import { Toaster } from "./ui.tsx";
+import { cx, Toaster, useDrawer } from "./ui.tsx";
 import { HomeView, HostsView, ProjectView } from "./views.tsx";
 import "./styles.css";
 
-const rootRoute = createRootRoute({
-  component: () => (
+/** Desktop: sidebar beside the content. Phone: sidebar is a drawer from the left. */
+function Shell() {
+  const drawer = useDrawer((s) => s.open);
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  useEffect(() => useDrawer.setState({ open: false }), [pathname]);
+  return (
     <div className="flex h-full">
-      <Sidebar />
+      {/* One sidebar: in the layout on desktop, a slide-in drawer on phones. */}
+      <div
+        className={cx(
+          "fixed inset-0 z-40 bg-black/50 transition-opacity md:hidden",
+          drawer ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
+        onClick={() => useDrawer.setState({ open: false })}
+      />
+      <div
+        className={cx(
+          "fixed inset-y-0 left-0 z-50 flex transition-transform md:static md:z-auto md:translate-x-0 md:transition-none",
+          drawer ? "translate-x-0 shadow-2xl" : "-translate-x-full",
+        )}
+      >
+        <Sidebar />
+      </div>
       <main className="min-w-0 flex-1">
         <Outlet />
       </main>
       <Toaster />
     </div>
-  ),
-});
+  );
+}
+
+const rootRoute = createRootRoute({ component: Shell });
 
 const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: "/", component: HomeView }),
   createRoute({ getParentRoute: () => rootRoute, path: "/projects/$projectId", component: ProjectView }),
   createRoute({ getParentRoute: () => rootRoute, path: "/hosts", component: HostsView }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/remote", component: RemoteView }),
   createRoute({ getParentRoute: () => rootRoute, path: "/sessions/$sessionId", component: SessionView }),
 ]);
 
@@ -37,10 +61,27 @@ declare module "@tanstack/react-router" {
 }
 
 applyShellClasses();
-connectHub();
+const root = createRoot(document.getElementById("root")!);
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <RouterProvider router={router} />
-  </StrictMode>,
-);
+// A device that isn't paired gets only the pairing page (and no socket attempts).
+void checkPaired().then((paired) => {
+  if (!paired || location.pathname === "/pair") {
+    if (paired) {
+      location.replace("/");
+      return;
+    }
+    if (location.pathname !== "/pair") history.replaceState(null, "", `/pair${location.hash}`);
+    root.render(
+      <StrictMode>
+        <PairPage />
+      </StrictMode>,
+    );
+    return;
+  }
+  connectHub();
+  root.render(
+    <StrictMode>
+      <RouterProvider router={router} />
+    </StrictMode>,
+  );
+});

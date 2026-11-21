@@ -179,3 +179,49 @@ export const Snapshot = z.object({
   sessions: z.array(Session),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
+
+// ---- remote access ----------------------------------------------------------
+
+/**
+ * off              only this computer can use projAI
+ * tailscale-serve  the remote listener sits on loopback and `tailscale serve` publishes it over HTTPS on the tailnet
+ * tailnet-ip       the remote listener binds this machine's Tailscale IP directly (plain HTTP inside WireGuard)
+ */
+export const RemoteMode = z.enum(["off", "tailscale-serve", "tailnet-ip"]);
+export type RemoteMode = z.infer<typeof RemoteMode>;
+
+/** A phone/tablet/browser paired for remote access. */
+export const Device = z.object({
+  id: z.string(),
+  name: z.string(),
+  createdAt: z.string(),
+  lastSeenAt: z.string().nullable(),
+});
+export type Device = z.infer<typeof Device>;
+
+export const TailscaleInfo = z.object({
+  installed: z.boolean(),
+  running: z.boolean(),
+  /** MagicDNS name of this machine, e.g. "tpt.tail1234.ts.net". */
+  dnsName: z.string().nullable(),
+  ipv4: z.string().nullable(),
+  /** HTTPS certificates are enabled for the tailnet (needed for tailscale serve). */
+  httpsAvailable: z.boolean(),
+  error: z.string().nullable(),
+});
+export type TailscaleInfo = z.infer<typeof TailscaleInfo>;
+
+export const RemoteStatus = z.object({
+  mode: RemoteMode,
+  listening: z.boolean(),
+  /** Address to open on the phone. */
+  url: z.string().nullable(),
+  error: z.string().nullable(),
+  /** A command the user can run themselves if projAI could not set things up. */
+  manualCommand: z.string().nullable(),
+  tailscale: TailscaleInfo,
+  devices: z.array(Device),
+  /** The hub runs as a background service, so it stays up when the desktop window closes. */
+  background: z.boolean(),
+});
+export type RemoteStatus = z.infer<typeof RemoteStatus>;
