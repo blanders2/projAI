@@ -4,9 +4,6 @@
   "private": true,
   "type": "module",
   "description": "Central server: owns projects/hosts/repos, connects to hostd on each machine, serves the UI over HTTP + WebSocket.",
-  "bin": {
-    "projai": "./dist/hub.js"
-  },
   "scripts": {
     "predev": "pnpm --filter @projai/hostd build",
     "dev": "tsx watch src/main.ts",
