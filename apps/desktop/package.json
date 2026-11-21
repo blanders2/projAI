@@ -7,6 +7,7 @@
   "description": "Electron shell: runs the hub in-process and shows the web UI.",
   "scripts": {
     "build": "pnpm --filter @projai/hub build && pnpm --filter @projai/web build && esbuild src/main.ts --bundle --platform=node --target=node22 --format=cjs --external:electron --outfile=dist/main.cjs && node -e \"const fs=require('fs');fs.copyFileSync('../hostd/dist/hostd.cjs','dist/hostd.cjs');fs.cpSync('../web/dist','dist/web',{recursive:true})\"",
+    "prestart": "node node_modules/electron/install.js",
     "start": "electron .",
     "typecheck": "tsc -p tsconfig.json"
   },

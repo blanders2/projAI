@@ -9,9 +9,10 @@
   "scripts": {
     "dev": "pnpm --parallel --filter @projai/hub --filter @projai/web dev",
     "build": "pnpm -r build",
-    "start": "pnpm --filter @projai/hub start",
+    "start": "pnpm --filter @projai/desktop start",
     "typecheck": "pnpm -r typecheck",
-    "test": "vitest run"
+    "test": "vitest run",
+    "start:web": "pnpm --filter @projai/hub start"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

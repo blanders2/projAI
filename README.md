@@ -21,26 +21,23 @@ Agent sessions are next — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#road
 pnpm install
 ```
 
-Development (hub on :4317 with reload, UI on http://localhost:5317):
-
-```bash
-pnpm dev
-```
-
-Production-style, single process serving the built UI on http://127.0.0.1:4317:
+Desktop app (the normal way to use projAI). The first start downloads Electron's binary, since Electron 44+ no
+longer does that at install time:
 
 ```bash
 pnpm build && pnpm start
 ```
 
-Desktop app (Electron 44+ no longer downloads its binary at install time, hence the first command):
+Browser instead of a desktop window, serving the built UI on http://127.0.0.1:4317:
 
 ```bash
-node apps/desktop/node_modules/electron/install.js
+pnpm start:web
 ```
 
+Development with hot reload (hub on :4317, UI on http://localhost:5317):
+
 ```bash
-pnpm --filter @projai/desktop build && pnpm --filter @projai/desktop start
+pnpm dev
 ```
 
 Tests (unit + an end-to-end test that runs a real hub and hostd against throwaway git repos):
