@@ -8,6 +8,7 @@ import {
   PermissionOption,
   Platform,
   Project,
+  PushSubscriptionInfo,
   RemoteMode,
   RemoteStatus,
   Repo,
@@ -93,6 +94,14 @@ export const HubMethods = {
     result: z.object({ code: z.string(), url: z.string().nullable(), expiresAt: z.string() }),
   },
   "remote.revokeDevice": { params: z.object({ deviceId: z.string() }), result: Ok },
+
+  // Push notifications (Web Push). Phones call these, so they are not local-only.
+  "push.config": { params: z.object({}), result: z.object({ publicKey: z.string() }) },
+  /** Registers this browser for notifications (tied to the calling device, if remote). */
+  "push.subscribe": { params: z.object({ subscription: PushSubscriptionInfo }), result: Ok },
+  "push.unsubscribe": { params: z.object({ endpoint: z.string() }), result: Ok },
+  /** Sends a test notification to one subscription. */
+  "push.test": { params: z.object({ endpoint: z.string() }), result: Ok },
 } satisfies MethodTable;
 
 /**

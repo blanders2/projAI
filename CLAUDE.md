@@ -7,7 +7,8 @@ TypeScript. Do not introduce Effect.**
 
 Read `docs/ARCHITECTURE.md` for the design and roadmap. Current state: milestones 1 and 2 are done: hosts,
 projects, repos with live git status, open in VS Code / shell, Electron shell, plugin slots, agent sessions over
-ACP (Agent Client Protocol), and phone access (paired devices over Tailscale, background service, phone layout).
+ACP (Agent Client Protocol), and phone access (paired devices over Tailscale, background service, phone layout,
+push notifications for approvals).
 
 ## Layout
 
@@ -18,7 +19,7 @@ apps/hostd           per-machine daemon, JSON-RPC over stdio, bundled to one fil
                      runs agent CLIs as ACP clients (src/agents.ts, src/jsonrpc.ts)
 apps/hub             server: node:sqlite store, host connections, repo status polling, SessionManager, WebSocket API;
                      remote access (frontend.ts listeners, deviceAuth.ts pairing, remoteAccess.ts, tailscale.ts),
-                     background service (service.ts)
+                     background service (service.ts), Web Push (push.ts)
 apps/web             React 19 + Vite + TanStack Router + Tailwind v4 + Base UI + zustand
 apps/desktop         Electron: runs the hub in-process, frameless window (T3-style title bar)
 plugins              UI plugins, one folder each; plugins/index.ts lists the enabled ones
@@ -93,5 +94,11 @@ Don't build plugins unless asked.**
 - No Tailscale and no systemd here: remote access is tested with `apps/hub/test/fixtures/fake-tailscale.mjs`
   (`PROJAI_TAILSCALE` points at it; it reports node "box.tail123.ts.net" at 127.0.0.1), and phone views with
   Playwright device emulation against the remote listener on 127.0.0.1:4318.
+- Push: hub delivery is tested against a local HTTPS fake push service with real decryption
+  (`apps/hub/test/push.e2e.test.ts`). The service worker can be exercised with Chromium's
+  `ServiceWorker.deliverPushMessage` over CDP, but only in a headed browser (`xvfb-run`; headless denies
+  notification permission). Real push services are unreachable from here.
+- Hub dependencies that are CommonJS and `require()` Node built-ins (e.g. `web-push`) must stay `--external` in the
+  hub's ESM bundle (`apps/hub/package.json`), or `dist/hub.js` fails at startup even though tests pass.
 - Electron runs headless with `xvfb-run -a` and needs `--no-sandbox` as root. Playwright's `_electron` can drive
   it, and `import -window root` captures the real window including the native title-bar buttons.

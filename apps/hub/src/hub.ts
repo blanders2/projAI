@@ -1,11 +1,13 @@
 import fs from "node:fs";
+import type https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import type { WebSocket } from "ws";
-import { HubMethods, LOCAL_ONLY_METHODS, RpcPeer, type Handlers, type Snapshot, type WireMessage } from "@projai/contracts";
+import { AGENTS, HubMethods, LOCAL_ONLY_METHODS, RpcPeer, type Handlers, type Snapshot, type WireMessage } from "@projai/contracts";
 import { openInEditor, openInShell } from "./actions.ts";
 import { DeviceAuth } from "./deviceAuth.ts";
 import { closeServer, createFrontend, listen, type ClientIdentity } from "./frontend.ts";
+import { PushNotifier } from "./push.ts";
 import { RemoteAccess } from "./remoteAccess.ts";
 import { besideThisFile } from "./hostConnection.ts";
 import { HostManager } from "./hostManager.ts";
@@ -24,6 +26,8 @@ export interface HubOptions {
   log?: (msg: string) => void;
   /** Port for the remote (paired devices) listener. Defaults to $PROJAI_REMOTE_PORT or 4318. */
   remotePort?: number;
+  /** Tests only: HTTPS agent for push delivery (e.g. trusting a local fake push service). */
+  pushAgent?: https.Agent;
 }
 
 export interface RunningHub {
@@ -59,8 +63,9 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
 
   // Coalesce bursts of changes (e.g. 20 repos refreshing) into one push.
   let pushTimer: ReturnType<typeof setTimeout> | null = null;
+  let closing = false;
   const changed = () => {
-    if (pushTimer) return;
+    if (pushTimer || closing) return;
     pushTimer = setTimeout(() => {
       pushTimer = null;
       const snap = snapshot();
@@ -79,6 +84,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     },
   );
   const statuses: RepoStatusTracker = new RepoStatusTracker(store, hosts, changed, opts.intervals ?? DEFAULT_INTERVALS);
+  const push = new PushNotifier(store, log, opts.pushAgent);
   const sessions: SessionManager = new SessionManager(
     store,
     hosts,
@@ -87,6 +93,15 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       for (const c of clients) c.peer.notify("sessionEvents", { sessionId, events });
     },
     log,
+    (session, what) => {
+      const repo = store.getRepo(session.repoId);
+      void push.notifyAll({
+        title: `${AGENTS[session.agent].label} needs approval`,
+        body: `${what}\n${session.title}${repo ? ` · ${repo.name}` : ""}`,
+        tag: `session-${session.id}`,
+        url: `/sessions/${session.id}`,
+      });
+    },
   );
   /** Stops the agents of sessions that are about to disappear with their repo or project. */
   const stopSessionsWhere = async (match: (s: { repoId: string; projectId: string }) => boolean) => {
@@ -120,6 +135,24 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     },
     "remote.revokeDevice": ({ deviceId }) => {
       auth.revoke(deviceId);
+      return { ok: true as const };
+    },
+    "push.config": () => ({ publicKey: push.publicKey }),
+    "push.subscribe": ({ subscription }) => {
+      push.subscribe(subscription, null); // replaced per connection (records the device)
+      return { ok: true as const };
+    },
+    "push.unsubscribe": ({ endpoint }) => {
+      push.unsubscribe(endpoint);
+      return { ok: true as const };
+    },
+    "push.test": async ({ endpoint }) => {
+      await push.sendTo(endpoint, {
+        title: "projAI notifications are on",
+        body: "You'll get a notification like this when an agent needs your approval.",
+        tag: "projai-test",
+        url: "/",
+      });
       return { ok: true as const };
     },
     "hosts.add": (p) => {
@@ -238,7 +271,15 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     const peer = new RpcPeer<Record<never, never>, typeof HubMethods>({
       send: (msg) => ws.send(JSON.stringify(msg)),
       localTable: HubMethods,
-      handlers: { ...base, "client.info": () => ({ remote: who.remote, deviceName: who.device?.name ?? null }) },
+      handlers: {
+        ...base,
+        "client.info": () => ({ remote: who.remote, deviceName: who.device?.name ?? null }),
+        // Tie the subscription to the paired device, so unpairing also stops its notifications.
+        "push.subscribe": ({ subscription }) => {
+          push.subscribe(subscription, who.device?.id ?? null);
+          return { ok: true as const };
+        },
+      },
     });
     const client: Client = { peer, ws, who };
     clients.add(client);
@@ -282,6 +323,9 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     url,
     port,
     close: async () => {
+      closing = true;
+      if (pushTimer) clearTimeout(pushTimer);
+      sessions.shutdown();
       statuses.stop();
       hosts.closeAll();
       await remote.close();

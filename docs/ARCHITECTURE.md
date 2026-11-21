@@ -91,6 +91,13 @@
   `tailscale serve` publish it at `https://<machine>.<tailnet>.ts.net` (TLS by Tailscale); `tailnet-ip` binds the
   machine's Tailscale IPv4 directly (plain HTTP inside WireGuard). projAI only runs `tailscale serve` when the user
   picks that mode and turns it off when they leave it. Not verified against a real tailnet yet; tests use a fake CLI.
+- **Notifications.** When a session starts waiting for approval, the hub sends Web Push (RFC 8030/8291 via the
+  `web-push` library, VAPID key pair created once and kept in settings) to every registered browser; payloads are
+  encrypted per browser, a per-session `Topic` collapses stale ones, TTL is an hour, and subscriptions the push
+  service reports gone (404/410) are deleted. Subscriptions belong to a paired device and disappear when it is
+  unpaired. `apps/web/public/sw.js` shows them and opens the session on tap. The desktop app has no push service
+  (Electron), so the page itself shows a notification when it sees the status change and you are not looking at
+  that session; browsers that already get push skip this to avoid duplicates.
 - **Background service.** `projai service install` writes a systemd user unit (Linux) that runs the built hub and
   captures `PATH` and `SSH_AUTH_SOCK`, because services start with a bare environment. API keys are deliberately not
   copied into the unit. The desktop app probes `127.0.0.1:4317/api/health` and attaches to a running hub; otherwise
@@ -116,8 +123,8 @@ Session status: `starting → idle ⇄ running ⇄ awaiting-approval`, and `stop
 4. **Embedded terminal** (xterm.js over a hostd PTY: node-pty on Linux, ConPTY on Windows).
 5. **Worktrees per session**, diff review, commit/push/PR.
 6. **Phone access (done):** remote listener with device pairing, Tailscale HTTPS or direct, background service,
-   phone layout, home-screen manifest. Next: push notifications when an agent needs approval (needs a service
-   worker and HTTPS), macOS/Windows background services, packaging and auto-update.
+   phone layout, home-screen manifest, push notifications for approvals. Next: macOS/Windows background
+   services, packaging and auto-update.
 7. Plugins: the slots exist (`sidebar`, `agent.left`, `agent.right`) with no plugins built. Later: settings,
    enable/disable in the UI, hub- and hostd-side hooks.
 

@@ -7,16 +7,18 @@
   "scripts": {
     "predev": "pnpm --filter @projai/hostd build",
     "dev": "tsx watch src/main.ts",
-    "build": "pnpm --filter @projai/hostd build && esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --external:ws --outfile=dist/hub.js && node -e \"require('fs').copyFileSync('../hostd/dist/hostd.cjs','dist/hostd.cjs')\"",
+    "build": "pnpm --filter @projai/hostd build && esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --external:ws --external:web-push --outfile=dist/hub.js && node -e \"require('fs').copyFileSync('../hostd/dist/hostd.cjs','dist/hostd.cjs')\"",
     "start": "node dist/hub.js",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@projai/contracts": "workspace:*",
+    "web-push": "3.6.7",
     "ws": "^8.23.0"
   },
   "devDependencies": {
     "@agentclientprotocol/sdk": "2.9.1",
+    "@types/web-push": "3.6.4",
     "@types/ws": "^8.18.1"
   },
   "exports": {

@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { ArrowUp, Square, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { call, useHub, useTranscript } from "../hub.ts";
+import { clearSessionNotifications } from "../notifications.ts";
 import { AgentWorkbench } from "../plugins.tsx";
 import { hostLabel } from "../repo.tsx";
 import { attempt, Button, cx, MenuButton } from "../ui.tsx";
@@ -20,6 +21,11 @@ export function SessionView() {
   const project = snapshot?.projects.find((p) => p.id === session?.projectId) ?? null;
   const host = snapshot?.hosts.find((h) => h.id === repo?.hostId);
   const transcript = useMemo(() => reduceTranscript(events ?? []), [events]);
+
+  // Looking at the session answers its notification.
+  useEffect(() => {
+    void clearSessionNotifications(sessionId);
+  }, [sessionId, session?.status]);
 
   // Stick to the bottom while new output arrives, unless the user scrolled up.
   const scroller = useRef<HTMLDivElement>(null);

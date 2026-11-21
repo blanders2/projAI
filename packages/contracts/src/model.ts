@@ -225,3 +225,22 @@ export const RemoteStatus = z.object({
   background: z.boolean(),
 });
 export type RemoteStatus = z.infer<typeof RemoteStatus>;
+
+// ---- notifications ---------------------------------------------------------
+
+/** A browser's Web Push subscription (PushSubscription.toJSON()). */
+export const PushSubscriptionInfo = z.object({
+  endpoint: z.string().url(),
+  keys: z.object({ p256dh: z.string().min(1), auth: z.string().min(1) }),
+});
+export type PushSubscriptionInfo = z.infer<typeof PushSubscriptionInfo>;
+
+/** What a notification says; the service worker shows it and opens `url` on tap. */
+export const PushPayload = z.object({
+  title: z.string(),
+  body: z.string(),
+  /** Same tag replaces an earlier notification (one per session). */
+  tag: z.string(),
+  url: z.string(),
+});
+export type PushPayload = z.infer<typeof PushPayload>;

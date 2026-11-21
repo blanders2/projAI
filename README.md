@@ -80,6 +80,16 @@ On Linux, `tailscale serve` needs root unless you make yourself the operator onc
 
 Paired devices can do everything except change remote-access settings and open programs on the computer.
 
+### Notifications when an agent needs approval
+
+- **Phone:** tap **Turn on notifications** at the bottom of the sidebar (it sends a test). This uses Web Push, so it
+  works with the app closed. It needs the **Tailscale, HTTPS** mode; on iPhone, first add projAI to the Home
+  Screen (Share → Add to Home Screen) and turn notifications on from there (iOS 16.4+).
+- **Desktop app:** on by default; you get a system notification when a session starts waiting and you're not
+  looking at it. Toggle it in the same place.
+- Tapping a notification opens that session; opening the session clears it. Notifications are end-to-end
+  encrypted to your browser; the push service (Google/Apple/Mozilla) only relays them.
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -88,6 +98,7 @@ Paired devices can do everything except change remote-access settings and open p
 | `PROJAI_PORT` | `4317` | Hub HTTP/WebSocket port (binds 127.0.0.1 only) |
 | `PROJAI_REMOTE_PORT` | `4318` | Port of the remote (paired devices) listener |
 | `PROJAI_TAILSCALE` | `tailscale` | Path to the Tailscale CLI |
+| `PROJAI_VAPID_SUBJECT` | `mailto:projai@example.com` | Contact sent to push services with each notification |
 | `PROJAI_EDITOR` | `code` | Editor CLI for "Open in VS Code" |
 | `PROJAI_TERMINAL` | per-OS | Terminal launcher prefix for "Open in shell", e.g. `kitty -e` or `wezterm start --` |
 | `PROJAI_AGENT_<KIND>` | see above | Command for an agent on that machine, e.g. `PROJAI_AGENT_GEMINI="/opt/bin/gemini --acp"` (or a JSON array) |

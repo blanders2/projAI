@@ -2,6 +2,7 @@ import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, use
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { checkPaired, connectHub } from "./hub.ts";
+import { registerServiceWorker, useApprovalAlerts } from "./notifications.ts";
 import { PairPage } from "./PairPage.tsx";
 import { RemoteView } from "./RemoteView.tsx";
 import { applyShellClasses } from "./shell.ts";
@@ -16,6 +17,7 @@ function Shell() {
   const drawer = useDrawer((s) => s.open);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   useEffect(() => useDrawer.setState({ open: false }), [pathname]);
+  useApprovalAlerts(pathname, navigateTo);
   return (
     <div className="flex h-full">
       {/* One sidebar: in the layout on desktop, a slide-in drawer on phones. */}
@@ -53,6 +55,8 @@ const routeTree = rootRoute.addChildren([
 ]);
 
 const router = createRouter({ routeTree });
+/** For notification taps: in-app navigation without a reload. */
+const navigateTo = (url: string) => void router.history.push(url);
 
 declare module "@tanstack/react-router" {
   interface Register {
@@ -79,6 +83,7 @@ void checkPaired().then((paired) => {
     return;
   }
   connectHub();
+  void registerServiceWorker(navigateTo);
   root.render(
     <StrictMode>
       <RouterProvider router={router} />

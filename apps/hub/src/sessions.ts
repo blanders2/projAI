@@ -27,6 +27,8 @@ export class SessionManager {
   private lastEvent = new Map<string, StoredEvent>();
   private outbox = new Map<string, Map<number, StoredEvent>>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Set when the hub is shutting down: late agent events must not touch the closed store. */
+  private closed = false;
 
   constructor(
     private store: Store,
@@ -34,6 +36,8 @@ export class SessionManager {
     private changed: () => void,
     private pushEvents: (sessionId: string, events: StoredEvent[]) => void,
     private log: (msg: string) => void,
+    /** Called when an agent stops to ask for approval (drives notifications). */
+    private onApprovalNeeded: (session: Session, what: string) => void = () => {},
   ) {}
 
   // ---- commands from the UI -------------------------------------------------
@@ -77,12 +81,13 @@ export class SessionManager {
       .peer(hostId)
       .then((peer) => peer.call("agent.prompt", { key: sessionId, text }, { timeoutMs: 0 }))
       .then(({ stopReason }) => {
+        if (this.closed) return;
         this.record(sessionId, { kind: "turn_end", stopReason });
         if (this.live.has(sessionId)) this.update(sessionId, { status: "idle" });
       })
       .catch((err: unknown) => {
         // If the agent died, onExited already recorded why.
-        if (!this.live.has(sessionId)) return;
+        if (this.closed || !this.live.has(sessionId)) return;
         this.record(sessionId, { kind: "error", message: errorText(err) });
         this.update(sessionId, { status: "idle" });
       });
@@ -133,7 +138,14 @@ export class SessionManager {
 
   // ---- notifications from hostd ----------------------------------------------
 
+  /** Stop handling agent events; called before the store closes. */
+  shutdown() {
+    this.closed = true;
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+  }
+
   onHostNotification(hostId: string, method: string, params: unknown) {
+    if (this.closed) return;
     if (method === "agent.update") {
       const p = HostdNotifications["agent.update"].safeParse(params);
       if (!p.success || p.data.replay || this.live.get(p.data.key) !== hostId) return;
@@ -148,6 +160,9 @@ export class SessionManager {
       const { key, requestId, toolCall, options } = p.data;
       this.record(key, { kind: "permission", requestId, toolCall, options });
       this.update(key, { status: "awaiting-approval" });
+      const what = typeof toolCall?.title === "string" && toolCall.title ? toolCall.title : "run a tool";
+      const session = this.store.getSession(key);
+      if (session) this.onApprovalNeeded(session, what);
     } else if (method === "agent.exited") {
       const p = HostdNotifications["agent.exited"].safeParse(params);
       if (p.success) this.onExited(p.data.key, p.data.reason);
@@ -156,6 +171,7 @@ export class SessionManager {
 
   /** The hostd connection to a host dropped: every agent it ran is gone. */
   onHostDisconnected(hostId: string, reason: string) {
+    if (this.closed) return;
     for (const [sessionId, h] of [...this.live]) {
       if (h === hostId) this.onExited(sessionId, `Lost connection to the host (${reason})`);
     }

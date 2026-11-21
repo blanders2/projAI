@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Device, Host, Platform, Project, Repo, Session, SessionEvent, StoredEvent } from "@projai/contracts";
+import type { Device, PushSubscriptionInfo, Host, Platform, Project, Repo, Session, SessionEvent, StoredEvent } from "@projai/contracts";
 
 export const LOCAL_HOST_ID = "local";
 
@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS devices (
   token_hash    TEXT NOT NULL UNIQUE,
   created_at    TEXT NOT NULL,
   last_seen_at  TEXT
+);
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  endpoint    TEXT PRIMARY KEY,
+  device_id   TEXT REFERENCES devices(id) ON DELETE CASCADE,
+  p256dh      TEXT NOT NULL,
+  auth        TEXT NOT NULL,
+  created_at  TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS session_events (
   session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -314,5 +321,27 @@ export class Store {
   }
   removeDevice(id: string) {
     this.db.prepare("DELETE FROM devices WHERE id = ?").run(id);
+  }
+
+  // push subscriptions (removed with their device)
+  listPushSubscriptions(): PushSubscriptionInfo[] {
+    return (this.db.prepare("SELECT * FROM push_subscriptions").all() as Row[]).map((r) => ({
+      endpoint: String(r.endpoint),
+      keys: { p256dh: String(r.p256dh), auth: String(r.auth) },
+    }));
+  }
+  getPushSubscription(endpoint: string): PushSubscriptionInfo | undefined {
+    return this.listPushSubscriptions().find((s) => s.endpoint === endpoint);
+  }
+  savePushSubscription(sub: PushSubscriptionInfo, deviceId: string | null) {
+    this.db
+      .prepare(
+        `INSERT INTO push_subscriptions (endpoint, device_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(endpoint) DO UPDATE SET device_id = excluded.device_id, p256dh = excluded.p256dh, auth = excluded.auth`,
+      )
+      .run(sub.endpoint, deviceId, sub.keys.p256dh, sub.keys.auth, new Date().toISOString());
+  }
+  removePushSubscription(endpoint: string) {
+    this.db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").run(endpoint);
   }
 }

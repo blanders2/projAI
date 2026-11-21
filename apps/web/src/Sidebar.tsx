@@ -3,6 +3,7 @@ import { ChevronRight, FolderGit2, Plus, Server, Smartphone } from "lucide-react
 import { useState } from "react";
 import type { Project, Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
+import { NotificationsControl } from "./NotificationsControl.tsx";
 import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { SidebarPluginSections } from "./plugins.tsx";
@@ -51,6 +52,7 @@ export function Sidebar() {
       <SidebarPluginSections scope={{ project: snapshot?.projects.find((p) => p.id === params.projectId) ?? null, repo: null, session: null }} />
 
       <div className="flex flex-col gap-0.5 border-t border-line p-1.5">
+        <NotificationsControl />
         <Link
           to="/hosts"
           className="flex h-8 items-center gap-2 rounded-md px-2 text-muted hover:bg-raised hover:text-fg [&.active]:bg-raised [&.active]:text-fg"
