@@ -4,6 +4,8 @@
 
 - **One computer runs everything.** projAI organizes and changes files and agent sessions on many computers on
   your network from a single one, reaching the others over SSH (and remote sessions).
+- **A project console.** Beyond code: projAI recognizes the project's important files wherever they live (a
+  schematic, a board layout, a datasheet) and gives you a link that opens them.
 - **Projects first.** A project is a set of repository instances spread across local and remote computers, plus
   folders, the agent sessions working in them, and (later) trackers. See [Vocabulary](#vocabulary).
 - **Repos anywhere.** A repository is a checkout on a *host*: this computer, or any Linux/Windows machine over SSH.
@@ -29,6 +31,7 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Implicit today (instances only) |
 | **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) working in one location, on that location's computer. It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
 | **Tracker** | An external project management source linked to a project: a GitHub repository's issues, or a Plan.io project. | Planned |
+| **Artifact** | A file of a known kind found in a location, such as a schematic, with ways to open or preview it (roadmap 13). The kinds are defined by detection rules. | Planned |
 | **Work item** | A bug, feature request or task pulled in from a tracker. Sessions can be started from one and stay linked to it; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Planned |
 
 Relationships:
@@ -310,6 +313,42 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
     Open questions for this stage: should a status change ever happen without asking; should comments be posted as
     you or marked as written by an agent; should time be logged per session, per day, or only when you ask; and
     should the work-item tools be offered in sessions not started from a work item (picking an item first).
+
+Project console:
+
+13. **Detected files (artifacts) with open links.** projAI notices that certain files are present in a project's
+    locations, such as a schematic, and offers a link that opens them. In steps:
+    1. *Detection rules.* A rule names a kind of file and how to recognize it: glob patterns (e.g. KiCad
+       `*.kicad_sch` / `*.kicad_pro`, Altium `*.SchDoc` / `*.PrjPcb`, Eagle `*.sch`, LTspice `*.asc`), optionally
+       a check of the first bytes, and an icon. projAI ships rules for common schematic and PCB formats; you can
+       add your own, globally or per project. Multi-file formats are grouped: a KiCad project is one artifact
+       (its `.kicad_pro`), not one per sheet.
+    2. *Scanning on the computer that holds the files.* hostd scans each location (git-tracked and untracked files
+       for repository instances, a bounded walk for folders, skipping build and dependency directories), caches the
+       result, and rescans along with the status polling or on demand. Only paths and sizes reach the hub; files
+       stay where they are.
+    3. *Where they show.* Each location lists its artifacts ("Schematic: power-board.kicad_pro") with an Open link,
+       and the project page has a Files section gathering them across all locations and computers.
+    4. *Opening.* Per kind, the ways that make sense:
+       - **Open on this computer** with the default app (or one set per rule). Local files open in place. Files
+         on another computer are first copied (scp, the whole project for multi-file formats) into a local working
+         copy, clearly labelled as a copy; sending changes back is a separate, explicit step that warns if the
+         original changed meanwhile.
+       - **Preview in projAI:** where the format's tool has a command-line export, render on the computer that
+         holds the files (e.g. `kicad-cli sch export svg` / `pdf`) and show the result in the browser, so it works
+         on the phone too. Previews refresh when the file changes.
+       - **Open folder / VS Code / shell** at the artifact, using the existing actions.
+
+       Launching programs stays local-only (`LOCAL_ONLY_METHODS`); previews are available to paired devices.
+    5. *Agents know about them.* A session's context can include the location's artifacts, so you can mention a
+       schematic and the agent gets an exported netlist or BOM rather than an unreadable file.
+
+    This may be built as a new plugin capability (rules, scanners and openers contributed by plugins), since the
+    useful set depends on your tools.
+
+    Open questions: which formats and tools you use (KiCad, Altium, Eagle, OrCAD, LTspice, others); whether
+    editing a remote schematic through a local copy is wanted, or opening it on the computer that holds it (which
+    needs a desktop session there, e.g. remote desktop); and whether artifacts should also appear in the sidebar.
 
 ## Known limitations
 

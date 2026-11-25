@@ -17,8 +17,9 @@ Use these terms (full table, relationships and open questions in `docs/ARCHITECT
 trackers), **Repository** (a codebase, by git remote), **Repository instance** (code: `Repo`; a repository on one
 computer at one path), **Folder** (a non-git directory in a project), **Location** (an instance or folder),
 **Session** (an agent conversation in one location, belonging to the project), **Tracker** (GitHub or Plan.io,
-planned) and **Work item** (a bug/feature request from a tracker). Repositories, folders, trackers and work items
-are planned (roadmap 8-12); don't build them unless asked.
+planned), **Work item** (a bug/feature request from a tracker) and **Artifact** (a detected file of a known kind,
+e.g. a schematic, with open/preview links). Repositories, folders, trackers, work items and artifacts are planned
+(roadmap 8-13); don't build them unless asked.
 
 ## Layout
 
