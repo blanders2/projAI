@@ -1,6 +1,6 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { groupSessions, type Session } from "@projai/contracts";
-import { Bot, ChevronRight, FolderGit2, Pin, Plus, RotateCw, Trash2 } from "lucide-react";
+import { Bot, ChevronRight, FolderGit2, Monitor, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AddHostDialog, AddRepoDialog } from "./dialogs.tsx";
 import { call, useHub } from "./hub.ts";
@@ -60,24 +60,45 @@ export function ProjectView() {
   const repos = snapshot.repos.filter((r) => r.projectId === projectId);
   const sessions = snapshot.sessions.filter((s) => s.projectId === projectId);
   const grouped = groupSessions(sessions);
-  const sessionRow = (s: Session) => (
-    <div key={s.id} className="group/session flex items-center border-b border-line bg-panel last:border-b-0 hover:bg-raised">
-      <Link to="/sessions/$sessionId" params={{ sessionId: s.id }} className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pl-3">
-        <AgentBadge agent={s.agent} className={s.completedAt ? "opacity-60" : undefined} />
-        <span className={cx("min-w-0 flex-1 truncate font-medium", s.completedAt && "text-muted")}>{s.title}</span>
-        {s.pinnedAt && <Pin aria-label="Pinned" className="size-3 shrink-0 text-faint" />}
-        <span className="hidden truncate text-[11.5px] text-faint sm:block">
-          {repos.find((r) => r.id === s.repoId)?.name} · {timeAgo(s.completedAt ?? s.updatedAt)}
-        </span>
-        {s.completedAt ? (
-          <span className="inline-flex h-5 items-center rounded-full bg-raised px-2 text-[11px] font-medium text-muted">Completed</span>
-        ) : (
-          <SessionStatusPill status={s.status} />
-        )}
-      </Link>
-      <SessionMenu session={s} className="mx-2" />
-    </div>
-  );
+  const sessionRow = (s: Session) => {
+    const repo = repos.find((r) => r.id === s.repoId);
+    const host = snapshot.hosts.find((h) => h.id === repo?.hostId);
+    const hostState = snapshot.hostStates.find((h) => h.hostId === repo?.hostId);
+    const HostIcon = host?.kind === "ssh" ? Server : Monitor;
+    const offline = host?.kind === "ssh" && hostState?.state !== "connected";
+    return (
+      <div key={s.id} className="group/session flex items-center border-b border-line bg-panel last:border-b-0 hover:bg-raised">
+        <Link to="/sessions/$sessionId" params={{ sessionId: s.id }} className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-3">
+          <AgentBadge agent={s.agent} className={s.completedAt ? "opacity-60" : undefined} />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className={cx("min-w-0 truncate font-medium", s.completedAt && "text-muted")}>{s.title}</span>
+              {s.pinnedAt && <Pin aria-label="Pinned" className="size-3 shrink-0 text-faint" />}
+            </span>
+            {/* Where it runs: the computer first, then the repository instance on it. */}
+            <span className="flex min-w-0 items-center gap-1 text-[11.5px] text-faint">
+              <span
+                className={cx("inline-flex min-w-0 shrink-0 items-center gap-1", offline ? "text-warn" : "text-muted")}
+                title={offline ? `${hostLabel(host)} is not connected` : `Runs on ${hostLabel(host)}`}
+              >
+                <HostIcon className="size-3 shrink-0" />
+                <span className="max-w-[160px] truncate">{hostLabel(host)}</span>
+              </span>
+              <span className="min-w-0 truncate">
+                · {repo?.name ?? "removed repository"} · {timeAgo(s.completedAt ?? s.updatedAt)}
+              </span>
+            </span>
+          </span>
+          {s.completedAt ? (
+            <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-raised px-2 text-[11px] font-medium text-muted">Completed</span>
+          ) : (
+            <SessionStatusPill status={s.status} />
+          )}
+        </Link>
+        <SessionMenu session={s} className="mx-2" />
+      </div>
+    );
+  };
 
   return (
     <div className="flex h-full flex-col">
