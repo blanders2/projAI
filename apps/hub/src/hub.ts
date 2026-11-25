@@ -3,16 +3,26 @@ import type https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import type { WebSocket } from "ws";
-import { AGENTS, HubMethods, LOCAL_ONLY_METHODS, RpcPeer, type Handlers, type Snapshot, type WireMessage } from "@projai/contracts";
+import {
+  AGENTS,
+  HubMethods,
+  HubSettings as HubSettingsSchema,
+  LOCAL_ONLY_METHODS,
+  RpcPeer,
+  type Handlers,
+  type HubSettings,
+  type Snapshot,
+  type WireMessage,
+} from "@projai/contracts";
 import { openInEditor, openInShell } from "./actions.ts";
 import { AttachmentStore } from "./attachments.ts";
 import { DeviceAuth } from "./deviceAuth.ts";
-import { closeServer, createFrontend, listen, type ClientIdentity } from "./frontend.ts";
+import { closeServer, createFrontend, HUB_VERSION, listen, type ClientIdentity } from "./frontend.ts";
 import { PushNotifier } from "./push.ts";
 import { RemoteAccess } from "./remoteAccess.ts";
 import { besideThisFile } from "./hostConnection.ts";
 import { HostManager } from "./hostManager.ts";
-import { DEFAULT_INTERVALS, RepoStatusTracker, type PollIntervals } from "./repoStatus.ts";
+import { RepoStatusTracker, type PollIntervals } from "./repoStatus.ts";
 import { SessionManager } from "./sessions.ts";
 import { Store } from "./store.ts";
 
@@ -61,6 +71,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     repos: store.listRepos(),
     repoStatuses: statuses.list(),
     sessions: store.listSessions(),
+    settings: store.getHubSettings(),
   });
 
   // Coalesce bursts of changes (e.g. 20 repos refreshing) into one push.
@@ -85,7 +96,8 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       onDisconnected: (hostId, reason) => sessions.onHostDisconnected(hostId, reason),
     },
   );
-  const statuses: RepoStatusTracker = new RepoStatusTracker(store, hosts, changed, opts.intervals ?? DEFAULT_INTERVALS);
+  const intervalsFrom = (s: HubSettings): PollIntervals => ({ statusMs: s.statusIntervalSec * 1000, fetchMs: s.fetchIntervalMin * 60_000 });
+  const statuses: RepoStatusTracker = new RepoStatusTracker(store, hosts, changed, opts.intervals ?? intervalsFrom(store.getHubSettings()));
   const push = new PushNotifier(store, log, opts.pushAgent);
   const sessions: SessionManager = new SessionManager(
     store,
@@ -96,10 +108,21 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     },
     log,
     (session, what, kind) => {
+      const wanted = store.getHubSettings().notify;
+      if ((kind === "approval" || kind === "question") && !wanted.approvals) return;
+      if (kind === "done" && !wanted.turnEnd) return;
+      if (kind === "failed" && !wanted.failures) return;
       const repo = store.getRepo(session.repoId);
+      const agent = AGENTS[session.agent].label;
+      const title = {
+        approval: `${agent} needs approval`,
+        question: `${agent} has a question`,
+        done: `${agent} finished`,
+        failed: `${agent} stopped with an error`,
+      }[kind];
       void push.notifyAll({
-        title: kind === "question" ? `${AGENTS[session.agent].label} has a question` : `${AGENTS[session.agent].label} needs approval`,
-        body: `${what}\n${session.title}${repo ? ` · ${repo.name}` : ""}`,
+        title,
+        body: `${what.slice(0, 300)}\n${session.title}${repo ? ` · ${repo.name}` : ""}`,
         tag: `session-${session.id}`,
         url: `/sessions/${session.id}`,
       });
@@ -126,6 +149,15 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
 
   const handlers: Handlers<typeof HubMethods> = {
     "state.snapshot": () => snapshot(),
+    "hub.info": () => ({ version: HUB_VERSION, dataDir, background: process.env.PROJAI_SERVICE === "1", platform: process.platform }),
+    "settings.update": (patch) => {
+      const current = store.getHubSettings();
+      const next = HubSettingsSchema.parse({ ...current, ...patch, notify: { ...current.notify, ...(patch.notify ?? {}) } });
+      store.saveHubSettings(next);
+      if (!opts.intervals) statuses.setIntervals(intervalsFrom(next));
+      changed();
+      return next;
+    },
     "client.info": () => ({ remote: false, deviceName: null }), // replaced per connection
     "remote.status": () => remote.status(),
     "remote.configure": async ({ mode }) => {

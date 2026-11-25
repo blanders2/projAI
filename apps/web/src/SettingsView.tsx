@@ -1,0 +1,205 @@
+import type { Host } from "@projai/contracts";
+import { AGENT_KINDS, AGENTS, type AgentAvailability, type AgentKind, type HubSettings } from "@projai/contracts";
+import { Link, useParams } from "@tanstack/react-router";
+import { Bell, Bot, Loader2, Server, SlidersHorizontal, Smartphone, type LucideIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { call, useHub } from "./hub.ts";
+import { NotificationsSettings } from "./NotificationsControl.tsx";
+import { hostLabel } from "./repo.tsx";
+import { RemoteSettings } from "./RemoteView.tsx";
+import { AgentBadge } from "./session/meta.tsx";
+import { attempt, cx, MenuButton } from "./ui.tsx";
+import { ComputersSettings } from "./views.tsx";
+
+/** Stable empty list: a new [] on every render would make the hub store re-render forever. */
+const NO_HOSTS: Host[] = [];
+
+type Section = { id: string; label: string; icon: LucideIcon; render: () => ReactNode; localOnly?: boolean };
+
+const SECTIONS: Section[] = [
+  { id: "general", label: "General", icon: SlidersHorizontal, render: () => <GeneralSettings /> },
+  { id: "notifications", label: "Notifications", icon: Bell, render: () => <NotificationsSettings /> },
+  { id: "computers", label: "Computers", icon: Server, render: () => <ComputersSettings /> },
+  { id: "agents", label: "Agents", icon: Bot, render: () => <AgentsSettings /> },
+  // Managing remote access from a paired phone isn't allowed (LOCAL_ONLY_METHODS).
+  { id: "remote", label: "Remote access", icon: Smartphone, render: () => <RemoteSettings />, localOnly: true },
+];
+
+/** Settings: one page with a section list (a row of tabs on phones). */
+export function SettingsView() {
+  const { section } = useParams({ strict: false }) as { section?: string };
+  const remote = useHub((s) => s.client?.remote ?? true);
+  const sections = SECTIONS.filter((s) => !s.localOnly || !remote);
+  const current = sections.find((s) => s.id === section) ?? sections[0]!;
+  return (
+    <div className="flex h-full flex-col">
+      <header className="titlebar titlebar-trailing flex h-11 shrink-0 items-center gap-2 border-b border-line px-5">
+        <MenuButton />
+        <h1 className="text-[14px] font-semibold">Settings</h1>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-line p-2 md:w-[200px] md:flex-col md:border-r md:border-b-0">
+          {sections.map((s) => (
+            <Link
+              key={s.id}
+              to="/settings/$section"
+              params={{ section: s.id }}
+              className={cx(
+                "flex h-8 shrink-0 items-center gap-2 rounded-md px-2.5 text-[12.5px] whitespace-nowrap",
+                s.id === current.id ? "bg-raised text-fg" : "text-muted hover:bg-raised hover:text-fg",
+              )}
+            >
+              <s.icon className="size-3.5" />
+              {s.label}
+            </Link>
+          ))}
+        </nav>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-[760px] p-5">
+            <h2 className="mb-4 text-[15px] font-semibold">{current.label}</h2>
+            {current.render()}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Card({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border border-line bg-panel p-4">
+      <h3 className="text-[13px] font-semibold">{title}</h3>
+      {hint && <p className="mt-0.5 text-[12px] text-faint">{hint}</p>}
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
+
+const save = (patch: Partial<Omit<HubSettings, "notify">>) => void attempt(() => call("settings.update", patch));
+const select = "h-8 rounded-md border border-line bg-bg px-2 text-[13px] text-fg outline-none focus:border-accent";
+
+function GeneralSettings() {
+  const settings = useHub((s) => s.snapshot?.settings);
+  const conn = useHub((s) => s.conn);
+  const [info, setInfo] = useState<{ version: string; dataDir: string; background: boolean; platform: string } | null>(null);
+  useEffect(() => {
+    if (conn !== "open") return;
+    void call("hub.info", {})
+      .then(setInfo)
+      .catch(() => {});
+  }, [conn]);
+  if (!settings) return null;
+  return (
+    <div className="flex flex-col gap-5">
+      <Card title="New sessions" hint="The agent picked first in the New session dialog, when it's installed on that computer.">
+        <select value={settings.defaultAgent ?? ""} onChange={(e) => save({ defaultAgent: (e.target.value || null) as AgentKind | null })} className={select}>
+          <option value="">First one installed</option>
+          {AGENT_KINDS.map((k) => (
+            <option key={k} value={k}>
+              {AGENTS[k].label}
+            </option>
+          ))}
+        </select>
+      </Card>
+
+      <Card title="Repository status" hint="How often projAI checks each repository instance, on every computer.">
+        <div className="flex flex-col gap-2.5 text-[13px]">
+          <label className="flex flex-wrap items-center gap-2">
+            <span className="w-44 text-muted">Check git status every</span>
+            <select value={settings.statusIntervalSec} onChange={(e) => save({ statusIntervalSec: Number(e.target.value) })} className={select}>
+              {[10, 15, 30, 60, 120, 300, 600].map((n) => (
+                <option key={n} value={n}>
+                  {n < 60 ? `${n} seconds` : `${n / 60} minute${n === 60 ? "" : "s"}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-wrap items-center gap-2">
+            <span className="w-44 text-muted">Fetch from the remote every</span>
+            <select value={settings.fetchIntervalMin} onChange={(e) => save({ fetchIntervalMin: Number(e.target.value) })} className={select}>
+              {[0, 1, 5, 15, 30, 60].map((n) => (
+                <option key={n} value={n}>
+                  {n === 0 ? "Never (only when I refresh)" : `${n} minute${n === 1 ? "" : "s"}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="text-[12px] text-faint">Fetching keeps "behind" counts current; it only downloads, never changes your files.</p>
+        </div>
+      </Card>
+
+      <Card title="About">
+        {!info ? (
+          <Loader2 className="size-4 animate-spin text-faint" />
+        ) : (
+          <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12.5px]">
+            <span className="text-faint">Version</span>
+            <span>projAI {info.version}</span>
+            <span className="text-faint">Runs as</span>
+            <span>{info.background ? "Background service" : "Part of this window"}</span>
+            <span className="text-faint">Data</span>
+            <span className="font-mono break-all">{info.dataDir}</span>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/** Which agent CLIs each computer has, and how to install the missing ones. */
+function AgentsSettings() {
+  const hosts = useHub((s) => s.snapshot?.hosts ?? NO_HOSTS);
+  const [hostId, setHostId] = useState("local");
+  const [agents, setAgents] = useState<AgentAvailability[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const conn = useHub((s) => s.conn);
+  useEffect(() => {
+    if (conn !== "open") return;
+    let alive = true;
+    setAgents(null);
+    setError(null);
+    call("agents.detect", { hostId })
+      .then((r) => alive && setAgents(r.agents))
+      .catch((e: Error) => alive && setError(e.message));
+    return () => {
+      alive = false;
+    };
+  }, [hostId, conn]);
+  return (
+    <div className="flex flex-col gap-4">
+      <label className="flex items-center gap-2 text-[13px]">
+        <span className="text-muted">Computer</span>
+        <select value={hostId} onChange={(e) => setHostId(e.target.value)} className={select}>
+          {hosts.map((h) => (
+            <option key={h.id} value={h.id}>
+              {hostLabel(h)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error && <p className="text-[12.5px] text-bad">{error}</p>}
+      {!agents && !error && <Loader2 className="size-4 animate-spin text-faint" />}
+      {agents && (
+        <div className="overflow-hidden rounded-lg border border-line">
+          {agents.map((a) => (
+            <div key={a.kind} className="flex items-start gap-3 border-b border-line bg-panel px-3 py-2.5 last:border-b-0">
+              <AgentBadge agent={a.kind} className="mt-0.5" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium">{AGENTS[a.kind].label}</span>
+                  <span className={cx("text-[11.5px]", a.available ? "text-ok" : "text-faint")}>{a.available ? "Installed" : "Not installed"}</span>
+                </div>
+                <div className="mt-0.5 font-mono text-[11.5px] break-all text-faint">{a.command.join(" ")}</div>
+                {!a.available && a.hint && <div className="mt-0.5 text-[12px] text-muted">{a.hint}</div>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="text-[12px] text-faint">
+        To use a different command on a computer, set <code className="font-mono">PROJAI_AGENT_GEMINI</code> (or _CLAUDE, _OPENCODE, _GROK) in the
+        environment projAI runs with there.
+      </p>
+    </div>
+  );
+}

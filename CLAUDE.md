@@ -88,6 +88,11 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
 - **Subagents and tasks:** subagent messages arrive as `subagent_update` (wrapping a step) and Claude Code's task
   messages as `task_update`; the reducer attaches both to the parent tool card (`steps`, `task`). Effort is an
   optional `efforts`/`effort` pair on `SessionControls` (Claude: `applyFlagSettings`; ACP: `thought_level` option).
+- **Settings** (gear, bottom left; `apps/web/src/SettingsView.tsx`) has sections General, Notifications, Computers,
+  Agents and Remote access. Hub-wide preferences are `HubSettings` in the snapshot (`settings.update` to change; the
+  hub stores them in its `settings` table). Add new preferences there rather than in browser storage, and add a
+  section to `SECTIONS` for new configuration UI. Zustand selectors must not return a fresh `[]`/`{}` (use a shared
+  constant), or React re-renders forever.
 - **Session lists are per project** and ordered by `groupSessions` (contracts): pinned, open, then completed. Use
   it for any new session list. `renamed` sessions keep their title; completing ends an idle agent and unpins.
 - **Attachments:** images are uploaded to the hub (`attachments.upload`, files in `<dataDir>/attachments`) and

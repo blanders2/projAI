@@ -1,9 +1,13 @@
+import type { Host } from "@projai/contracts";
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { FolderPicker } from "./FolderPicker.tsx";
 import { call, useHub } from "./hub.ts";
 import { hostLabel } from "./repo.tsx";
 import { Field, FormDialog, Input } from "./ui.tsx";
+
+/** Stable empty list: a new [] on every render would make the hub store re-render forever. */
+const NO_HOSTS: Host[] = [];
 
 export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const [name, setName] = useState("");
@@ -39,7 +43,7 @@ export function AddRepoDialog({
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
-  const hosts = useHub((s) => s.snapshot?.hosts ?? []);
+  const hosts = useHub((s) => s.snapshot?.hosts ?? NO_HOSTS);
   const [hostId, setHostId] = useState("local");
   const [path, setPath] = useState<string | null>(null);
   const [name, setName] = useState("");

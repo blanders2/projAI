@@ -162,6 +162,32 @@ describe("push notifications", () => {
     expect(removed).toBe(true);
   });
 
+  it("follows the notification settings: finished turns only when asked, approvals can be turned off", async () => {
+    const s = await client.call("sessions.create", { repoId, agent: "gemini" });
+    // Default: no notification when a turn just finishes.
+    deliveries.length = 0;
+    await client.call("sessions.prompt", { sessionId: s.id, text: "hello" });
+    const idle = async () => {
+      for (let i = 0; i < 200; i++) {
+        const st = (await client.call("state.snapshot", {})).sessions.find((x) => x.id === s.id)?.status;
+        if (st === "idle") return;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      throw new Error("session never went idle");
+    };
+    await idle();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(deliveries.filter((d) => d.path === "/ok/1")).toEqual([]);
+
+    const updated = await client.call("settings.update", { notify: { turnEnd: true, approvals: false } });
+    expect(updated.notify).toEqual({ approvals: false, turnEnd: true, failures: true });
+    await client.call("sessions.prompt", { sessionId: s.id, text: "hello again" });
+    const d = await until("finished push", () => deliveries.find((x) => x.path === "/ok/1"));
+    expect(decrypt(d)).toMatchObject({ title: "Gemini CLI finished", url: `/sessions/${s.id}` });
+    await client.call("settings.update", { notify: { turnEnd: false, approvals: true } });
+    await client.call("sessions.remove", { sessionId: s.id });
+  });
+
   it("unsubscribes", async () => {
     await client.call("push.unsubscribe", { endpoint: `${pushBase}/ok/1` });
     await expect(client.call("push.test", { endpoint: `${pushBase}/ok/1` })).rejects.toThrow(/not registered/);

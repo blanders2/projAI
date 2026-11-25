@@ -35,6 +35,15 @@ export class RepoStatusTracker {
     this.timer.unref?.();
   }
 
+  /** New check / fetch intervals (from Settings); restarts the timer if it runs. fetchMs 0 = never fetch on a timer. */
+  setIntervals(intervals: PollIntervals) {
+    this.intervals = intervals;
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.start();
+    }
+  }
+
   stop() {
     if (this.timer) clearInterval(this.timer);
   }
@@ -79,7 +88,7 @@ export class RepoStatusTracker {
     const now = Date.now();
     for (const r of this.store.listRepos()) {
       if (!connected.has(r.hostId)) continue;
-      const due = now - (this.lastFetch.get(r.id) ?? 0) >= this.intervals.fetchMs;
+      const due = this.intervals.fetchMs > 0 && now - (this.lastFetch.get(r.id) ?? 0) >= this.intervals.fetchMs;
       void this.refresh(r.id, due);
     }
   }

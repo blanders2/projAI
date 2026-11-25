@@ -1,15 +1,15 @@
-import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useRouterState } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, Outlet, redirect, RouterProvider, useRouterState } from "@tanstack/react-router";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { checkPaired, connectHub } from "./hub.ts";
 import { registerServiceWorker, useApprovalAlerts } from "./notifications.ts";
 import { PairPage } from "./PairPage.tsx";
-import { RemoteView } from "./RemoteView.tsx";
 import { applyShellClasses } from "./shell.ts";
 import { SessionView } from "./session/SessionView.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { cx, Toaster, useDrawer } from "./ui.tsx";
-import { HomeView, HostsView, ProjectView } from "./views.tsx";
+import { SettingsView } from "./SettingsView.tsx";
+import { HomeView, ProjectView } from "./views.tsx";
 import "./styles.css";
 
 /** Desktop: sidebar beside the content. Phone: sidebar is a drawer from the left. */
@@ -49,8 +49,29 @@ const rootRoute = createRootRoute({ component: Shell });
 const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: "/", component: HomeView }),
   createRoute({ getParentRoute: () => rootRoute, path: "/projects/$projectId", component: ProjectView }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/hosts", component: HostsView }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/remote", component: RemoteView }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/settings/$section", component: SettingsView }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/settings",
+    beforeLoad: () => {
+      throw redirect({ to: "/settings/$section", params: { section: "general" } });
+    },
+  }),
+  // Old addresses of pages that moved into Settings.
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/hosts",
+    beforeLoad: () => {
+      throw redirect({ to: "/settings/$section", params: { section: "computers" } });
+    },
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/remote",
+    beforeLoad: () => {
+      throw redirect({ to: "/settings/$section", params: { section: "remote" } });
+    },
+  }),
   createRoute({ getParentRoute: () => rootRoute, path: "/sessions/$sessionId", component: SessionView }),
 ]);
 

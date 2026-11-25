@@ -4,7 +4,7 @@ import QRCode from "qrcode";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { call } from "./hub.ts";
 import { timeAgo } from "./repo.tsx";
-import { attempt, Button, cx, IconButton, MenuButton, toast } from "./ui.tsx";
+import { attempt, Button, cx, IconButton, toast } from "./ui.tsx";
 
 const MODES: { mode: RemoteMode; title: string; detail: string }[] = [
   { mode: "off", title: "Off", detail: "Only this computer can use projAI." },
@@ -21,7 +21,7 @@ const MODES: { mode: RemoteMode; title: string; detail: string }[] = [
 ];
 
 /** Settings for reaching projAI from a phone. Local-only: paired devices can't open it. */
-export function RemoteView() {
+export function RemoteSettings() {
   const [status, setStatus] = useState<RemoteStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [pairing, setPairing] = useState<{ code: string; url: string | null; expiresAt: string; qr: string | null } | null>(null);
@@ -61,13 +61,7 @@ export function RemoteView() {
   const ts = status?.tailscale;
 
   return (
-    <div className="flex h-full flex-col">
-      <header className="titlebar titlebar-trailing flex h-11 shrink-0 items-center gap-2 border-b border-line px-5">
-        <MenuButton />
-        <h1 className="text-[14px] font-semibold">Remote access</h1>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-[720px] flex-col gap-6 p-5">
+        <div className="flex flex-col gap-6">
           {!status ? (
             <p className="flex items-center gap-2 text-muted">
               <Loader2 className="size-4 animate-spin" /> Checking…
@@ -226,12 +220,10 @@ export function RemoteView() {
             </>
           )}
         </div>
-      </div>
-    </div>
   );
 }
 
-function Card({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+export function Card({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="rounded-xl border border-line bg-panel p-4">
       <div className="mb-3 flex items-center justify-between gap-2">

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Device, PushSubscriptionInfo, Host, Platform, Project, Repo, Session, SessionEvent, StoredEvent } from "@projai/contracts";
+import { DEFAULT_SETTINGS, HubSettings as HubSettingsSchema } from "@projai/contracts";
+import type { Device, HubSettings, PushSubscriptionInfo, Host, Platform, Project, Repo, Session, SessionEvent, StoredEvent } from "@projai/contracts";
 
 export const LOCAL_HOST_ID = "local";
 
@@ -320,6 +321,23 @@ export class Store {
     this.db
       .prepare("UPDATE session_events SET ts = ?, data = ? WHERE session_id = ? AND seq = ?")
       .run(stored.ts, JSON.stringify(stored.event), sessionId, stored.seq);
+  }
+
+  /** Hub settings, with defaults for anything not saved yet (or saved by an older version). */
+  getHubSettings(): HubSettings {
+    const raw = this.getSetting("hub.settings");
+    let saved: Partial<HubSettings> = {};
+    try {
+      saved = raw ? (JSON.parse(raw) as Partial<HubSettings>) : {};
+    } catch {
+      /* fall back to defaults */
+    }
+    const merged = { ...DEFAULT_SETTINGS, ...saved, notify: { ...DEFAULT_SETTINGS.notify, ...(saved.notify ?? {}) } };
+    const parsed = HubSettingsSchema.safeParse(merged);
+    return parsed.success ? parsed.data : DEFAULT_SETTINGS;
+  }
+  saveHubSettings(settings: HubSettings) {
+    this.setSetting("hub.settings", JSON.stringify(settings));
   }
 
   // settings

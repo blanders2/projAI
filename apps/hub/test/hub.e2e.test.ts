@@ -151,6 +151,20 @@ describe("hub end to end", () => {
     await expect(client.call("hosts.listDir", { hostId: "local", path: path.join(tmp, "nope") })).rejects.toThrow(/No such folder/);
   });
 
+  it("keeps hub settings: defaults in the snapshot, partial updates, validation", async () => {
+    expect((await client.call("state.snapshot", {})).settings).toEqual({
+      statusIntervalSec: 30,
+      fetchIntervalMin: 5,
+      defaultAgent: null,
+      notify: { approvals: true, turnEnd: false, failures: true },
+    });
+    const next = await client.call("settings.update", { fetchIntervalMin: 0, defaultAgent: "claude", notify: { turnEnd: true } });
+    expect(next).toMatchObject({ statusIntervalSec: 30, fetchIntervalMin: 0, defaultAgent: "claude", notify: { approvals: true, turnEnd: true } });
+    await until(() => latest?.settings.defaultAgent === "claude");
+    await expect(client.call("settings.update", { statusIntervalSec: 1 })).rejects.toThrow();
+    expect((await client.call("hub.info", {})).dataDir).toBe(path.join(tmp, "data"));
+  });
+
   it("persists across restarts", async () => {
     const names = (await client.call("state.snapshot", {})).projects.map((p) => p.name);
     expect(names).toEqual(["Demo", "Bad"]);

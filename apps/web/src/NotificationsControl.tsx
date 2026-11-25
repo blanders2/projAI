@@ -1,6 +1,7 @@
+import type { HubSettings } from "@projai/contracts";
 import { Bell, BellOff, BellRing } from "lucide-react";
 import { useEffect, useState } from "react";
-import { call } from "./hub.ts";
+import { call, useHub } from "./hub.ts";
 import {
   disablePush,
   enablePush,
@@ -71,6 +72,47 @@ export function NotificationsControl() {
           Test
         </button>
       )}
+    </div>
+  );
+}
+
+const NOTIFY_CHOICES: { key: keyof HubSettings["notify"]; label: string; detail: string }[] = [
+  { key: "approvals", label: "An agent needs you", detail: "It asks for permission to run a tool, or asks a question." },
+  { key: "turnEnd", label: "An agent finishes", detail: "A turn ends normally (not when you stop it)." },
+  { key: "failures", label: "Something goes wrong", detail: "A turn fails, or an agent stops unexpectedly." },
+];
+
+/** Settings: this device's notifications, and which events notify (for every device). */
+export function NotificationsSettings() {
+  const notify = useHub((s) => s.snapshot?.settings.notify);
+  if (!notify) return null;
+  return (
+    <div className="flex flex-col gap-5">
+      <section className="rounded-xl border border-line bg-panel p-4">
+        <h2 className="mb-2 text-[13px] font-semibold">This device</h2>
+        <NotificationsControl />
+        {notifyMode() === "unsupported" && <p className="text-[12.5px] text-muted">This browser can't show notifications.</p>}
+      </section>
+      <section className="rounded-xl border border-line bg-panel p-4">
+        <h2 className="text-[13px] font-semibold">Notify me when</h2>
+        <p className="mb-3 text-[12px] text-faint">Applies to every device with notifications turned on.</p>
+        <div className="flex flex-col gap-2.5">
+          {NOTIFY_CHOICES.map((c) => (
+            <label key={c.key} className="flex cursor-pointer items-start gap-2.5">
+              <input
+                type="checkbox"
+                checked={notify[c.key]}
+                onChange={(e) => void attempt(() => call("settings.update", { notify: { [c.key]: e.target.checked } }))}
+                className="mt-0.5 size-4 accent-[var(--color-accent)]"
+              />
+              <span>
+                <span className="block text-[13px]">{c.label}</span>
+                <span className="block text-[12px] text-faint">{c.detail}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

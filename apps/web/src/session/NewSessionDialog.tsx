@@ -20,6 +20,7 @@ export function NewSessionDialog({
   initialRepoId?: string;
 }) {
   const snapshot = useHub((s) => s.snapshot);
+  const preferred = snapshot?.settings.defaultAgent ?? null;
   const repos = snapshot?.repos.filter((r) => r.projectId === projectId) ?? [];
   const [repoId, setRepoId] = useState(initialRepoId ?? "");
   const [agent, setAgent] = useState<AgentKind | null>(null);
@@ -44,7 +45,9 @@ export function NewSessionDialog({
       .then((r) => {
         if (!alive) return;
         setAvail(r.agents);
-        setAgent((cur) => (cur && r.agents.find((a) => a.kind === cur)?.available ? cur : (r.agents.find((a) => a.available)?.kind ?? null)));
+        const ok = (k: AgentKind | null) => !!k && r.agents.some((a) => a.kind === k && a.available);
+        // Keep a choice made in this dialog; otherwise the default from Settings, then the first installed.
+        setAgent((cur) => (ok(cur) ? cur : ok(preferred) ? preferred : (r.agents.find((a) => a.available)?.kind ?? null)));
       })
       .catch((err: Error) => alive && setDetectError(err.message));
     return () => {

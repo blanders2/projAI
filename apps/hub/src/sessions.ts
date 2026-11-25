@@ -20,6 +20,8 @@ import type { AttachmentStore } from "./attachments.ts";
 import type { HostManager } from "./hostManager.ts";
 import type { SessionPatch, Store } from "./store.ts";
 
+export type AttentionKind = "approval" | "question" | "done" | "failed";
+
 const START_TIMEOUT_MS = 3 * 60_000; // npx-based adapters can download on first run
 const PUSH_DEBOUNCE_MS = 30;
 
@@ -47,8 +49,11 @@ export class SessionManager {
     private changed: () => void,
     private pushEvents: (sessionId: string, events: StoredEvent[]) => void,
     private log: (msg: string) => void,
-    /** Called when an agent stops to ask for approval or ask a question (drives notifications). */
-    private onApprovalNeeded: (session: Session, what: string, kind: "approval" | "question") => void = () => {},
+    /**
+     * Something worth a notification: an agent asks for approval or a question, finishes a turn, or fails.
+     * The hub decides from Settings whether to send it.
+     */
+    private onApprovalNeeded: (session: Session, what: string, kind: AttentionKind) => void = () => {},
     private attachments: AttachmentStore | null = null,
   ) {
     // No agent survives a hub restart: questions and permission prompts left open can no longer be answered.
@@ -204,6 +209,9 @@ export class SessionManager {
         this.record(sessionId, { kind: "turn_end", stopReason, checkpoint: checkpoint ?? null, stats: stats ?? null });
         if (stats?.cost) this.addCost(sessionId, stats.cost.amount, stats.cost.currency);
         if (this.live.has(sessionId)) this.update(sessionId, { status: "idle" });
+        const done = this.store.getSession(sessionId);
+        // A turn you stopped yourself isn't news.
+        if (done && stopReason !== "cancelled") this.onApprovalNeeded(done, "Finished its turn", "done");
         this.continueQueue(sessionId, stopReason !== "cancelled" && this.live.has(sessionId));
       })
       .catch((err: unknown) => {
@@ -211,6 +219,8 @@ export class SessionManager {
         if (this.closed || !this.live.has(sessionId)) return;
         this.record(sessionId, { kind: "error", message: errorText(err) });
         this.update(sessionId, { status: "idle" });
+        const failed = this.store.getSession(sessionId);
+        if (failed) this.onApprovalNeeded(failed, errorText(err), "failed");
         this.continueQueue(sessionId, false);
       });
   }
@@ -451,6 +461,8 @@ export class SessionManager {
     this.resolveOpenPermissions(sessionId);
     if (wasLive && !deliberate) this.record(sessionId, { kind: "error", message: reason });
     this.update(sessionId, { status: "stopped" });
+    const s = this.store.getSession(sessionId);
+    if (s && wasLive && !deliberate) this.onApprovalNeeded(s, reason, "failed");
     this.continueQueue(sessionId, false);
   }
 

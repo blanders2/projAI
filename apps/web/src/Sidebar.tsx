@@ -1,9 +1,8 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { ChevronRight, FolderGit2, Pin, Plus, Server, Smartphone } from "lucide-react";
+import { ChevronRight, FolderGit2, Pin, Plus, Server, Settings } from "lucide-react";
 import { useState } from "react";
 import { groupSessions, type Project, type Session, type Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
-import { NotificationsControl } from "./NotificationsControl.tsx";
 import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { SessionMenu } from "./session/SessionMenu.tsx";
@@ -53,27 +52,31 @@ export function Sidebar() {
       <SidebarPluginSections scope={{ project: snapshot?.projects.find((p) => p.id === params.projectId) ?? null, repo: null, session: null }} />
 
       <div className="flex flex-col gap-0.5 border-t border-line p-1.5">
-        <NotificationsControl />
-        <Link
-          to="/hosts"
-          className="flex h-8 items-center gap-2 rounded-md px-2 text-muted hover:bg-raised hover:text-fg [&.active]:bg-raised [&.active]:text-fg"
-        >
-          <Server className="size-3.5" />
-          <span className="flex-1">Computers</span>
-          <span className="font-mono text-[11px] text-faint">
-            {connected}/{total}
-          </span>
-        </Link>
-        {client && !client.remote && (
-          <Link
-            to="/remote"
-            className="flex h-8 items-center gap-2 rounded-md px-2 text-muted hover:bg-raised hover:text-fg [&.active]:bg-raised [&.active]:text-fg"
-          >
-            <Smartphone className="size-3.5" />
-            <span className="flex-1">Remote access</span>
-          </Link>
-        )}
         {client?.remote && <p className="px-2 py-1 text-[11px] text-faint">Connected as {client.deviceName}</p>}
+        <div className="flex items-center gap-0.5">
+          <Link
+            to="/settings/$section"
+            params={{ section: "general" }}
+            className={cx(
+              "flex h-8 flex-1 items-center gap-2 rounded-md px-2 text-muted hover:bg-raised hover:text-fg",
+              params.section && "bg-raised text-fg",
+            )}
+          >
+            <Settings className="size-3.5" />
+            <span className="flex-1">Settings</span>
+          </Link>
+          <Link
+            to="/settings/$section"
+            params={{ section: "computers" }}
+            title={`${connected} of ${total} computers connected`}
+            className="flex h-8 items-center gap-1.5 rounded-md px-2 text-faint hover:bg-raised hover:text-fg"
+          >
+            <Server className="size-3.5" />
+            <span className={cx("font-mono text-[11px]", connected < total && "text-warn")}>
+              {connected}/{total}
+            </span>
+          </Link>
+        </div>
       </div>
       <NewProjectDialog open={newProject} onOpenChange={setNewProject} />
     </aside>

@@ -266,18 +266,20 @@ function InstanceRow({ repo: r, groupName, snapshot }: { repo: Repo; groupName: 
   );
 }
 
-export function HostsView() {
+/** The computers projAI reaches: this one and SSH computers, with their connection state. */
+export function ComputersSettings() {
   const snapshot = useHub((s) => s.snapshot);
   const [addHost, setAddHost] = useState(false);
   if (!snapshot) return null;
   return (
-    <div className="flex h-full flex-col">
-      <Header title="Computers">
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-[12.5px] text-muted">Projects can hold repository instances on any of these.</p>
         <Button onClick={() => setAddHost(true)}>
           <Plus className="size-3.5" /> Add computer (SSH)
         </Button>
-      </Header>
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">
+      </div>
+      <div>
         <div className="overflow-hidden rounded-lg border border-line">
           {snapshot.hosts.map((h) => {
             const st = snapshot.hostStates.find((s) => s.hostId === h.id);

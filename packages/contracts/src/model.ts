@@ -321,6 +321,32 @@ export const AgentAvailability = z.object({
 });
 export type AgentAvailability = z.infer<typeof AgentAvailability>;
 
+/** Hub-wide preferences, edited in Settings and sent to every client in the snapshot. */
+export const HubSettings = z.object({
+  /** How often each repository instance's git status is checked. */
+  statusIntervalSec: z.number().int().min(10).max(3600),
+  /** How often instances are fetched from their remote; 0 = only when you press refresh. */
+  fetchIntervalMin: z.number().int().min(0).max(1440),
+  /** Agent preselected in the New session dialog (when installed on that computer); null = the first available. */
+  defaultAgent: AgentKind.nullable(),
+  /** What sends a notification (push to paired devices, or this computer's own notifications). */
+  notify: z.object({
+    /** An agent asks for permission or asks a question. */
+    approvals: z.boolean(),
+    /** An agent finishes a turn. */
+    turnEnd: z.boolean(),
+    /** A turn fails or an agent stops unexpectedly. */
+    failures: z.boolean(),
+  }),
+});
+export type HubSettings = z.infer<typeof HubSettings>;
+export const DEFAULT_SETTINGS: HubSettings = {
+  statusIntervalSec: 30,
+  fetchIntervalMin: 5,
+  defaultAgent: null,
+  notify: { approvals: true, turnEnd: false, failures: true },
+};
+
 export const Snapshot = z.object({
   hosts: z.array(Host),
   hostStates: z.array(HostState),
@@ -328,6 +354,7 @@ export const Snapshot = z.object({
   repos: z.array(Repo),
   repoStatuses: z.array(RepoStatus),
   sessions: z.array(Session),
+  settings: HubSettings,
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 

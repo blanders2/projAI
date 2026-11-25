@@ -185,12 +185,25 @@ export function useApprovalAlerts(currentPath: string, onNavigate: (url: string)
     const before = prev.current;
     prev.current = new Map(sessions.map((s) => [s.id, s.status]));
     if (!before || !local || push || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    const wanted = snapshot?.settings.notify;
     for (const s of sessions) {
-      if (s.status !== "awaiting-approval" || before.get(s.id) === "awaiting-approval") continue;
+      const was = before.get(s.id);
+      if (was === undefined || was === s.status) continue;
+      // Without push, this computer notices changes from the snapshot: the same events the hub pushes.
+      const agent = AGENTS[s.agent].label;
+      const title =
+        s.status === "awaiting-approval" && wanted?.approvals
+          ? `${agent} needs you`
+          : s.status === "idle" && was === "running" && wanted?.turnEnd
+            ? `${agent} finished`
+            : (s.status === "error" || (s.status === "stopped" && (was === "running" || was === "awaiting-approval"))) && wanted?.failures
+              ? `${agent} stopped`
+              : null;
+      if (!title) continue;
       const url = `/sessions/${s.id}`;
       const looking = document.visibilityState === "visible" && document.hasFocus() && currentPath === url;
       if (looking) continue;
-      void showLocal(`${AGENTS[s.agent].label} needs approval`, describe(snapshot, s.id), `session-${s.id}`, url, onNavigate);
+      void showLocal(title, describe(snapshot, s.id), `session-${s.id}`, url, onNavigate);
     }
   }, [sessions]);
 }

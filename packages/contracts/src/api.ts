@@ -9,6 +9,7 @@ import {
   DirListing,
   GitStatus,
   Host,
+  HubSettings,
   AgentQuestion,
   PermissionOption,
   Platform,
@@ -38,6 +39,16 @@ const McpAction = z.enum(["reconnect", "enable", "disable"]);
 /** Hub <-> UI (web or desktop), over WebSocket. */
 export const HubMethods = {
   "state.snapshot": { params: z.object({}), result: Snapshot },
+  /** About this hub, for Settings. */
+  "hub.info": {
+    params: z.object({}),
+    result: z.object({ version: z.string(), dataDir: z.string(), background: z.boolean(), platform: z.string() }),
+  },
+  /** Changes hub settings (only the fields given; `notify` may be partial). Returns the full settings. */
+  "settings.update": {
+    params: HubSettings.omit({ notify: true }).partial().extend({ notify: HubSettings.shape.notify.partial().optional() }),
+    result: HubSettings,
+  },
   /** Who is asking: this computer, or a paired remote device. */
   "client.info": {
     params: z.object({}),

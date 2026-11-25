@@ -173,6 +173,14 @@ Decided:
   keeps its own session total across restarts), and `rate_limit_event` mapped to a `rate_limit_update`
   (ok / warning / limited, window, utilization, reset time). ACP agents: their `usage_update` (used, size, running
   cost). Costs are shown as API-equivalent ("≈"); subscription plans aren't charged per token.
+- **Settings.** The gear at the bottom of the sidebar opens Settings (`/settings/<section>`): General (default
+  agent for new sessions, how often git status is checked and fetched, about), Notifications (this device's
+  switch, and which events notify: an agent needs you, finishes, or fails), Computers, Agents (what each computer
+  has installed, with install hints) and Remote access (hidden on paired devices). Hub-wide settings
+  (`HubSettings`) are stored in the hub's `settings` table, sent in the snapshot, and changed with
+  `settings.update`; the status poller picks up new intervals at once. Notifications for finished and failed turns
+  go through the same push path as approvals (and this computer's own notifications when push isn't used). The old
+  `/hosts` and `/remote` addresses redirect into Settings.
 - **Organizing sessions.** A session belongs to one project (through its repo), and every list shows a project's
   sessions only. `groupSessions` (contracts) orders them: pinned first in the order they were pinned (`pinnedAt`),
   then open ones newest first, then completed ones (`completedAt`) in a collapsed "Completed" group. Renaming sets
