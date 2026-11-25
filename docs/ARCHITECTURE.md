@@ -32,7 +32,7 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) working in one location, on that location's computer. It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
 | **Tracker** | An external project management source linked to a project: a GitHub repository's issues, or a Plan.io project. | Planned |
 | **Artifact** | A file of a known kind found in a location, such as a schematic, with ways to open or preview it (roadmap 13). The kinds are defined by detection rules. | Planned |
-| **Work item** | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session can be associated with work items, and sessions can be started from one; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Planned |
+| **Work item** | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session, and any repository instance, can be associated with work items, and sessions can be started from one; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Planned |
 
 Relationships:
 
@@ -42,6 +42,7 @@ Project
  ├── Folder                               (computer + path)   ├─ Locations
  ├── Session ─────── runs in one Location                     ┘
  │      └────────── associated with Work items (any number, one main)
+ │  (Repository instances, and later folders, can be associated with Work items too)
  ├── Work items      the project's own bugs and tasks
  └── Tracker ─────── Work items  (GitHub issues, Plan.io issues)
 Computer  ── holds instances and folders of any number of projects
@@ -273,6 +274,14 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
       status changes go to later, and you can change which is main. Associations show both ways: work-item chips in
       the session header and on session rows, and the sessions list on each work item. Removing an association never
       changes the tracker. This only needs read access, so it comes with this stage, before anything writes back.
+    - *Associate repository instances with work items.* A bug or feature request can also be tied to where it
+      lives: "this bug reproduces on the lab-server checkout", "this feature is being built in the laptop's
+      instance". From an instance's ⋯ menu on the project page ("Associate with work item…") or from the work item
+      ("Associate repository instance…"), with an optional short note (e.g. "reproduces here", "deployed build").
+      The association records the instance's branch at that moment and shows its current branch and sync status
+      next to it, so you can see if the checkout has moved on. The instance card shows chips for its work items,
+      and each work item lists its instances with computer, path, branch and status. Instances whose sessions are
+      associated with the item are listed too, marked "via session". Folders get the same once they exist.
     - *The project's own work items.* For a project without a tracker (or a bug nobody filed yet), add a work item
       in projAI itself: title, description, kind (bug, feature, task), status. It can be associated with sessions
       like any other, and later moved to a tracker ("File on GitHub / Plan.io"), keeping its sessions.
@@ -281,7 +290,8 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
 12. **Work items drive sessions.** The loop from "someone filed a bug" to "it's fixed and the tracker says so",
     without leaving projAI. Built in steps, each useful on its own:
     1. *Start from a work item.* A "Start session" button on any work item opens the New session dialog with the
-       location chosen for it (the repository instance its tracker belongs to, on the computer you pick) and the
+       location chosen for it (an instance associated with the item if there is one, otherwise an instance of the
+       repository its tracker belongs to, on the computer you pick) and the
        first message prefilled from the item: title, description, labels, recent comments and its link. You can
        edit the message before it goes out.
     2. *Keep the link.* A session started from a work item is associated with it (as in stage 11), with that item
