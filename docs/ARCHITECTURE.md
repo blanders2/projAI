@@ -24,7 +24,7 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | Term | Meaning | Status |
 |---|---|---|
 | **Computer** [`Host`] | A machine projAI can reach: this one (local), or another Linux/Windows machine over SSH. | Built (named "Host" in code and UI) |
-| **Project** | The top-level container: a set of repository instances spread across local and remote computers, defined folders, sessions, and (later) trackers. Everything below belongs to exactly one project. | Built |
+| **Project** | The top-level container: a set of repository instances spread across local and remote computers, defined folders, sessions, and (later) trackers. Everything below belongs to exactly one project. A project is either a *tracker project*, named after its tracker's project (roadmap 11), or a *custom project* you name yourself. | Built (custom projects only) |
 | **Repository** | One codebase as a concept, identified by its git remote (e.g. `github.com/blanders2/projAI`). A project can hold several. | Planned (stage 2 below) |
 | **Repository instance** [`Repo`] | A repository checked out on one computer at one path, with its own branch and sync status. One repository can have instances on several computers. | Built, not yet grouped by repository |
 | **Folder** | A directory on a computer that belongs to the project but is not a git repository (docs, data, configs, deploy directories). | Planned |
@@ -55,6 +55,8 @@ Open questions (decide before building the stage that needs them):
   in exactly one.
 - Can agents run sessions in folders, or are folders only for browsing and opening?
 - Do trackers attach to the project, to a repository (GitHub issues belong to one), or either?
+- For tracker projects: on GitHub, is "the tracker project" a repository or a GitHub Projects board (which can span
+  repositories)? On Plan.io, does each subproject become its own projAI project, or belong to its parent's?
 - Are files changed only through agent sessions, or also through a file browser/editor in projAI?
 
 ## Shape
@@ -267,6 +269,15 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
 11. **Trackers (read-only).** Link a project to GitHub (issues of a repository, through the GitHub API or `gh`) and
     Plan.io (Redmine-based: its REST API with a per-user API key, kept on the hub, never sent to the UI). Show each
     project's open bugs and feature requests as work items, with filters and links back.
+    - *Tracker projects and custom projects.* A project created from a tracker ("New project from GitHub /
+      Plan.io": pick the Plan.io project or GitHub repository) takes that tracker project's name, and keeps
+      following it: a rename on the tracker renames the project in projAI, and the name can't be edited in projAI
+      (the dialog says to rename it on the tracker). Its tracker identifier (e.g. the Plan.io project identifier or
+      `owner/repo`) shows next to the name. Custom projects stay as today: named by you, with or without trackers.
+      Linking a tracker to an existing custom project offers to adopt the tracker's name, turning it into a
+      tracker project; unlinking the tracker turns it back into a custom project with its last name. If a project
+      has several trackers, the one it was created from (or that you choose) provides the name. The sidebar marks
+      tracker projects with the tracker's icon.
     - *Associate sessions with work items.* Any session, including ones already running or finished, can be
       associated with a bug or issue: from the session's ⋯ menu ("Associate with work item…": search the project's
       work items, or paste an issue URL or `#123`), or from the work item ("Associate session…"). A session can be
