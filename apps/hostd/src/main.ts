@@ -1,17 +1,21 @@
 import os from "node:os";
 import { HostdMethods, RpcPeer, createLineDecoder, type Platform } from "@projai/contracts";
 import { AgentManager, detectAgents, type AgentEvents } from "./agents.ts";
+import { readMentions, searchFiles } from "./attachments.ts";
 import { ClaudeDriver } from "./claude.ts";
+import { claudeHistory, claudeSessions } from "./claudeHistory.ts";
 import { listDir } from "./fs.ts";
 import { gitStatus } from "./git.ts";
 
-export const HOSTD_VERSION = "0.4.0";
+export const HOSTD_VERSION = "0.5.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
   process.exit(0);
 }
 
+/** Each session's repo folder: @-mentions are relative to it. */
+const cwdOf = new Map<string, string>();
 const log = (...args: unknown[]) => process.stderr.write(`[hostd] ${args.map(String).join(" ")}\n`);
 const ok = { ok: true as const };
 
@@ -28,11 +32,15 @@ const peer: RpcPeer<Record<never, never>, typeof HostdMethods> = new RpcPeer({
     }),
     "git.status": ({ path, fetch }) => gitStatus(path, fetch),
     "fs.list": ({ path }) => listDir(path),
+    "fs.searchFiles": async ({ path, query, limit }) => ({ files: await searchFiles(path, query, limit) }),
+    "claude.sessions": ({ cwd }) => claudeSessions(cwd),
+    "claude.history": ({ cwd, sessionId }) => claudeHistory(cwd, sessionId),
 
     "agent.detect": () => ({ agents: detectAgents() }),
     // Claude goes through the Agent SDK driver; every other agent through ACP.
     "agent.start": ({ key, agent, cwd, loadSessionId, model, mode }) => {
       const prefs = { model: model ?? null, mode: mode ?? null };
+      cwdOf.set(key, cwd);
       return agent === "claude" ? claude.start(key, cwd, loadSessionId, prefs) : agents.start(key, agent, cwd, loadSessionId, prefs);
     },
     "agent.setModel": async ({ key, model }) => {
@@ -43,7 +51,10 @@ const peer: RpcPeer<Record<never, never>, typeof HostdMethods> = new RpcPeer({
       await (claude.owns(key) ? claude.setMode(key, mode) : agents.setMode(key, mode));
       return ok;
     },
-    "agent.prompt": ({ key, text, messageId }) => (claude.owns(key) ? claude.prompt(key, text, messageId) : agents.prompt(key, text)),
+    "agent.prompt": async ({ key, text, messageId, images, files }) => {
+      const mentions = files?.length ? await readMentions(cwdOf.get(key) ?? process.cwd(), files) : [];
+      return claude.owns(key) ? claude.prompt(key, text, messageId, images, mentions) : agents.prompt(key, text, images, mentions);
+    },
     "agent.answer": ({ key, requestId, answers }) => {
       if (!claude.owns(key)) throw new Error("Only Claude sessions ask questions this way");
       claude.answerQuestion(key, requestId, answers);

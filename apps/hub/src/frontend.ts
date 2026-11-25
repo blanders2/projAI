@@ -3,6 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Device } from "@projai/contracts";
+import type { AttachmentStore } from "./attachments.ts";
 import { DEVICE_COOKIE, deviceCookie, readCookie, type DeviceAuth } from "./deviceAuth.ts";
 
 export const HUB_VERSION = "0.4.0";
@@ -27,8 +28,8 @@ export interface ClientIdentity {
 /**
  * Two kinds of listener share this code:
  * - local:  127.0.0.1 only; trusted (it is this computer). Browser pages must come from a local origin.
- * - remote: reachable from paired devices; every WebSocket needs a valid device cookie, and only
- *           /api/pair works without one. Static app files are served to anyone (they hold no data).
+ * - remote: reachable from paired devices; every WebSocket (and attachment download) needs a valid device
+ *           cookie, and only /api/pair works without one. Static app files are served to anyone (they hold no data).
  */
 export interface FrontendOptions {
   kind: "local" | "remote";
@@ -39,6 +40,8 @@ export interface FrontendOptions {
   /** Remote only: extra host names a page may be served from (Tailscale DNS name, IP). */
   allowedHosts?: () => (string | null)[];
   onConnection: (ws: WebSocket, who: ClientIdentity) => void;
+  /** Images sent with messages, served at /api/attachments/<id> (remote: paired devices only). */
+  attachments?: AttachmentStore;
 }
 
 const LOOPBACK = ["127.0.0.1", "localhost", "[::1]", "::1"];
@@ -99,6 +102,20 @@ export function createFrontend(opts: FrontendOptions): { server: http.Server; ws
           json(res, 200, { ok: true, deviceName: device.name }, { "set-cookie": deviceCookie(token, opts.secureCookie?.() ?? false) });
         })
         .catch((err: unknown) => json(res, 400, { error: err instanceof Error ? err.message : "Bad request" }));
+      return;
+    }
+
+    if (url.pathname.startsWith("/api/attachments/") && req.method === "GET") {
+      if (remote && !opts.auth.verify(readCookie(req.headers.cookie, DEVICE_COOKIE))) return json(res, 401, { error: "Not paired" });
+      const file = opts.attachments?.file(decodeURIComponent(url.pathname.slice("/api/attachments/".length)));
+      if (!file) return json(res, 404, { error: "Not found" });
+      res.writeHead(200, {
+        "content-type": file.mimeType,
+        // Ids are never reused, so the image can be cached; private keeps shared caches out of it.
+        "cache-control": "private, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
+      });
+      fs.createReadStream(file.path).pipe(res);
       return;
     }
 

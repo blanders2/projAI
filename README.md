@@ -9,7 +9,9 @@ SSH — and show whether each checkout is up to date. Layout and stack follow [T
 above the message box (Shift+Tab cycles modes; Plan mode ends with a plan for you to approve). Gemini, OpenCode
 and Grok get the same pickers when they report models or modes. Next to them: context use, the session's cost at
 API prices, and usage-limit warnings; each reply shows its time, tokens and cost. You can keep typing while an
-agent works: messages queue and go out when the current turn ends. Hosts, projects, repositories with live git status, open in VS Code / shell, desktop app,
+agent works: messages queue and go out when the current turn ends. Paste, drop or attach images, and type `@` to
+mention files from the repo. With Claude selected, the New session dialog also lists the Claude Code conversations
+you had in that folder (e.g. in the terminal) so you can continue them in projAI. Hosts, projects, repositories with live git status, open in VS Code / shell, desktop app,
 agent sessions (streaming chat, tool calls with diffs, permission prompts, cancel, resume), and use from your phone
 over Tailscale with an optional background service. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#roadmap). UI plugins go in [plugins/](plugins/README.md) (slots exist,

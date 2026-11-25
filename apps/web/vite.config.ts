@@ -9,6 +9,6 @@ export default defineConfig({
   server: {
     port: 5317,
     strictPort: true,
-    proxy: { "/ws": { target: hub.replace(/^http/, "ws"), ws: true } },
+    proxy: { "/ws": { target: hub.replace(/^http/, "ws"), ws: true }, "/api": { target: hub } },
   },
 });

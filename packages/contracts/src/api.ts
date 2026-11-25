@@ -1,6 +1,9 @@
 import { z } from "zod";
 import {
   AgentAvailability,
+  Attachment,
+  ClaudeHistorySession,
+  PromptImage,
   AgentKind,
   DirListing,
   GitStatus,
@@ -18,6 +21,7 @@ import {
   Repo,
   Session,
   Snapshot,
+  SessionEvent,
   StoredEvent,
 } from "./model.ts";
 
@@ -66,6 +70,17 @@ export const HubMethods = {
   },
   "repos.remove": { params: z.object({ repoId: z.string() }), result: Ok },
   "repos.refresh": { params: z.object({ repoId: z.string(), fetch: z.boolean() }), result: Ok },
+  /** Files in the repo matching `query` (fuzzy, best first), for @-mentions. Paths are relative, with "/". */
+  "repos.searchFiles": {
+    params: z.object({ repoId: z.string(), query: z.string(), limit: z.number().int().min(1).max(200).optional() }),
+    result: z.object({ files: z.array(z.string()) }),
+  },
+
+  /** Stores an image to send with a message. `data` is base64. Shown again at /api/attachments/<id>. */
+  "attachments.upload": {
+    params: z.object({ name: z.string(), mimeType: z.string(), data: z.string().min(1) }),
+    result: Attachment,
+  },
 
   "actions.openInEditor": { params: z.object({ repoId: z.string() }), result: z.object({ command: z.string() }) },
   "actions.openInShell": { params: z.object({ repoId: z.string() }), result: z.object({ command: z.string() }) },
@@ -79,7 +94,17 @@ export const HubMethods = {
    * Sends a message. Returns once accepted; the turn streams in via `sessionEvents`. Resumes a stopped session
    * first. While the agent is busy the message is queued instead (`queued: true`) and sent when the turn ends.
    */
-  "sessions.prompt": { params: z.object({ sessionId: z.string(), text: z.string().min(1) }), result: z.object({ queued: z.boolean() }) },
+  "sessions.prompt": {
+    params: z.object({ sessionId: z.string(), text: z.string().min(1), attachments: z.array(Attachment).optional() }),
+    result: z.object({ queued: z.boolean() }),
+  },
+  /** Claude Code conversations on the repo's machine, newest first (e.g. ones you had in the terminal). */
+  "sessions.claudeHistory": { params: z.object({ repoId: z.string() }), result: z.object({ sessions: z.array(ClaudeHistorySession) }) },
+  /**
+   * Brings a Claude Code conversation into projAI: a stopped session with its history, which continues it
+   * (resuming the same Claude session) when you send a message. Returns the existing session if already imported.
+   */
+  "sessions.importClaude": { params: z.object({ repoId: z.string(), claudeSessionId: z.string() }), result: Session },
   /** Removes a queued message; with `send`, sends it now instead (if the agent is free). */
   "sessions.dequeue": { params: z.object({ sessionId: z.string(), id: z.string(), send: z.boolean() }), result: Ok },
   /** Asks the agent to stop the current turn. */
@@ -99,7 +124,7 @@ export const HubMethods = {
    */
   "sessions.rewind": {
     params: z.object({ sessionId: z.string(), seq: z.number().int(), conversation: z.boolean(), code: z.boolean() }),
-    result: z.object({ text: z.string().nullable(), filesChanged: z.array(z.string()) }),
+    result: z.object({ text: z.string().nullable(), attachments: z.array(Attachment), filesChanged: z.array(z.string()) }),
   },
   /** Ends the agent process. The transcript is kept; the session can be resumed if the agent supports it. */
   "sessions.stop": { params: z.object({ sessionId: z.string() }), result: Ok },
@@ -168,6 +193,31 @@ export const HostdMethods = {
     result: GitStatus,
   },
   "fs.list": { params: z.object({ path: z.string().nullable() }), result: DirListing },
+  /** Files under `path` (git: tracked and untracked-but-not-ignored), fuzzy-matched against `query`. */
+  "fs.searchFiles": {
+    params: z.object({ path: z.string(), query: z.string(), limit: z.number().int() }),
+    result: z.object({ files: z.array(z.string()) }),
+  },
+  /** Claude Code sessions recorded for the folder `cwd` (read from Claude's own files; no model calls). */
+  "claude.sessions": {
+    params: z.object({ cwd: z.string() }),
+    result: z.object({
+      sessions: z.array(
+        z.object({
+          sessionId: z.string(),
+          title: z.string(),
+          firstPrompt: z.string().nullable(),
+          gitBranch: z.string().nullable(),
+          updatedAt: z.string(),
+        }),
+      ),
+    }),
+  },
+  /** One Claude Code session's conversation, as transcript events. */
+  "claude.history": {
+    params: z.object({ cwd: z.string(), sessionId: z.string() }),
+    result: z.object({ events: z.array(SessionEvent) }),
+  },
 
   "agent.detect": { params: z.object({}), result: z.object({ agents: z.array(AgentAvailability) }) },
   /**
@@ -189,13 +239,21 @@ export const HostdMethods = {
       agentInfo: z.string().nullable(),
       canResume: z.boolean(),
       controls: SessionControls.nullable().optional(),
+      acceptsImages: z.boolean().optional(),
     }),
   },
   "agent.setModel": { params: z.object({ key: z.string(), model: z.string() }), result: Ok },
   "agent.setMode": { params: z.object({ key: z.string(), mode: z.string() }), result: Ok },
   /** Runs one turn. Resolves when the turn ends (can take many minutes). `messageId` is a UUID for the prompt. */
+  /** `files`: paths @-mentioned in the message (relative to cwd); hostd reads them and sends them along. */
   "agent.prompt": {
-    params: z.object({ key: z.string(), text: z.string(), messageId: z.string().optional() }),
+    params: z.object({
+      key: z.string(),
+      text: z.string(),
+      messageId: z.string().optional(),
+      images: z.array(PromptImage).optional(),
+      files: z.array(z.string()).optional(),
+    }),
     result: z.object({ stopReason: z.string(), checkpoint: z.string().nullable().optional(), stats: TurnStats.nullable().optional() }),
   },
   "agent.answer": {

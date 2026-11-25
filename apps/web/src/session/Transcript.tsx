@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { collapseContext, lineDiff, type QuestionAnswers, type ToolContent, type TranscriptItem } from "@projai/contracts";
+import { collapseContext, lineDiff, type Attachment, type QuestionAnswers, type ToolContent, type TranscriptItem } from "@projai/contracts";
 import {
   Brain,
   Check,
@@ -22,7 +22,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
-import { call } from "../hub.ts";
+import { attachmentUrl, call } from "../hub.ts";
 import { attempt, Button, cx } from "../ui.tsx";
 import { fmtMoney } from "./ControlsBar.tsx";
 
@@ -40,9 +40,12 @@ const TOOL_ICON: Record<string, LucideIcon> = {
 export interface RewindProps {
   /** Rewind is offered (Claude sessions that aren't busy). */
   enabled: boolean;
-  /** Called after a conversation rewind with the message text, to put it back in the composer. */
-  onRewound: (text: string | null) => void;
+  /** Called after a conversation rewind with the message (text and images), to put it back in the composer. */
+  onRewound: (r: Rewound) => void;
 }
+
+/** What a rewind gives back: the rewound message, or `text: null` for a code-only rewind. */
+export type Rewound = { text: string | null; attachments: Attachment[] };
 
 export function TranscriptView({ items, sessionId, rewind }: { items: TranscriptItem[]; sessionId: string; rewind: RewindProps }) {
   return (
@@ -60,7 +63,12 @@ function Item({ item, sessionId, rewind }: { item: TranscriptItem; sessionId: st
       return (
         <div className="group flex items-start justify-end gap-1">
           {rewind.enabled && item.messageId && <RewindMenu sessionId={sessionId} seq={item.seq} onRewound={rewind.onRewound} />}
-          <div className="max-w-[85%] rounded-xl rounded-br-sm bg-raised px-3.5 py-2 whitespace-pre-wrap">{item.text}</div>
+          <div className="flex max-w-[85%] flex-col items-end gap-1.5">
+            {item.attachments.length > 0 && <Thumbnails images={item.attachments} />}
+            <div className="rounded-xl rounded-br-sm bg-raised px-3.5 py-2 whitespace-pre-wrap">
+              <WithMentions text={item.text} />
+            </div>
+          </div>
         </div>
       );
     case "question":
@@ -288,18 +296,18 @@ export const REWIND_CHOICES: RewindChoice[] = [
 ];
 
 /** Shared by the ↺ button and the /rewind picker. Returns true when the rewind happened. */
-export async function runRewind(sessionId: string, seq: number, c: RewindChoice, onRewound: (text: string | null) => void): Promise<boolean> {
+export async function runRewind(sessionId: string, seq: number, c: RewindChoice, onRewound: (r: Rewound) => void): Promise<boolean> {
   if (c.code && !confirm("Restore files Claude edited since this message? Changes made after it by Claude's edit tools are undone.")) return false;
   const r = await attempt(
     () => call("sessions.rewind", { sessionId, seq, conversation: c.conversation, code: c.code }),
     (r) => (c.code ? `Rewound: ${r.filesChanged.length} file${r.filesChanged.length === 1 ? "" : "s"} restored` : "Rewound the conversation"),
   );
-  if (r) onRewound(r.text);
+  if (r) onRewound(r);
   return r !== undefined;
 }
 
 /** Like Esc Esc in Claude Code: go back to just before one of your messages. */
-function RewindMenu({ sessionId, seq, onRewound }: { sessionId: string; seq: number; onRewound: (text: string | null) => void }) {
+function RewindMenu({ sessionId, seq, onRewound }: { sessionId: string; seq: number; onRewound: (r: Rewound) => void }) {
   const [busy, setBusy] = useState(false);
   const run = async (c: RewindChoice) => {
     setBusy(true);
@@ -418,5 +426,44 @@ function Question({ item, sessionId }: { item: Extract<TranscriptItem, { type: "
         </div>
       )}
     </div>
+  );
+}
+
+/** @-mentioned files stand out in your messages. */
+function WithMentions({ text }: { text: string }) {
+  const parts = text.split(/((?:^|(?<=\s))@(?:"[^"\n]+"|[^\s@"]+))/g);
+  return (
+    <>
+      {parts.map((p, i) =>
+        i % 2 === 1 ? (
+          <span key={i} className="font-mono text-[12px] text-accent">
+            {p}
+          </span>
+        ) : (
+          <Fragment key={i}>{p}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
+/** Images sent with a message; click one to see it full size. */
+function Thumbnails({ images }: { images: Attachment[] }) {
+  const [open, setOpen] = useState<Attachment | null>(null);
+  return (
+    <>
+      <div className="flex flex-wrap justify-end gap-1.5">
+        {images.map((a) => (
+          <button key={a.id} type="button" onClick={() => setOpen(a)} title={a.name} className="overflow-hidden rounded-lg border border-line">
+            <img src={attachmentUrl(a.id)} alt={a.name} loading="lazy" className="max-h-40 max-w-[240px] object-cover" />
+          </button>
+        ))}
+      </div>
+      {open && (
+        <div role="dialog" aria-label={open.name} onClick={() => setOpen(null)} className="no-drag fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+          <img src={attachmentUrl(open.id)} alt={open.name} className="max-h-full max-w-full rounded-lg object-contain" />
+        </div>
+      )}
+    </>
   );
 }

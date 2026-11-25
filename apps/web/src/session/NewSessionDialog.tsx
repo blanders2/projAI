@@ -1,10 +1,10 @@
-import { AGENT_KINDS, AGENTS, type AgentAvailability, type AgentKind } from "@projai/contracts";
+import { AGENT_KINDS, AGENTS, type AgentAvailability, type AgentKind, type ClaudeHistorySession, type Repo } from "@projai/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { Loader2 } from "lucide-react";
+import { GitBranch, History, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { call, useHub } from "../hub.ts";
-import { hostLabel } from "../repo.tsx";
-import { cx, Field, FormDialog } from "../ui.tsx";
+import { hostLabel, timeAgo } from "../repo.tsx";
+import { attempt, cx, Field, FormDialog } from "../ui.tsx";
 import { AgentBadge } from "./meta.tsx";
 
 /** Pick a repo and an agent; the agent starts on the repo's machine. */
@@ -121,6 +121,88 @@ export function NewSessionDialog({
           <p className="text-[11.5px] text-faint">No supported agent found on this machine. Hover one for install instructions.</p>
         )}
       </div>
+
+      {open && repo && agent === "claude" && <ClaudeHistory repo={repo} onOpened={() => onOpenChange(false)} />}
     </FormDialog>
+  );
+}
+
+/**
+ * Claude Code conversations saved for this repo on its machine (what `claude --resume` lists there, e.g. ones
+ * you had in the terminal). Opening one brings its history in; your next message continues it.
+ */
+function ClaudeHistory({ repo, onOpened }: { repo: Repo; onOpened: () => void }) {
+  const [list, setList] = useState<ClaudeHistorySession[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    let alive = true;
+    setList(null);
+    setError(null);
+    call("sessions.claudeHistory", { repoId: repo.id })
+      .then((r) => alive && setList(r.sessions))
+      .catch((err: Error) => alive && setError(err.message));
+    return () => {
+      alive = false;
+    };
+  }, [repo.id]);
+
+  const openOne = async (h: ClaudeHistorySession) => {
+    if (opening) return;
+    setOpening(h.claudeSessionId);
+    const sessionId = h.sessionId ?? (await attempt(() => call("sessions.importClaude", { repoId: repo.id, claudeSessionId: h.claudeSessionId })))?.id;
+    setOpening(null);
+    if (!sessionId) return;
+    onOpened();
+    await navigate({ to: "/sessions/$sessionId", params: { sessionId } });
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
+        <History className="size-3.5" /> Or continue a Claude Code conversation from this folder
+      </span>
+      {error && <p className="text-[12px] text-bad">{error}</p>}
+      {!list && !error && (
+        <p className="flex items-center gap-2 text-[12px] text-faint">
+          <Loader2 className="size-3.5 animate-spin" /> Looking for earlier conversations…
+        </p>
+      )}
+      {list?.length === 0 && <p className="text-[11.5px] text-faint">None yet. Conversations you have with <span className="font-mono">claude</span> in this folder show up here.</p>}
+      {list && list.length > 0 && (
+        <div className="max-h-52 overflow-y-auto rounded-lg border border-line">
+          {list.map((h) => (
+            <button
+              key={h.claudeSessionId}
+              type="button"
+              disabled={opening !== null}
+              onClick={() => void openOne(h)}
+              title={h.firstPrompt ?? h.title}
+              className="flex w-full items-center gap-2 border-b border-line px-3 py-1.5 text-left last:border-b-0 hover:bg-raised disabled:opacity-60"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[12.5px]">{h.title}</span>
+                <span className="flex items-center gap-2 text-[11px] text-faint">
+                  {timeAgo(h.updatedAt)}
+                  {h.gitBranch && (
+                    <span className="inline-flex min-w-0 items-center gap-0.5">
+                      <GitBranch className="size-3 shrink-0" />
+                      <span className="truncate">{h.gitBranch}</span>
+                    </span>
+                  )}
+                </span>
+              </span>
+              {opening === h.claudeSessionId ? (
+                <Loader2 className="size-3.5 shrink-0 animate-spin text-faint" />
+              ) : h.sessionId ? (
+                <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-[10.5px] text-muted">In projAI</span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

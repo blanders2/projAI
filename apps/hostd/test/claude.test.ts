@@ -53,6 +53,9 @@ const scripts: Record<string, (c: Ctx) => Promise<void>> = {
     emit({ type: "result", subtype: "success", is_error: false, duration_ms: 1500, total_cost_usd: 0.002 * costRuns,
       usage: { input_tokens: 2, cache_read_input_tokens: 100, cache_creation_input_tokens: 10, output_tokens: 5 } });
   },
+  "look at @notes.md": async ({ emit }) => {
+    emit({ type: "result", subtype: "success", is_error: false });
+  },
   ctx: async ({ emit }) => {
     emit({ type: "system", subtype: "local_command_output", content: "Context: 12% used" });
     emit({ type: "result", subtype: "success", is_error: false });
@@ -87,7 +90,8 @@ const scripts: Record<string, (c: Ctx) => Promise<void>> = {
 };
 
 /** Minimal stand-in for the SDK Query object. */
-const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content: string } }>; options: Obj }) => {
+let lastContent: unknown = null;
+const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content: string | Obj[] } }>; options: Obj }) => {
   lastOptions = args.options;
   const queue: Obj[] = [];
   let wake: (() => void) | null = null;
@@ -101,8 +105,11 @@ const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content:
   void (async () => {
     try {
       for await (const msg of args.prompt) {
-        const script = scripts[msg.message.content];
-        if (!script) throw new Error(`no script for ${msg.message.content}`);
+        lastContent = msg.message.content;
+        const c = msg.message.content;
+        const key = typeof c === "string" ? c : String(c.find((b) => b.type === "text")?.text ?? "");
+        const script = scripts[key];
+        if (!script) throw new Error(`no script for ${key}`);
         await script({
           emit,
           canUseTool: (n, i, o) => (args.options.canUseTool as (n: string, i: Obj, o: Obj) => Promise<Obj>)(n, i, o),
@@ -277,6 +284,18 @@ describe("Claude driver (Agent SDK)", () => {
     driver.answerQuestion("k1", asks[1]!.requestId, null);
     await turn2;
     expect(text()).toBe("You said dismissed: The user dismissed the question without answering.");
+  });
+
+  it("sends images and @-mentioned files as content blocks after the text", async () => {
+    const mentions = [{ path: "notes.md", abs: "/r/notes.md", kind: "text" as const, text: "hello" }];
+    await driver.prompt("k1", "look at @notes.md", undefined, [{ mimeType: "image/png", data: "iVBORw0KGgo=" }], mentions);
+    expect(lastContent).toEqual([
+      { type: "text", text: "look at @notes.md" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } },
+      { type: "text", text: '<file path="notes.md">\nhello\n</file>' },
+    ]);
+    await driver.prompt("k1", "hi");
+    expect(lastContent).toBe("hi"); // plain text stays a plain string
   });
 
   it("shows what info commands print", async () => {

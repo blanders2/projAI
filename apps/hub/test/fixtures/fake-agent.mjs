@@ -3,6 +3,7 @@
 //   "use tool"  -> tool call that needs permission, then a diff
 //   "wait"      -> blocks until session/cancel
 //   "crash"     -> exits mid-turn
+//   "describe…" -> lists the prompt's content blocks (images, files)
 //   anything else -> streams "Hello world"
 // Session ids are persisted in $FAKE_AGENT_STATE so session/load works across restarts.
 import fs from "node:fs";
@@ -25,7 +26,7 @@ const modelOption = (current) => ({
 const app = agent({ name: "fake-agent" })
   .onRequest(methods.agent.initialize, () => ({
     protocolVersion: 1,
-    agentCapabilities: { loadSession: true },
+    agentCapabilities: { loadSession: true, promptCapabilities: { image: true, embeddedContext: true } },
     agentInfo: { name: "fake-agent", version: "1.0.0" },
     authMethods: [],
   }))
@@ -60,11 +61,17 @@ const app = agent({ name: "fake-agent" })
   })
   .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
     const sessionId = params.sessionId;
-    const prompt = params.prompt.map((b) => b.text ?? "").join("");
+    const prompt = params.prompt.find((b) => b.type === "text")?.text ?? "";
     const s = load();
     s[sessionId]?.history.push(prompt);
     save(s);
     const update = (u) => client.notify(methods.client.session.update, { sessionId, update: u });
+
+    if (prompt.startsWith("describe")) {
+      const kinds = params.prompt.map((b) => (b.type === "resource" ? `resource:${b.resource.uri.split("/").pop()}:${b.resource.text.trim()}` : b.type === "image" ? `image:${b.mimeType}` : b.type));
+      await update({ sessionUpdate: "agent_message_chunk", content: text(kinds.join(",")) });
+      return { stopReason: "end_turn" };
+    }
 
     if (prompt === "switch mode") {
       await update({ sessionUpdate: "current_mode_update", currentModeId: "code" });

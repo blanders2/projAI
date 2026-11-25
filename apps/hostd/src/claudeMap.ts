@@ -139,3 +139,97 @@ export function turnOutcome(result: Obj, cancelled: boolean): { stopReason: stri
   }
   return { stopReason: "end_turn" };
 }
+
+/** A message from a Claude Code session file (the SDK's SessionMessage). */
+export interface HistoryMessage {
+  type: string;
+  uuid: string;
+  message: unknown;
+  parent_tool_use_id: string | null;
+}
+
+type HistoryEvent =
+  | { kind: "user"; text: string; messageId: string }
+  | { kind: "update"; update: Update }
+  | { kind: "turn_end"; stopReason: string; checkpoint: string | null };
+
+const tagged = (s: string, tag: string) => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(s)?.[1]?.trim() ?? null;
+
+/**
+ * A saved Claude Code conversation as transcript events, in the shapes the live driver produces: user messages
+ * (with their UUIDs, so rewind works), the agent's text, thinking, tool calls and results, and a turn_end with a
+ * checkpoint before each new prompt. Subagent internals are skipped, as they are live.
+ */
+export function historyEvents(messages: readonly HistoryMessage[], cwd: string): HistoryEvent[] {
+  const out: HistoryEvent[] = [];
+  const toolKinds = new Map<string, string>();
+  let lastEntry: string | null = null;
+  let inTurn = false;
+  const endTurn = (stopReason = "end_turn") => {
+    if (inTurn) out.push({ kind: "turn_end", stopReason, checkpoint: lastEntry });
+    inTurn = false;
+  };
+  const userText = (text: string, uuid: string) => {
+    endTurn();
+    out.push({ kind: "user", text, messageId: uuid });
+    inTurn = true;
+  };
+
+  for (const m of messages) {
+    if (m.parent_tool_use_id) continue;
+    const content = (m.message as { content?: unknown } | null)?.content;
+    if (m.type === "user") {
+      if (typeof content === "string") {
+        const command = tagged(content, "command-name");
+        const stdout = tagged(content, "local-command-stdout");
+        if (command) userText([command, tagged(content, "command-args")].filter(Boolean).join(" "), m.uuid);
+        else if (stdout !== null) {
+          if (stdout) out.push({ kind: "update", update: { sessionUpdate: "command_output", text: stdout } });
+        } else if (/^\[Request interrupted/.test(content)) endTurn("cancelled");
+        else userText(content, m.uuid);
+      } else if (Array.isArray(content)) {
+        const blocks = content as Obj[];
+        const texts = blocks.filter((b) => b.type === "text" && typeof b.text === "string").map((b) => b.text as string);
+        const images = blocks.filter((b) => b.type === "image").length;
+        for (const b of blocks) {
+          if (b.type !== "tool_result") continue;
+          const id = String(b.tool_use_id);
+          const kind = toolKinds.get(id);
+          if (kind !== "plan") out.push({ kind: "update", update: toolResultUpdate(id, kind, b) });
+        }
+        const interrupted = texts.some((t) => /^\[Request interrupted/.test(t));
+        if (interrupted) endTurn("cancelled");
+        else if (texts.length || images) {
+          const note = images ? `${texts.length ? "\n\n" : ""}(${images} image${images > 1 ? "s" : ""})` : "";
+          userText(`${texts.join("\n\n")}${note}`, m.uuid);
+        }
+      }
+      lastEntry = m.uuid;
+      continue;
+    }
+    if (m.type !== "assistant") continue;
+    lastEntry = m.uuid;
+    for (const b of (Array.isArray(content) ? content : []) as Obj[]) {
+      if (b.type === "text" && typeof b.text === "string") out.push({ kind: "update", update: { sessionUpdate: "agent_message_chunk", content: text(b.text) } });
+      else if (b.type === "thinking" && typeof b.thinking === "string" && b.thinking) {
+        out.push({ kind: "update", update: { sessionUpdate: "agent_thought_chunk", content: text(b.thinking) } });
+      } else if (b.type === "tool_use") {
+        const id = String(b.id);
+        const name = String(b.name);
+        const input = (b.input ?? {}) as Obj;
+        if (name === "ExitPlanMode") toolKinds.set(id, "plan");
+        else if (name === "TodoWrite") {
+          const plan = todosToPlan(input);
+          if (plan) out.push({ kind: "update", update: plan });
+          toolKinds.set(id, "plan");
+        } else {
+          const update = toolCallUpdate(id, name, input, cwd);
+          toolKinds.set(id, String(update.kind));
+          out.push({ kind: "update", update });
+        }
+      }
+    }
+  }
+  endTurn();
+  return out;
+}

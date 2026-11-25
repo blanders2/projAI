@@ -118,6 +118,13 @@ describe("remote access", () => {
     await expect(phone.client.call("remote.status", {})).rejects.toThrow(/Not available from a remote device/);
     await expect(phone.client.call("remote.createPairing", {})).rejects.toThrow(/Not available/);
     await expect(phone.client.call("actions.openInShell", { repoId: "x" })).rejects.toThrow(/Not available/);
+
+    // Images sent with messages: only paired devices may download them.
+    const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const image = await phone.client.call("attachments.upload", { name: "dot.png", mimeType: "image/png", data: PNG });
+    const url = `http://127.0.0.1:${remotePort}/api/attachments/${image.id}`;
+    expect((await fetch(url)).status).toBe(401);
+    expect((await fetch(url, { headers: { cookie } })).status).toBe(200);
     phone.ws.close();
   });
 

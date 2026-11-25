@@ -30,6 +30,9 @@ let client: RpcPeer<typeof HubMethods>;
 let snap: Snapshot | null = null;
 const pushed = new Map<string, Map<number, StoredEvent>>();
 let repoId = "";
+const TERMINAL_SESSION = "7e7e7e7e-0000-4000-8000-000000000000";
+// A 1x1 PNG.
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 const session = (id: string) => snap?.sessions.find((s) => s.id === id);
 async function until<T>(what: string, fn: () => T | undefined | null | false, ms = 15_000): Promise<T> {
@@ -55,6 +58,19 @@ beforeAll(async () => {
   execFileSync("git", ["init", "-q"], { cwd: repo });
   process.env.PROJAI_AGENT_GEMINI = JSON.stringify([process.execPath, fakeAgent]);
   process.env.FAKE_AGENT_STATE = path.join(tmp, "fake-agent-state.json");
+  fs.writeFileSync(path.join(repo, "README.md"), "# readme\n");
+  // A conversation "you had in the terminal": Claude Code's session file, where the Agent SDK looks for it.
+  process.env.CLAUDE_CONFIG_DIR = path.join(tmp, "claude-config");
+  const real = fs.realpathSync(repo);
+  const projectDir = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", real.replace(/[^a-zA-Z0-9]/g, "-"));
+  fs.mkdirSync(projectDir, { recursive: true });
+  const base = { isSidechain: false, sessionId: TERMINAL_SESSION, cwd: real, userType: "external", entrypoint: "cli", version: "2.1.332", gitBranch: "main" };
+  const lines = [
+    { ...base, parentUuid: null, type: "user", uuid: "00000000-0000-4000-8000-000000000001", timestamp: "2026-11-24T10:00:00.000Z", message: { role: "user", content: "Explain the readme" } },
+    { ...base, parentUuid: "00000000-0000-4000-8000-000000000001", type: "assistant", uuid: "00000000-0000-4000-8000-000000000002", timestamp: "2026-11-24T10:00:05.000Z",
+      message: { id: "msg_1", type: "message", role: "assistant", model: "x", content: [{ type: "text", text: "It is a heading." }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ];
+  fs.writeFileSync(path.join(projectDir, `${TERMINAL_SESSION}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
 
   hub = await startHub({ port: 0, dataDir: path.join(tmp, "data"), webDist: null, log: () => {} });
   ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws`);
@@ -83,6 +99,7 @@ afterAll(async () => {
   ws?.close();
   await hub?.close();
   delete process.env.PROJAI_AGENT_GEMINI;
+  delete process.env.CLAUDE_CONFIG_DIR;
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -220,6 +237,49 @@ describe("agent sessions", () => {
     await client.call("sessions.prompt", { sessionId: id, text: "hi" });
     await waitTurns(id, turnsBefore + 1);
     expect(session(id)!.controls).toMatchObject({ model: "large", mode: "ask" });
+  });
+
+  it("sends images and @-mentioned files with a message, and serves the images back", async () => {
+    const s = await client.call("sessions.create", { repoId, agent: "gemini" });
+    expect(s.acceptsImages).toBe(true); // the fake agent advertises promptCapabilities.image
+    await expect(client.call("attachments.upload", { name: "x.txt", mimeType: "text/plain", data: "aGk=" })).rejects.toThrow(/PNG, JPEG/);
+    const image = await client.call("attachments.upload", { name: "dot.png", mimeType: "image/png", data: PNG });
+    expect(image).toMatchObject({ kind: "image", name: "dot.png", mimeType: "image/png" });
+
+    expect((await client.call("repos.searchFiles", { repoId, query: "read" })).files).toEqual(["README.md"]);
+    await client.call("sessions.prompt", { sessionId: s.id, text: "describe @README.md and @nothing-here", attachments: [image] });
+    await waitTurns(s.id, 1);
+    const items = (await transcript(s.id)).items;
+    expect(items.find((i) => i.type === "user")).toMatchObject({ attachments: [image] });
+    expect(items.find((i) => i.type === "agent")).toMatchObject({ text: "text,image:image/png,resource:README.md:# readme" });
+
+    const res = await fetch(`${hub.url}/api/attachments/${image.id}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/png");
+    expect(Buffer.from(await res.arrayBuffer()).toString("base64")).toBe(PNG);
+    expect((await fetch(`${hub.url}/api/attachments/..%2Fhub.db`)).status).toBe(404);
+
+    // Removing the session deletes its images.
+    await client.call("sessions.remove", { sessionId: s.id });
+    expect((await fetch(`${hub.url}/api/attachments/${image.id}`)).status).toBe(404);
+  });
+
+  it("lists Claude Code conversations for the repo and opens one with its history", async () => {
+    const { sessions } = await client.call("sessions.claudeHistory", { repoId });
+    expect(sessions).toEqual([
+      expect.objectContaining({ claudeSessionId: TERMINAL_SESSION, title: "Explain the readme", gitBranch: "main", sessionId: null }),
+    ]);
+    const s = await client.call("sessions.importClaude", { repoId, claudeSessionId: TERMINAL_SESSION });
+    expect(s).toMatchObject({ agent: "claude", status: "stopped", acpSessionId: TERMINAL_SESSION, canResume: true, title: "Explain the readme" });
+    const items = (await transcript(s.id)).items;
+    expect(items.map((i) => i.type)).toEqual(["user", "agent", "turn_end", "notice"]);
+    expect(items[0]).toMatchObject({ text: "Explain the readme", messageId: "00000000-0000-4000-8000-000000000001" });
+    expect(items[1]).toMatchObject({ text: "It is a heading." });
+
+    // Already open in projAI: listed as such, and importing again returns the same session.
+    expect((await client.call("sessions.claudeHistory", { repoId })).sessions[0]!.sessionId).toBe(s.id);
+    expect((await client.call("sessions.importClaude", { repoId, claudeSessionId: TERMINAL_SESSION })).id).toBe(s.id);
+    await client.call("sessions.remove", { sessionId: s.id });
   });
 
   it("reports a missing agent clearly and removes sessions", async () => {

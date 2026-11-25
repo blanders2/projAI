@@ -107,6 +107,25 @@
   a turn that ends normally the hub sends the next one; a stopped or failed turn (or an agent exit) pauses the
   queue (`queuePaused`) so nothing runs unexpectedly. Each queued message can be removed or sent now, and sending
   one by hand resumes the queue. Works the same for every agent.
+- **Images and @-mentions.** Images (paste, drop, or the paperclip) are uploaded first (`attachments.upload`,
+  PNG/JPEG/GIF/WebP up to 5 MB; the UI shrinks bigger ones to 2048 px JPEG) and stored as files in
+  `<dataDir>/attachments/<uuid>.<ext>`, served at `/api/attachments/<id>` (remote listener: paired devices only).
+  The `user` event and queued messages carry only `Attachment` references; the hub reads the bytes when the
+  message goes out, and deletes them with the session. `@path` (or `@"path with spaces"`) in the text mentions a
+  file or folder: the composer autocompletes from `repos.searchFiles` (hostd: `git ls-files --cached --others
+  --exclude-standard`, or a folder walk outside git, plus fuzzy ranking in contracts `mentions.ts`), and when the
+  message is sent hostd reads each mentioned path relative to the repo (text up to 256 KB, images, folder listings;
+  missing paths are ignored). Claude gets image blocks plus `<file path="…">` text blocks; ACP agents get `image`
+  and embedded `resource` blocks when their `promptCapabilities` allow, otherwise `resource_link`s. Sessions record
+  `acceptsImages` from the agent at start, and the paperclip only appears when it's true.
+- **Claude Code conversations from the terminal.** With Claude selected, the New session dialog lists the Claude
+  Code sessions saved for that repo folder on its machine (`claude.sessions`: the Agent SDK's `listSessions`, read
+  from `~/.claude/projects`; no model calls). Opening one (`sessions.importClaude`) creates a stopped projAI session
+  whose agent session id is the Claude session id, and converts its history (`getSessionMessages`) into transcript
+  events with the live driver's mappings (`historyEvents` in claudeMap.ts), keeping message UUIDs and turn
+  checkpoints so rewind works. The next message resumes that same Claude session. projAI's own Claude sessions
+  appear in the list as "In projAI". If you keep using the conversation in the terminal too, projAI's copy of the
+  history doesn't refresh; both continue the same session file, so avoid using it in both places at once.
 - **Agents run where the code is.** hostd spawns the agent in the repo folder on the repo's machine. Commands come
   from `packages/contracts/src/agents.ts`; override per machine with `PROJAI_AGENT_<KIND>` (e.g.
   `PROJAI_AGENT_GEMINI="/opt/gemini/bin/gemini --acp"`, or a JSON array).
@@ -159,9 +178,9 @@ Session status: `starting → idle ⇄ running ⇄ awaiting-approval`, and `stop
 1. **Milestone 1 (done):** hosts, projects, repos, live git status, open in VS Code / shell, desktop app.
 2. **Milestone 2 (done):** agent sessions over ACP: start, chat with streaming, tool calls with diffs, plans,
    permission prompts, cancel, end, resume; sessions in the sidebar.
-3. **Import existing sessions** each CLI already has (ACP `session/list` where agents support it), so the sidebar
-   shows history, not just new work. Also: model and mode pickers (`session/set_mode`, config options), full
-   markdown rendering, attachments, agents that keep running when the app closes.
+3. **Import existing sessions** each CLI already has. Done for Claude Code (terminal sessions per repo). Next: ACP
+   `session/list` where agents support it. Done: model and mode pickers, images and @-mentions. Still open: full
+   markdown rendering, agents that keep running when the app closes.
 4. **Embedded terminal** (xterm.js over a hostd PTY: node-pty on Linux, ConPTY on Windows).
 5. **Worktrees per session**, diff review, commit/push/PR.
 6. **Phone access (done):** remote listener with device pairing, Tailscale HTTPS or direct, background service,

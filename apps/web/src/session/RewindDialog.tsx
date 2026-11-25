@@ -2,7 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, cx } from "../ui.tsx";
-import { REWIND_CHOICES, runRewind } from "./Transcript.tsx";
+import { REWIND_CHOICES, runRewind, type Rewound } from "./Transcript.tsx";
 
 /**
  * `/rewind`, like Claude Code's: pick one of your earlier messages, then whether to rewind the conversation,
@@ -20,7 +20,7 @@ export function RewindDialog({
   sessionId: string;
   /** Your rewindable messages, newest first. */
   messages: { seq: number; text: string }[];
-  onRewound: (text: string | null) => void;
+  onRewound: (r: Rewound) => void;
 }) {
   const [seq, setSeq] = useState<number | null>(null);
   const [choice, setChoice] = useState(0);

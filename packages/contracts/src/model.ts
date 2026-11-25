@@ -149,8 +149,22 @@ export const TurnStats = z.object({
 });
 export type TurnStats = z.infer<typeof TurnStats>;
 
+/**
+ * An image sent with a message. It is uploaded to the hub first (`attachments.upload`), stored there, and read
+ * back when the message goes out. (Files are sent by @-mentioning them in the text; see mentions.ts.)
+ */
+export const Attachment = z.object({ kind: z.literal("image"), id: z.string(), name: z.string(), mimeType: z.string() });
+export type Attachment = z.infer<typeof Attachment>;
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+/** Claude rejects larger images; the UI scales them down first. */
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+/** An image as an agent receives it. */
+export const PromptImage = z.object({ mimeType: z.string(), data: z.string() });
+export type PromptImage = z.infer<typeof PromptImage>;
+
 /** A message typed while the agent was busy; sent when the current turn ends. */
-export const QueuedMessage = z.object({ id: z.string(), text: z.string() });
+export const QueuedMessage = z.object({ id: z.string(), text: z.string(), attachments: z.array(Attachment).optional() });
 export type QueuedMessage = z.infer<typeof QueuedMessage>;
 
 /**
@@ -178,6 +192,8 @@ export const Session = z.object({
   agentInfo: z.string().nullable(),
   /** The agent supports session/load, so a stopped session can be continued. */
   canResume: z.boolean(),
+  /** The agent accepts images in messages (Claude does; ACP agents say so when they start). */
+  acceptsImages: z.boolean(),
   error: z.string().nullable(),
   /** Model and mode pickers; null until the agent has started once. */
   controls: SessionControls.nullable(),
@@ -218,7 +234,7 @@ export type QuestionAnswers = z.infer<typeof QuestionAnswers>;
 
 export const SessionEvent = z.discriminatedUnion("kind", [
   /** `messageId` identifies the prompt to the agent (Claude: the user message UUID, used for rewinding). */
-  z.object({ kind: z.literal("user"), text: z.string(), messageId: z.string().optional() }),
+  z.object({ kind: z.literal("user"), text: z.string(), messageId: z.string().optional(), attachments: z.array(Attachment).optional() }),
   z.object({ kind: z.literal("update"), update: z.record(z.string(), z.unknown()) }),
   z.object({
     kind: z.literal("permission"),
@@ -254,6 +270,18 @@ export type SessionEvent = z.infer<typeof SessionEvent>;
 
 export const StoredEvent = z.object({ seq: z.number().int(), ts: z.string(), event: SessionEvent });
 export type StoredEvent = z.infer<typeof StoredEvent>;
+
+/** A Claude Code conversation found on the repo's machine (e.g. one you had in the terminal). */
+export const ClaudeHistorySession = z.object({
+  claudeSessionId: z.string(),
+  title: z.string(),
+  firstPrompt: z.string().nullable(),
+  gitBranch: z.string().nullable(),
+  updatedAt: z.string(),
+  /** The projAI session that already continues it, if any. */
+  sessionId: z.string().nullable(),
+});
+export type ClaudeHistorySession = z.infer<typeof ClaudeHistorySession>;
 
 export const AgentAvailability = z.object({
   kind: AgentKind,

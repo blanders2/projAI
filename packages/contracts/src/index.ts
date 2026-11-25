@@ -6,3 +6,4 @@ export * from "./agents.ts";
 export * from "./transcript.ts";
 export * from "./diff.ts";
 export * from "./tailscale.ts";
+export * from "./mentions.ts";

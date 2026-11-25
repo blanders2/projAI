@@ -12,7 +12,17 @@ import type {
   RequestPermissionResponse,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
-import { AGENTS, parseCommandOverride, type AgentAvailability, type AgentKind, type AgentQuestion, type PermissionOption } from "@projai/contracts";
+import { pathToFileURL } from "node:url";
+import {
+  AGENTS,
+  parseCommandOverride,
+  type AgentAvailability,
+  type AgentKind,
+  type AgentQuestion,
+  type PermissionOption,
+  type PromptImage,
+} from "@projai/contracts";
+import { mentionAsText, type MentionContent } from "./attachments.ts";
 import { acpControls, configOption, readState, type AcpControlState } from "./acpControls.ts";
 import { JsonRpcConnection, JsonRpcError } from "./jsonrpc.ts";
 
@@ -67,6 +77,8 @@ class AgentProcess {
   replaying = false;
   /** What the agent reported about its modes and config options (model picker). */
   controlState: AcpControlState = { modes: null, configOptions: null };
+  /** What the agent accepts in prompts besides text (ACP promptCapabilities). */
+  promptCaps = { image: false, embeddedContext: false };
   private permissions = new Map<string, (optionId: string | null) => void>();
   private nextPermission = 1;
   private stderrTail = "";
@@ -208,6 +220,8 @@ export class AgentManager {
         clientInfo: { name: "projai", title: "projAI", version: "0.2.0" },
       });
       const canResume = init.agentCapabilities?.loadSession === true;
+      const caps = init.agentCapabilities?.promptCapabilities;
+      agent.promptCaps = { image: caps?.image === true, embeddedContext: caps?.embeddedContext === true };
       const info = init.agentInfo ? [init.agentInfo.name, init.agentInfo.version].filter(Boolean).join(" ") : null;
 
       let acpSessionId: string;
@@ -237,7 +251,7 @@ export class AgentManager {
           this.log(`[${kind}] could not restore ${which} ${want}: ${String(e)}`),
         );
       }
-      return { acpSessionId, agentInfo: info, canResume, controls: acpControls(agent.controlState) };
+      return { acpSessionId, agentInfo: info, canResume, controls: acpControls(agent.controlState), acceptsImages: agent.promptCaps.image };
     } catch (err) {
       agent.kill();
       this.agents.delete(key);
@@ -245,11 +259,12 @@ export class AgentManager {
     }
   }
 
-  async prompt(key: string, text: string): Promise<{ stopReason: string }> {
+  async prompt(key: string, text: string, images: PromptImage[] = [], mentions: MentionContent[] = []): Promise<{ stopReason: string }> {
     const a = this.get(key);
+    if (images.length && !a.promptCaps.image) throw new Error(`${AGENTS[a.kind].label} doesn't accept images`);
     const res = await a.conn.request<PromptResponse>("session/prompt", {
       sessionId: a.acpSessionId!,
-      prompt: [{ type: "text", text }],
+      prompt: acpPrompt(text, images, mentions, a.promptCaps) as PromptRequest["prompt"],
     } satisfies PromptRequest);
     return { stopReason: String(res?.stopReason ?? "end_turn") };
   }
@@ -300,6 +315,24 @@ export class AgentManager {
   stopAll() {
     for (const a of this.agents.values()) a.kill();
   }
+}
+
+/**
+ * ACP prompt blocks. Every agent takes text and resource links; images and embedded file contents only when the
+ * agent says it supports them (promptCapabilities).
+ */
+export function acpPrompt(text: string, images: PromptImage[], mentions: MentionContent[], caps: { image: boolean; embeddedContext: boolean }) {
+  const blocks: Record<string, unknown>[] = [{ type: "text", text }];
+  for (const i of images) blocks.push({ type: "image", mimeType: i.mimeType, data: i.data });
+  for (const m of mentions) {
+    const uri = pathToFileURL(m.abs).href;
+    if (m.kind === "text" && caps.embeddedContext) blocks.push({ type: "resource", resource: { uri, mimeType: "text/plain", text: m.text } });
+    else if (m.kind === "image" && caps.image) blocks.push({ type: "image", mimeType: m.mimeType, data: m.data, uri });
+    else if (m.kind === "dir") blocks.push({ type: "text", text: mentionAsText(m) });
+    else if (m.kind === "skipped") blocks.push({ type: "text", text: mentionAsText(m) });
+    else blocks.push({ type: "resource_link", uri, name: path.basename(m.abs) });
+  }
+  return blocks;
 }
 
 function friendlyStartError(err: unknown, kind: AgentKind, stderr: string): Error {

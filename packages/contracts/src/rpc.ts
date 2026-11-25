@@ -120,6 +120,11 @@ export class RpcPeer<Remote extends MethodTable, Local extends MethodTable = Rec
 export function createLineDecoder(onMessage: (msg: WireMessage) => void, onBadLine?: (line: string) => void) {
   let buffer = "";
   return (chunk: string) => {
+    // Only the new chunk can hold the next newline: big messages (images) arrive in many chunks.
+    if (!chunk.includes("\n")) {
+      buffer += chunk;
+      return;
+    }
     buffer += chunk;
     let nl: number;
     while ((nl = buffer.indexOf("\n")) >= 0) {

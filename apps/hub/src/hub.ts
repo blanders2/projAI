@@ -5,6 +5,7 @@ import path from "node:path";
 import type { WebSocket } from "ws";
 import { AGENTS, HubMethods, LOCAL_ONLY_METHODS, RpcPeer, type Handlers, type Snapshot, type WireMessage } from "@projai/contracts";
 import { openInEditor, openInShell } from "./actions.ts";
+import { AttachmentStore } from "./attachments.ts";
 import { DeviceAuth } from "./deviceAuth.ts";
 import { closeServer, createFrontend, listen, type ClientIdentity } from "./frontend.ts";
 import { PushNotifier } from "./push.ts";
@@ -49,6 +50,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
   const log = opts.log ?? ((m: string) => console.log(m));
   const dataDir = opts.dataDir ?? process.env.PROJAI_HOME ?? path.join(os.homedir(), ".projai");
   const store = new Store(path.join(dataDir, "hub.db"));
+  const attachments = new AttachmentStore(path.join(dataDir, "attachments"));
   type Client = { peer: RpcPeer<Record<never, never>, typeof HubMethods>; ws: WebSocket; who: ClientIdentity };
   const clients = new Set<Client>();
 
@@ -102,6 +104,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
         url: `/sessions/${session.id}`,
       });
     },
+    attachments,
   );
   /** Stops the agents of sessions that are about to disappear with their repo or project. */
   const stopSessionsWhere = async (match: (s: { repoId: string; projectId: string }) => boolean) => {
@@ -220,9 +223,16 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       await statuses.refresh(repoId, fetch);
       return { ok: true as const };
     },
+    "repos.searchFiles": async ({ repoId, query, limit }) => {
+      const { repo } = repoAndHost(repoId);
+      return (await hosts.peer(repo.hostId)).call("fs.searchFiles", { path: repo.path, query, limit: limit ?? 50 });
+    },
     "agents.detect": async ({ hostId }) => (await hosts.peer(hostId)).call("agent.detect", {}),
     "sessions.create": ({ repoId, agent }) => sessions.create(repoId, agent),
-    "sessions.prompt": ({ sessionId, text }) => sessions.prompt(sessionId, text),
+    "sessions.prompt": ({ sessionId, text, attachments: images }) => sessions.prompt(sessionId, text, images ?? []),
+    "sessions.claudeHistory": async ({ repoId }) => ({ sessions: await sessions.claudeHistory(repoId) }),
+    "sessions.importClaude": ({ repoId, claudeSessionId }) => sessions.importClaude(repoId, claudeSessionId),
+    "attachments.upload": ({ name, mimeType, data }) => attachments.save(name, mimeType, data),
     "sessions.dequeue": async ({ sessionId, id, send }) => {
       await sessions.dequeue(sessionId, id, send);
       return { ok: true as const };
@@ -308,7 +318,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     peer.notify("snapshot", snapshot());
   };
 
-  const local = createFrontend({ kind: "local", webDist, auth, onConnection });
+  const local = createFrontend({ kind: "local", webDist, auth, onConnection, attachments });
   const remote: RemoteAccess = new RemoteAccess(
     store,
     () =>
@@ -319,6 +329,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
         secureCookie: () => remote.secure(),
         allowedHosts: () => remote.allowedHosts(),
         onConnection,
+        attachments,
       }),
     opts.remotePort ?? Number(process.env.PROJAI_REMOTE_PORT ?? 4318),
     log,

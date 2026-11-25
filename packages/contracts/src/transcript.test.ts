@@ -201,13 +201,13 @@ describe("planRewind", () => {
     E(6, { kind: "turn_end", stopReason: "end_turn", checkpoint: "c3" }),
   ];
   it("forks at the previous turn's checkpoint, or starts over for the first message", () => {
-    expect(planRewind(base, 5)).toEqual({ messageId: "m3", text: "three", resumeAt: "c2" });
-    expect(planRewind(base, 1)).toEqual({ messageId: "m1", text: "one", resumeAt: null });
+    expect(planRewind(base, 5)).toEqual({ messageId: "m3", text: "three", attachments: [], resumeAt: "c2" });
+    expect(planRewind(base, 1)).toEqual({ messageId: "m1", text: "one", attachments: [], resumeAt: null });
   });
   it("respects earlier rewinds", () => {
     const after = [...base, E(7, { kind: "rewind", toSeq: 3, conversation: true, code: false, filesChanged: [] }), E(8, { kind: "user", text: "two b", messageId: "m4" }), E(9, { kind: "turn_end", stopReason: "end_turn", checkpoint: "c4" })];
     expect(() => planRewind(after, 5)).toThrow(/no longer in the conversation/);
-    expect(planRewind(after, 8)).toEqual({ messageId: "m4", text: "two b", resumeAt: "c1" });
+    expect(planRewind(after, 8)).toEqual({ messageId: "m4", text: "two b", attachments: [], resumeAt: "c1" });
     // A code-only rewind hides nothing.
     const codeOnly = [...base, E(7, { kind: "rewind", toSeq: 3, conversation: false, code: true, filesChanged: [] })];
     expect(planRewind(codeOnly, 5).resumeAt).toBe("c2");
@@ -216,6 +216,6 @@ describe("planRewind", () => {
     expect(() => planRewind([E(1, { kind: "user", text: "old" })], 1)).toThrow(/before rewind support/);
     const noCheckpoint = [E(1, { kind: "user", text: "a", messageId: "m1" }), E(2, { kind: "turn_end", stopReason: "end_turn" }), E(3, { kind: "user", text: "b", messageId: "m2" })];
     expect(() => planRewind(noCheckpoint, 3)).toThrow(/no checkpoint/);
-    expect(planRewind(noCheckpoint, 3, false)).toEqual({ messageId: "m2", text: "b", resumeAt: null }); // code only is fine
+    expect(planRewind(noCheckpoint, 3, false)).toEqual({ messageId: "m2", text: "b", attachments: [], resumeAt: null }); // code only is fine
   });
 });

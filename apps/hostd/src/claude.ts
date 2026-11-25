@@ -11,8 +11,9 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentQuestion, ControlChoice, PermissionOption, QuestionAnswers, SessionControls, TurnStats } from "@projai/contracts";
+import type { AgentQuestion, ControlChoice, PermissionOption, PromptImage, QuestionAnswers, SessionControls, TurnStats } from "@projai/contracts";
 import type { AgentEvents } from "./agents.ts";
+import { mentionAsText, type MentionContent } from "./attachments.ts";
 import { resolveAgentCommand } from "./agents.ts";
 import { commandsUpdate, describeTool, todosToPlan, toolCallUpdate, toolResultUpdate, turnOutcome, type Update } from "./claudeMap.ts";
 
@@ -194,8 +195,11 @@ class ClaudeSession {
     void this.pump();
   }
 
-  /** `messageId` becomes the user message's UUID, which `rewindFiles` later refers to. */
-  prompt(text: string, messageId?: string): Promise<TurnResult> {
+  /**
+   * `messageId` becomes the user message's UUID, which `rewindFiles` later refers to. Images and @-mentioned
+   * files go along as extra content blocks after the text, like Claude Code's own attachments.
+   */
+  prompt(text: string, messageId?: string, images: PromptImage[] = [], mentions: MentionContent[] = []): Promise<TurnResult> {
     if (this.ended) return Promise.reject(new Error("Claude Code is not running"));
     if (this.turn) return Promise.reject(new Error("Claude is still working on the previous message"));
     this.cancelled = false;
@@ -204,7 +208,7 @@ class ClaudeSession {
       this.turn = { resolve, reject };
       this.input.push({
         type: "user",
-        message: { role: "user", content: text },
+        message: { role: "user", content: claudeContent(text, images, mentions) as SDKUserMessage["message"]["content"] },
         parent_tool_use_id: null,
         session_id: this.sessionId,
         ...(messageId ? { uuid: messageId as `${string}-${string}-${string}-${string}-${string}` } : {}),
@@ -499,6 +503,17 @@ class ClaudeSession {
   }
 }
 
+/** The user message: plain text, or text followed by image and file blocks. */
+export function claudeContent(text: string, images: PromptImage[], mentions: MentionContent[]): string | Obj[] {
+  if (!images.length && !mentions.length) return text;
+  const image = (mimeType: string, data: string) => ({ type: "image", source: { type: "base64", media_type: mimeType, data } });
+  return [
+    { type: "text", text },
+    ...images.map((i) => image(i.mimeType, i.data)),
+    ...mentions.flatMap((m) => (m.kind === "image" ? [{ type: "text", text: mentionAsText(m) }, image(m.mimeType, m.data)] : [{ type: "text", text: mentionAsText(m) }])),
+  ];
+}
+
 function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error(message)), ms);
@@ -536,7 +551,7 @@ export class ClaudeDriver {
     if (!exe) throw new Error("Claude Code is not installed on this machine. Install it (https://claude.com/claude-code), run `claude` once to log in, then try again.");
     const start: ClaudeStart = loadSessionId ? { kind: "resume", sessionId: loadSessionId } : { kind: "new", sessionId: randomUUID() };
     const session = await this.launch(key, cwd, exe, start, prefs);
-    return { acpSessionId: session.sessionId, agentInfo: claudeVersion(exe), canResume: true, controls: session.controls };
+    return { acpSessionId: session.sessionId, agentInfo: claudeVersion(exe), canResume: true, controls: session.controls, acceptsImages: true };
   }
 
   setModel(key: string, model: string) {
@@ -577,8 +592,8 @@ export class ClaudeDriver {
     return session;
   }
 
-  prompt(key: string, text: string, messageId?: string) {
-    return this.get(key).prompt(text, messageId);
+  prompt(key: string, text: string, messageId?: string, images?: PromptImage[], mentions?: MentionContent[]) {
+    return this.get(key).prompt(text, messageId, images, mentions);
   }
 
   answerQuestion(key: string, requestId: string, answers: QuestionAnswers | null) {

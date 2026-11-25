@@ -1,4 +1,4 @@
-import type { AgentQuestion, PermissionOption, QuestionAnswers, StoredEvent, TurnStats } from "./model.ts";
+import type { AgentQuestion, Attachment, PermissionOption, QuestionAnswers, StoredEvent, TurnStats } from "./model.ts";
 
 /**
  * Turns a session's stored events (our own events plus raw ACP
@@ -19,7 +19,7 @@ export interface PlanEntry {
 
 export type TranscriptItem =
   /** `seq` and `messageId` let the UI offer "rewind to before this message". */
-  | { type: "user"; key: string; seq: number; text: string; messageId: string | null }
+  | { type: "user"; key: string; seq: number; text: string; messageId: string | null; attachments: Attachment[] }
   | { type: "agent"; key: string; text: string }
   | { type: "thought"; key: string; text: string }
   | {
@@ -135,7 +135,7 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
     if (!text) return;
     const l = last();
     if (l && l.type === type) l.text += text;
-    else if (type === "user") items.push({ type, key, seq: Number(key), text, messageId: null });
+    else if (type === "user") items.push({ type, key, seq: Number(key), text, messageId: null, attachments: [] });
     else items.push({ type, key, text });
   };
 
@@ -143,7 +143,7 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
     const key = String(seq);
     switch (event.kind) {
       case "user":
-        items.push({ type: "user", key, seq, text: event.text, messageId: event.messageId ?? null });
+        items.push({ type: "user", key, seq, text: event.text, messageId: event.messageId ?? null, attachments: event.attachments ?? [] });
         lastUserIndex = items.length - 1;
         // Tool call ids only need to be unique within a turn; agents may reuse them later.
         tools.clear();
@@ -310,6 +310,8 @@ export interface RewindPlan {
   /** The agent's id for the user message being rewound to (Claude: user message UUID). */
   messageId: string;
   text: string;
+  /** Images that were sent with it, so an edited message can include them again. */
+  attachments: Attachment[];
   /** Checkpoint of the last turn kept, or null when rewinding to the first message (start over empty). */
   resumeAt: string | null;
 }
@@ -333,5 +335,5 @@ export function planRewind(events: StoredEvent[], seq: number, conversation = tr
   const resumeAt = previousTurn?.event.kind === "turn_end" ? (previousTurn.event.checkpoint ?? null) : null;
   // Only a conversation rewind needs a fork point; restoring code uses the message id alone.
   if (conversation && previousTurn && !resumeAt) throw new Error("The turn before this message has no checkpoint to rewind to");
-  return { messageId: target.event.messageId, text: target.event.text, resumeAt };
+  return { messageId: target.event.messageId, text: target.event.text, attachments: target.event.attachments ?? [], resumeAt };
 }

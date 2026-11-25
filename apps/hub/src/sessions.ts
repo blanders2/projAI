@@ -6,13 +6,17 @@ import {
   SessionUsage,
   canCoalesce,
   coalesce,
+  parseMentions,
   planRewind,
   type AgentKind,
+  type Attachment,
+  type ClaudeHistorySession,
   type QuestionAnswers,
   type Session,
   type SessionEvent,
   type StoredEvent,
 } from "@projai/contracts";
+import type { AttachmentStore } from "./attachments.ts";
 import type { HostManager } from "./hostManager.ts";
 import type { SessionPatch, Store } from "./store.ts";
 
@@ -45,6 +49,7 @@ export class SessionManager {
     private log: (msg: string) => void,
     /** Called when an agent stops to ask for approval or ask a question (drives notifications). */
     private onApprovalNeeded: (session: Session, what: string, kind: "approval" | "question") => void = () => {},
+    private attachments: AttachmentStore | null = null,
   ) {
     // No agent survives a hub restart: questions and permission prompts left open can no longer be answered.
     for (const session of store.listSessions()) this.resolveOpenPermissions(session.id);
@@ -67,14 +72,62 @@ export class SessionManager {
   }
 
   /** Sends now, or queues the message while the agent is busy (it goes out when the current turn ends). */
-  async prompt(sessionId: string, text: string): Promise<{ queued: boolean }> {
+  async prompt(sessionId: string, text: string, attachments: Attachment[] = []): Promise<{ queued: boolean }> {
     const session = this.require(sessionId);
+    if (attachments.length && !session.acceptsImages) throw new Error(`${AGENTS[session.agent].label} doesn't accept images`);
     if (session.status === "running" || session.status === "awaiting-approval" || session.status === "starting") {
-      this.update(sessionId, { queue: [...session.queue, { id: randomUUID(), text }] });
+      const item = { id: randomUUID(), text, ...(attachments.length ? { attachments } : {}) };
+      this.update(sessionId, { queue: [...session.queue, item] });
       return { queued: true };
     }
-    await this.sendNow(sessionId, text);
+    await this.sendNow(sessionId, text, attachments);
     return { queued: false };
+  }
+
+  /** Claude Code conversations saved on the repo's machine, newest first, marking ones already in projAI. */
+  async claudeHistory(repoId: string): Promise<ClaudeHistorySession[]> {
+    const repo = this.store.getRepo(repoId);
+    if (!repo) throw new Error("No such repo");
+    const { sessions } = await (await this.hosts.peer(repo.hostId)).call("claude.sessions", { cwd: repo.path });
+    const known = new Map(
+      this.store
+        .listSessions()
+        .filter((s) => s.agent === "claude" && s.repoId === repoId && s.acpSessionId)
+        .map((s) => [s.acpSessionId!, s.id]),
+    );
+    return sessions.map((s) => ({
+      claudeSessionId: s.sessionId,
+      title: s.title,
+      firstPrompt: s.firstPrompt,
+      gitBranch: s.gitBranch,
+      updatedAt: s.updatedAt,
+      sessionId: known.get(s.sessionId) ?? null,
+    }));
+  }
+
+  /**
+   * Brings a Claude Code conversation (e.g. from the terminal) into projAI with its history. The session starts
+   * stopped; the next message resumes that same Claude session. Already imported: returns the existing session.
+   */
+  async importClaude(repoId: string, claudeSessionId: string): Promise<Session> {
+    const repo = this.store.getRepo(repoId);
+    if (!repo) throw new Error("No such repo");
+    const existing = this.store.listSessions().find((s) => s.agent === "claude" && s.repoId === repoId && s.acpSessionId === claudeSessionId);
+    if (existing) return existing;
+    const peer = await this.hosts.peer(repo.hostId);
+    const [{ sessions }, { events }] = await Promise.all([
+      peer.call("claude.sessions", { cwd: repo.path }),
+      peer.call("claude.history", { cwd: repo.path, sessionId: claudeSessionId }, { timeoutMs: 120_000 }),
+    ]);
+    const info = sessions.find((s) => s.sessionId === claudeSessionId);
+    const title = info?.title ? (info.title.length > 60 ? `${info.title.slice(0, 57)}…` : info.title) : "Claude Code session";
+    const session = this.store.createSession({ projectId: repo.projectId, repoId, agent: "claude", title });
+    this.store.updateSession(session.id, { status: "stopped", acpSessionId: claudeSessionId, canResume: true, acceptsImages: true });
+    for (const event of events) this.record(session.id, event);
+    this.record(session.id, { kind: "notice", message: "Opened from Claude Code. Send a message to continue this conversation here." });
+    this.changed();
+    this.log(`[session ${session.id.slice(0, 8)}] imported Claude Code session ${claudeSessionId.slice(0, 8)} (${events.length} events)`);
+    return this.require(session.id);
   }
 
   /** Drops a queued message, or (with `send`) sends it now when the agent is free. */
@@ -88,7 +141,7 @@ export class SessionManager {
     const rest = session.queue.filter((q) => q.id !== id);
     // Sending one by hand resumes the queue: the rest follow after this turn.
     this.update(sessionId, { queue: rest, queuePaused: send ? false : rest.length > 0 && session.queuePaused });
-    if (send) await this.sendNow(sessionId, item.text);
+    if (send) await this.sendNow(sessionId, item.text, item.attachments ?? []);
   }
 
   /** After a turn: send the next queued message, unless the turn was stopped or failed (then pause the queue). */
@@ -102,14 +155,16 @@ export class SessionManager {
     if (s.queuePaused || s.status !== "idle") return;
     const [next, ...rest] = s.queue;
     this.update(sessionId, { queue: rest });
-    void this.sendNow(sessionId, next!.text).catch((err: unknown) => {
+    void this.sendNow(sessionId, next!.text, next!.attachments ?? []).catch((err: unknown) => {
       this.record(sessionId, { kind: "error", message: errorText(err) });
       this.update(sessionId, { queuePaused: true });
     });
   }
 
-  private async sendNow(sessionId: string, text: string): Promise<void> {
+  private async sendNow(sessionId: string, text: string, attachments: Attachment[] = []): Promise<void> {
     let session = this.require(sessionId);
+    // Read the images first: a missing one fails before anything is recorded or sent.
+    const images = attachments.length ? (this.attachments?.read(attachments) ?? []) : [];
     if (session.status === "running" || session.status === "awaiting-approval" || session.status === "starting") {
       throw new Error("The agent is still working. Wait for it to finish, or press Stop.");
     }
@@ -127,13 +182,21 @@ export class SessionManager {
     }
     // The message id lets Claude sessions rewind to just before this message later.
     const messageId = randomUUID();
-    this.record(sessionId, { kind: "user", text, messageId });
+    this.record(sessionId, { kind: "user", text, messageId, ...(attachments.length ? { attachments } : {}) });
+    // @-mentioned files are read on the repo's machine when the message goes out.
+    const files = parseMentions(text);
     this.update(sessionId, { status: "running", error: null });
 
     const hostId = this.live.get(sessionId)!;
     void this.hosts
       .peer(hostId)
-      .then((peer) => peer.call("agent.prompt", { key: sessionId, text, messageId }, { timeoutMs: 0 }))
+      .then((peer) =>
+        peer.call(
+          "agent.prompt",
+          { key: sessionId, text, messageId, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) },
+          { timeoutMs: 0 },
+        ),
+      )
       .then(({ stopReason, checkpoint, stats }) => {
         if (this.closed) return;
         this.record(sessionId, { kind: "turn_end", stopReason, checkpoint: checkpoint ?? null, stats: stats ?? null });
@@ -178,7 +241,12 @@ export class SessionManager {
    * (the checkpoint of the last visible turn before that message, honoring earlier rewinds), runs the rewind on the
    * repo's machine, and records it in the transcript.
    */
-  async rewind(sessionId: string, seq: number, conversation: boolean, code: boolean): Promise<{ text: string | null; filesChanged: string[] }> {
+  async rewind(
+    sessionId: string,
+    seq: number,
+    conversation: boolean,
+    code: boolean,
+  ): Promise<{ text: string | null; attachments: Attachment[]; filesChanged: string[] }> {
     let session = this.require(sessionId);
     if (session.agent !== "claude") throw new Error("Rewind is only available for Claude Code sessions");
     if (!conversation && !code) throw new Error("Choose the conversation, the code, or both");
@@ -208,7 +276,7 @@ export class SessionManager {
       this.record(sessionId, { kind: "rewind", toSeq: seq, conversation, code: code && !r.codeError, filesChanged: r.filesChanged });
       if (r.codeError) this.record(sessionId, { kind: "error", message: `Code was not restored: ${r.codeError}` });
       this.update(sessionId, { status: "idle", acpSessionId: r.acpSessionId });
-      return { text: conversation ? text : null, filesChanged: r.filesChanged };
+      return { text: conversation ? text : null, attachments: conversation ? plan.attachments : [], filesChanged: r.filesChanged };
     } catch (err) {
       // A failed conversation rewind may have stopped the old process; the session stays resumable.
       this.update(sessionId, { status: this.live.has(sessionId) ? "idle" : "stopped" });
@@ -229,6 +297,8 @@ export class SessionManager {
 
   async remove(sessionId: string) {
     await this.stop(sessionId).catch(() => {});
+    const session = this.store.getSession(sessionId);
+    if (session) this.attachments?.removeFor(this.store.listEvents(sessionId), session.queue);
     this.store.removeSession(sessionId);
     this.lastEvent.delete(sessionId);
     this.changed();
@@ -367,6 +437,7 @@ export class SessionManager {
         acpSessionId: res.acpSessionId,
         agentInfo: res.agentInfo,
         canResume: res.canResume,
+        acceptsImages: res.acceptsImages ?? false,
         controls: res.controls ?? null,
       });
       if (loadSessionId) this.record(session.id, { kind: "notice", message: "Resumed the session" });

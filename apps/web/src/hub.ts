@@ -139,3 +139,16 @@ export async function checkPaired(): Promise<boolean> {
     return true; // let the socket report the problem
   }
 }
+
+/** Where an attached image can be loaded from (same origin, or the hub given with ?hub=). */
+export function attachmentUrl(id: string): string {
+  const override = new URLSearchParams(location.search).get("hub");
+  const path = `/api/attachments/${encodeURIComponent(id)}`;
+  if (!override) return path;
+  try {
+    const u = new URL(override);
+    return `${u.protocol === "wss:" ? "https:" : "http:"}//${u.host}${path}`;
+  } catch {
+    return path;
+  }
+}

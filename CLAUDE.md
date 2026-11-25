@@ -68,6 +68,12 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
 - **Claude-only features live in the Claude driver** (questions via `canUseTool("AskUserQuestion")`, info command
   output, rewind via file checkpoints and forked resumes). Every prompt carries a `messageId` and every
   `turn_end` a `checkpoint`; don't drop them. Rewind planning is the pure `planRewind` in contracts.
+  Terminal sessions are imported with the SDK's `listSessions`/`getSessionMessages` (local files, no model calls),
+  mapped by `historyEvents` in `claudeMap.ts`; keep it in step with the live mapping in `claude.ts`.
+- **Attachments:** images are uploaded to the hub (`attachments.upload`, files in `<dataDir>/attachments`) and
+  messages carry only references; the hub reads them at send time. `@path` mentions are parsed from the text
+  (`parseMentions` in contracts) and read by hostd on the repo's machine. ACP agents only get image or embedded
+  blocks their `promptCapabilities` allow. Tests: `CLAUDE_CONFIG_DIR` points the SDK at a fake session file.
 - **The Agent SDK is bundled into hostd** (CJS, with an `import.meta.url` shim in the build script). Its
   per-platform Claude Code binaries (~380 MB each) are stripped by `.pnpmfile.cjs`; projAI always passes
   `pathToClaudeCodeExecutable`. Keep `systemPrompt: { type: "preset", preset: "claude_code" }` and

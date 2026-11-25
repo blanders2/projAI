@@ -1,8 +1,8 @@
-import { reduceTranscript } from "@projai/contracts";
+import { activeMention, IMAGE_TYPES, mentionText, reduceTranscript, type Attachment } from "@projai/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowUp, ListPlus, Send, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, ImageIcon, ListPlus, Loader2, Paperclip, Send, Square, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { call, useHub, useTranscript } from "../hub.ts";
+import { attachmentUrl, call, useHub, useTranscript } from "../hub.ts";
 import { clearSessionNotifications } from "../notifications.ts";
 import { AgentWorkbench } from "../plugins.tsx";
 import { hostLabel } from "../repo.tsx";
@@ -12,10 +12,14 @@ import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
 import type { QueuedMessage, SessionControls, SessionUsage } from "@projai/contracts";
 import { ControlsBar, cycleModes, setMode } from "./ControlsBar.tsx";
 import { RewindDialog } from "./RewindDialog.tsx";
-import { TranscriptView } from "./Transcript.tsx";
+import { isImageFile, uploadImage } from "./images.ts";
+import { TranscriptView, type Rewound } from "./Transcript.tsx";
 
 /** Unsent message per session (also where a rewound message comes back to). */
 const useDrafts = create<Record<string, string>>(() => ({}));
+/** Images attached to the unsent message, per session. */
+const useDraftImages = create<Record<string, Attachment[]>>(() => ({}));
+const NO_IMAGES: Attachment[] = [];
 
 /** The agent window: transcript + composer, framed by plugin panels. */
 export function SessionView() {
@@ -50,8 +54,10 @@ export function SessionView() {
   const rewindable = transcript.items
     .flatMap((i) => (i.type === "user" && i.messageId ? [{ seq: i.seq, text: i.text }] : []))
     .reverse();
-  const onRewound = (text: string | null) => {
-    if (text !== null) useDrafts.setState((d) => ({ ...d, [sessionId]: text }));
+  const onRewound = ({ text, attachments }: Rewound) => {
+    if (text === null) return;
+    useDrafts.setState((d) => ({ ...d, [sessionId]: text }));
+    useDraftImages.setState((d) => ({ ...d, [sessionId]: attachments }));
   };
 
   const live = session.status === "running" || session.status === "awaiting-approval";
@@ -113,8 +119,10 @@ export function SessionView() {
           </div>
           <Composer
             sessionId={sessionId}
+            repoId={session.repoId}
             status={session.status}
             canResume={session.canResume}
+            acceptsImages={session.acceptsImages}
             commands={transcript.meta.commands}
             agent={agentLabel(session.agent)}
             controls={session.controls}
@@ -145,10 +153,14 @@ function EmptyState({ agent, status, info }: { agent: string; status: string; in
   );
 }
 
+type Suggestion = { key: string; label: string; description?: string; badge?: string; pick: () => void };
+
 function Composer({
   sessionId,
+  repoId,
   status,
   canResume,
+  acceptsImages,
   commands,
   agent,
   localCommands,
@@ -159,8 +171,10 @@ function Composer({
   queuePaused,
 }: {
   sessionId: string;
+  repoId: string;
   status: string;
   canResume: boolean;
+  acceptsImages: boolean;
   commands: { name: string; description: string }[];
   agent: string;
   /** projAI's own slash commands (handled here, never sent to the agent). */
@@ -174,9 +188,15 @@ function Composer({
   // The draft lives in a small store so "rewind" can put the rewound message back here for editing.
   const text = useDrafts((d) => d[sessionId] ?? "");
   const setText = (t: string) => useDrafts.setState((d) => ({ ...d, [sessionId]: t }));
+  const images = useDraftImages((d) => d[sessionId] ?? NO_IMAGES);
+  const setImages = (f: (a: Attachment[]) => Attachment[]) => useDraftImages.setState((d) => ({ ...d, [sessionId]: f(d[sessionId] ?? []) }));
+  const [uploading, setUploading] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
   const [highlight, setHighlight] = useState(0);
+  const [cursor, setCursor] = useState(0);
   const box = useRef<HTMLTextAreaElement>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
   const working = status === "running" || status === "awaiting-approval";
   const blocked = status === "starting" || status === "error" || (status === "stopped" && !canResume);
 
@@ -189,6 +209,20 @@ function Composer({
   }, [text]);
   useEffect(() => box.current?.focus(), [sessionId]);
 
+  const addImages = async (files: File[]) => {
+    const imgs = files.filter(isImageFile);
+    if (!imgs.length) return toast("Only PNG, JPEG, GIF and WebP images can be attached", "error");
+    if (!acceptsImages) return toast(`${agent} doesn't accept images`, "error");
+    setUploading((n) => n + imgs.length);
+    await Promise.all(
+      imgs.map(async (f) => {
+        const a = await attempt(() => uploadImage(f));
+        if (a) setImages((list) => [...list, a]);
+        setUploading((n) => n - 1);
+      }),
+    );
+  };
+
   const runLocal = (name: string) => {
     setText("");
     onLocalCommand(name);
@@ -199,27 +233,69 @@ function Composer({
     const local = localCommands.find((c) => t === `/${c.name}`);
     if (local) return runLocal(local.name);
     // While the agent works, sending queues the message (it goes out when the turn ends).
-    if (!t || blocked || sending) return;
+    if (!t || blocked || sending || uploading) return;
     setSending(true);
-    const ok = await attempt(() => call("sessions.prompt", { sessionId, text: t }));
-    if (ok) setText("");
+    const ok = await attempt(() => call("sessions.prompt", { sessionId, text: t, ...(images.length ? { attachments: images } : {}) }));
+    if (ok) {
+      setText("");
+      setImages(() => []);
+    }
     setSending(false);
   };
 
-  const slash =
-    text.startsWith("/") && !text.includes(" ")
-      ? [...localCommands.map((c) => ({ ...c, local: true })), ...commands.map((c) => ({ ...c, local: false }))]
-          .filter((c) => c.name.startsWith(text.slice(1)))
-          .slice(0, 6)
-      : [];
-  const active = slash.length ? Math.min(highlight, slash.length - 1) : 0;
+  // @-mentions: complete file paths from the repo as you type.
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+  const typed = activeMention(text, cursor);
+  const mention = typed && typed.start !== dismissedAt ? typed : null;
+  const mentionQuery = mention?.query ?? null;
+  const [found, setFound] = useState<{ query: string; files: string[] } | null>(null);
+  useEffect(() => {
+    if (mentionQuery === null) return;
+    let alive = true;
+    const t = setTimeout(() => {
+      call("repos.searchFiles", { repoId, query: mentionQuery, limit: 8 })
+        .then((r) => alive && setFound({ query: mentionQuery, files: r.files }))
+        .catch(() => alive && setFound({ query: mentionQuery, files: [] }));
+    }, 80);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [repoId, mentionQuery]);
+  const insertMention = (path: string) => {
+    if (!mention) return;
+    // Folders stay open so you can keep going into them.
+    const insert = path.endsWith("/") ? `@${path}` : `${mentionText(path)} `;
+    const next = text.slice(0, mention.start) + insert + text.slice(cursor);
+    const at = mention.start + insert.length;
+    setText(next);
+    setCursor(at);
+    setHighlight(0);
+    requestAnimationFrame(() => {
+      box.current?.focus();
+      box.current?.setSelectionRange(at, at);
+    });
+  };
+
   // Like Claude Code: Enter or Tab completes the highlighted command instead of sending the partial text.
-  const pick = (c: { name: string; local: boolean }) => {
+  const pickCommand = (c: { name: string; local: boolean }) => {
     setHighlight(0);
     if (c.local) return runLocal(c.name);
     setText(`/${c.name} `);
     box.current?.focus();
   };
+  const suggestions: Suggestion[] =
+    mention && found
+      ? found.files.map((f) => ({ key: f, label: `@${f}`, pick: () => insertMention(f) }))
+      : text.startsWith("/") && !text.includes(" ")
+        ? [...localCommands.map((c) => ({ ...c, local: true })), ...commands.map((c) => ({ ...c, local: false }))]
+            .filter((c) => c.name.startsWith(text.slice(1)))
+            .slice(0, 6)
+            .map((c) => ({ key: c.name, label: `/${c.name}`, description: c.description, badge: c.local ? "projAI" : undefined, pick: () => pickCommand(c) }))
+        : [];
+  const active = suggestions.length ? Math.min(highlight, suggestions.length - 1) : 0;
+  const exactCommand = !mention && commands.some((c) => text === `/${c.name}`);
+
   const placeholder =
     status === "stopped"
       ? canResume
@@ -229,91 +305,171 @@ function Composer({
         ? "The agent could not start"
         : working
           ? `Queue a message; it goes to ${agent} when this turn ends`
-          : `Message ${agent}${commands.length ? " — / for commands" : ""}`;
+          : `Message ${agent} — @ for files${commands.length ? ", / for commands" : ""}`;
 
   return (
     <div className="shrink-0 px-5 pb-4">
       <div className="relative mx-auto max-w-[820px]">
-        {slash.length > 0 && (
-          <div className="absolute bottom-full left-0 mb-1 w-full overflow-hidden rounded-lg border border-line bg-panel shadow-xl">
-            {slash.map((c, i) => (
+        {suggestions.length > 0 && (
+          <div className="absolute bottom-full left-0 z-10 mb-1 w-full overflow-hidden rounded-lg border border-line bg-panel shadow-xl">
+            {suggestions.map((c, i) => (
               <button
-                key={c.name}
+                key={c.key}
                 type="button"
                 onMouseEnter={() => setHighlight(i)}
-                onClick={() => pick(c)}
+                onMouseDown={(e) => e.preventDefault()} // keep the cursor in the message box
+                onClick={c.pick}
                 className={cx("flex w-full items-baseline gap-2 px-3 py-1.5 text-left", i === active ? "bg-raised" : "")}
               >
-                <span className="font-mono text-[12px]">/{c.name}</span>
-                {c.local && <span className="rounded bg-accent/15 px-1 text-[10px] text-accent">projAI</span>}
-                <span className="truncate text-[11.5px] text-faint">{c.description}</span>
+                <span className="truncate font-mono text-[12px]">{c.label}</span>
+                {c.badge && <span className="rounded bg-accent/15 px-1 text-[10px] text-accent">{c.badge}</span>}
+                {c.description && <span className="truncate text-[11.5px] text-faint">{c.description}</span>}
               </button>
             ))}
           </div>
         )}
         {queue.length > 0 && <QueueList sessionId={sessionId} queue={queue} paused={queuePaused} busy={working || status === "starting"} agent={agent} />}
         <ControlsBar sessionId={sessionId} controls={controls} usage={usage} disabled={status === "starting" || status === "error"} />
-        <div className={cx("flex items-end gap-2 rounded-xl border bg-panel p-2 focus-within:border-faint", blocked ? "border-line opacity-60" : "border-line")}>
-          <textarea
-            ref={box}
-            rows={1}
-            value={text}
-            disabled={blocked}
-            placeholder={placeholder}
-            onChange={(e) => {
-              setText(e.target.value);
-              setHighlight(0);
-            }}
-            onKeyDown={(e) => {
-              // Shift+Tab cycles modes, like Claude Code.
-              if (e.key === "Tab" && e.shiftKey && controls && controls.modes.length > 1) {
+        <div
+          onDragOver={(e) => {
+            if (blocked || !e.dataTransfer.types.includes("Files")) return;
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            setDragging(false);
+            if (blocked || !e.dataTransfer.files.length) return;
+            e.preventDefault();
+            void addImages([...e.dataTransfer.files]);
+          }}
+          className={cx(
+            "rounded-xl border bg-panel p-2 focus-within:border-faint",
+            dragging ? "border-accent" : "border-line",
+            blocked && "opacity-60",
+          )}
+        >
+          {(images.length > 0 || uploading > 0) && (
+            <div className="mb-2 flex flex-wrap gap-2 px-1">
+              {images.map((a) => (
+                <div key={a.id} className="group relative">
+                  <img src={attachmentUrl(a.id)} alt={a.name} title={a.name} className="size-14 rounded-md border border-line object-cover" />
+                  <button
+                    type="button"
+                    title="Remove"
+                    onClick={() => setImages((list) => list.filter((x) => x.id !== a.id))}
+                    className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-line bg-panel text-muted hover:text-fg"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ))}
+              {Array.from({ length: uploading }, (_, i) => (
+                <div key={`up-${i}`} className="flex size-14 items-center justify-center rounded-md border border-dashed border-line text-faint">
+                  <Loader2 className="size-4 animate-spin" />
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex items-end gap-2">
+            {acceptsImages && (
+              <>
+                <button
+                  type="button"
+                  title="Attach images (or paste / drop them)"
+                  disabled={blocked}
+                  onClick={() => filePicker.current?.click()}
+                  className="flex size-7 shrink-0 items-center justify-center rounded-lg text-faint hover:bg-raised hover:text-fg disabled:opacity-40"
+                >
+                  <Paperclip className="size-4" />
+                </button>
+                <input
+                  ref={filePicker}
+                  type="file"
+                  accept={IMAGE_TYPES.join(",")}
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    const files = [...(e.target.files ?? [])];
+                    e.target.value = "";
+                    if (files.length) void addImages(files);
+                  }}
+                />
+              </>
+            )}
+            <textarea
+              ref={box}
+              rows={1}
+              value={text}
+              disabled={blocked}
+              placeholder={placeholder}
+              onChange={(e) => {
+                setText(e.target.value);
+                setCursor(e.target.selectionStart);
+                setHighlight(0);
+              }}
+              onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
+              onPaste={(e) => {
+                const files = [...e.clipboardData.files].filter(isImageFile);
+                if (!files.length) return;
                 e.preventDefault();
-                const order = cycleModes(controls);
-                const next = order[(order.indexOf(controls.mode ?? "") + 1) % order.length];
-                if (next) void setMode(sessionId, next);
-                return;
-              }
-              if (slash.length > 0) {
-                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                void addImages(files);
+              }}
+              onKeyDown={(e) => {
+                // Shift+Tab cycles modes, like Claude Code.
+                if (e.key === "Tab" && e.shiftKey && controls && controls.modes.length > 1) {
                   e.preventDefault();
-                  setHighlight((active + (e.key === "ArrowDown" ? 1 : slash.length - 1)) % slash.length);
+                  const order = cycleModes(controls);
+                  const next = order[(order.indexOf(controls.mode ?? "") + 1) % order.length];
+                  if (next) void setMode(sessionId, next);
                   return;
                 }
-                const exact = slash.some((c) => text === `/${c.name}` && !c.local);
-                if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !exact)) && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  pick(slash[active]!);
-                  return;
+                if (suggestions.length > 0) {
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setHighlight((active + (e.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length);
+                    return;
+                  }
+                  if (e.key === "Escape" && mention) {
+                    e.preventDefault();
+                    setDismissedAt(mention.start);
+                    return;
+                  }
+                  if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !exactCommand)) && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    suggestions[active]!.pick();
+                    return;
+                  }
                 }
-              }
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void send();
-              }
-            }}
-            className="max-h-60 min-h-[28px] flex-1 resize-none bg-transparent px-1.5 py-1 text-[13px] leading-relaxed text-fg outline-none placeholder:text-faint"
-          />
-          {working && (
-            <button
-              type="button"
-              title="Stop the current turn"
-              onClick={() => void attempt(() => call("sessions.cancel", { sessionId }))}
-              className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-line text-fg hover:bg-raised"
-            >
-              <Square className="size-3 fill-current" />
-            </button>
-          )}
-          {(!working || text.trim()) && (
-            <button
-              type="button"
-              title={working ? "Queue (Enter): sends when this turn ends" : "Send (Enter)"}
-              disabled={!text.trim() || blocked || sending}
-              onClick={() => void send()}
-              className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-fg text-bg hover:bg-fg/85 disabled:opacity-30"
-            >
-              {working ? <ListPlus className="size-4" /> : <ArrowUp className="size-4" />}
-            </button>
-          )}
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void send();
+                }
+              }}
+              className="max-h-60 min-h-[28px] flex-1 resize-none bg-transparent px-1.5 py-1 text-[13px] leading-relaxed text-fg outline-none placeholder:text-faint"
+            />
+            {working && (
+              <button
+                type="button"
+                title="Stop the current turn"
+                onClick={() => void attempt(() => call("sessions.cancel", { sessionId }))}
+                className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-line text-fg hover:bg-raised"
+              >
+                <Square className="size-3 fill-current" />
+              </button>
+            )}
+            {(!working || text.trim()) && (
+              <button
+                type="button"
+                title={working ? "Queue (Enter): sends when this turn ends" : "Send (Enter)"}
+                disabled={!text.trim() || blocked || sending || uploading > 0}
+                onClick={() => void send()}
+                className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-fg text-bg hover:bg-fg/85 disabled:opacity-30"
+              >
+                {working ? <ListPlus className="size-4" /> : <ArrowUp className="size-4" />}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -332,6 +488,12 @@ function QueueList({ sessionId, queue, paused, busy, agent }: { sessionId: strin
       {queue.map((q) => (
         <div key={q.id} className="flex items-center gap-2 border-t border-line px-3 py-1.5">
           <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted">{q.text}</span>
+          {q.attachments?.length ? (
+            <span className="inline-flex items-center gap-0.5 text-[11px] text-faint" title={q.attachments.map((a) => a.name).join(", ")}>
+              <ImageIcon className="size-3" />
+              {q.attachments.length}
+            </span>
+          ) : null}
           {!busy && (
             <button
               type="button"
