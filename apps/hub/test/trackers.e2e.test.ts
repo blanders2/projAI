@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { RpcPeer, type HubMethods, type Snapshot, type WireMessage } from "@projai/contracts";
 import { startHub, type RunningHub } from "../src/hub.ts";
+import { startFakeTrackers, type FakeTrackers } from "./fixtures/fakeTrackers.ts";
 
 /**
  * Trackers end to end: a real hub with its real GitHub and Plan.io clients, talking to small fake servers that
@@ -21,71 +21,7 @@ let ws: WebSocket;
 let client: RpcPeer<typeof HubMethods>;
 let snap: Snapshot | null = null;
 
-// ---- fake GitHub --------------------------------------------------------------
-let repoName = "app";
-let issue3Title = "Crash on start";
-const issue = (n: number, title: string, labels: string[] = [], extra: object = {}) => ({
-  number: n, title, state: "open", body: `body ${n}`, html_url: `https://github.com/octo/app/issues/${n}`,
-  labels: labels.map((name) => ({ name })), assignee: { login: "octo" }, updated_at: "2026-11-20T00:00:00Z", ...extra,
-});
-const github = http.createServer((req, res) => {
-  const send = (status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-  if (req.headers.authorization !== "Bearer good-token") return send(401, { message: "Bad credentials" });
-  const url = new URL(req.url ?? "/", "http://x");
-  let body = "";
-  req.on("data", (c) => (body += c));
-  req.on("end", () => {
-    if (url.pathname === "/user") return send(200, { login: "octo" });
-    if (url.pathname === "/user/repos") return send(200, [{ full_name: "octo/app", name: repoName, owner: { login: "octo" }, html_url: "https://github.com/octo/app", has_issues: true }]);
-    if (url.pathname === "/repos/octo/app") return send(200, { full_name: "octo/app", name: repoName, owner: { login: "octo" }, html_url: "https://github.com/octo/app" });
-    if (url.pathname === "/repos/octo/app/issues")
-      return send(200, [issue(1, "Login fails", ["bug"]), issue(2, "A pull request", [], { pull_request: {} }), issue(3, issue3Title, ["enhancement"])]);
-    if (url.pathname === "/repos/octo/app/issues/1") return send(200, issue(1, "Login fails", ["bug"]));
-    if (url.pathname.startsWith("/repos/octo/app/issues/")) return send(404, { message: "Not Found" });
-    if (url.pathname === "/graphql") {
-      const q = (JSON.parse(body) as { query: string }).query;
-      if (q.includes("viewer"))
-        return send(200, { data: { viewer: { login: "octo", projectsV2: { nodes: [{ id: "PVT_1", title: "Roadmap", number: 3, url: "https://github.com/users/octo/projects/3", closed: false }] }, organizations: { nodes: [] } } } });
-      return send(200, {
-        data: {
-          node: {
-            title: "Roadmap", url: "https://github.com/users/octo/projects/3", number: 3, owner: { login: "octo" },
-            items: { nodes: [
-              { id: "PVTI_a", type: "ISSUE", fieldValueByName: { name: "In progress" }, content: { number: 7, title: "Board issue", url: "u", state: "OPEN", repository: { nameWithOwner: "octo/lib" }, labels: { nodes: [] }, assignees: { nodes: [] } } },
-              { id: "PVTI_b", type: "DRAFT_ISSUE", fieldValueByName: null, content: { title: "An idea", body: "" } },
-              { id: "PVTI_c", type: "ISSUE", fieldValueByName: { name: "Done" }, content: { number: 8, title: "Old", url: "u", state: "CLOSED", repository: { nameWithOwner: "octo/lib" } } },
-            ] },
-          },
-        },
-      });
-    }
-    send(404, { message: "Not Found" });
-  });
-});
-
-// ---- fake Plan.io (Redmine) -------------------------------------------------------
-const planio = http.createServer((req, res) => {
-  const send = (status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-  if (req.headers["x-redmine-api-key"] !== "redmine-key") return send(401, {});
-  const url = new URL(req.url ?? "/", "http://x");
-  const hw = { id: 2, name: "Hardware", identifier: "hardware", parent: { id: 1, name: "Power board" } };
-  if (url.pathname === "/users/current.json") return send(200, { user: { login: "me" } });
-  if (url.pathname === "/projects.json") return send(200, { projects: [{ id: 1, name: "Power board", identifier: "power" }, hw], total_count: 2 });
-  if (url.pathname === "/projects/2.json") return send(200, { project: hw });
-  if (url.pathname === "/issues.json") {
-    expect(url.searchParams.get("project_id")).toBe("2");
-    expect(url.searchParams.get("subproject_id")).toBe("!*");
-    const open = url.searchParams.get("status_id") === "open";
-    return send(200, {
-      issues: open ? [{ id: 501, subject: "Rail droops under load", tracker: { name: "Bug" }, status: { name: "New", is_closed: false }, priority: { name: "High" }, assigned_to: { name: "Sam" }, project: { id: 2 }, updated_on: "2026-11-21T00:00:00Z" }] : [],
-      total_count: open ? 1 : 0,
-    });
-  }
-  if (url.pathname === "/issues/501.json") return send(200, { issue: { id: 501, subject: "Rail droops under load", tracker: { name: "Bug" }, status: { name: "New" }, project: { id: 2 } } });
-  send(404, {});
-});
-
-const listen = (s: http.Server) => new Promise<number>((r) => s.listen(0, "127.0.0.1", () => r((s.address() as { port: number }).port)));
+let fakes: FakeTrackers;
 let githubUrl = "";
 let planioUrl = "";
 let repoId = "";
@@ -101,8 +37,9 @@ async function until<T>(what: string, fn: () => T | undefined | null | false, ms
 }
 
 beforeAll(async () => {
-  githubUrl = `http://127.0.0.1:${await listen(github)}`;
-  planioUrl = `http://127.0.0.1:${await listen(planio)}`;
+  fakes = await startFakeTrackers();
+  githubUrl = fakes.githubUrl;
+  planioUrl = fakes.planioUrl;
   process.env.PROJAI_AGENT_GEMINI = JSON.stringify([process.execPath, fakeAgent]);
   process.env.FAKE_AGENT_STATE = path.join(tmp, "fake-agent-state.json");
   hub = await startHub({ port: 0, dataDir: path.join(tmp, "data"), webDist: null, log: () => {} });
@@ -123,8 +60,7 @@ beforeAll(async () => {
 afterAll(async () => {
   ws?.close();
   await hub?.close();
-  github.close();
-  planio.close();
+  fakes.close();
   delete process.env.PROJAI_AGENT_GEMINI;
   fs.rmSync(tmp, { recursive: true, force: true });
 });
@@ -169,7 +105,7 @@ describe("trackers", () => {
     ]); // pull requests aren't work items
 
     // Renamed on GitHub: the project follows on the next listing.
-    repoName = "app-renamed";
+    fakes.state.repoName = "app-renamed";
     await client.call("workItems.list", { projectId, refresh: true });
     await until("rename", () => snap?.projects.find((x) => x.id === projectId)?.name === "app-renamed");
   });
@@ -234,7 +170,7 @@ describe("trackers", () => {
     await expect(client.call("workItems.associate", { item: { ...bug!, projectId: "nope" }, sessionId: session.id, repoId: null, note: null })).rejects.toThrow();
 
     // The copies on associations follow the tracker.
-    issue3Title = "Crash on start (renamed)";
+    fakes.state.issue3Title = "Crash on start (renamed)";
     await client.call("workItems.list", { projectId, refresh: true });
     await until("link title", () => snap?.workItemLinks.find((l) => l.id === second.id)?.itemTitle === "Crash on start (renamed)");
 

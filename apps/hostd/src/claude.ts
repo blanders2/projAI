@@ -12,9 +12,10 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentQuestion, ControlChoice, McpServer, PermissionOption, PromptImage, QuestionAnswers, SessionControls, TurnStats } from "@projai/contracts";
+import type { AgentQuestion, ControlChoice, McpServer, PermissionOption, WorkItemToolName, PromptImage, QuestionAnswers, SessionControls, TurnStats } from "@projai/contracts";
 import type { AgentEvents } from "./agents.ts";
 import { mentionAsText, type MentionContent } from "./attachments.ts";
+import { READ_ONLY_TOOL, WORK_ITEM_SERVER, workItemServer } from "./workItemTools.ts";
 import { resolveAgentCommand } from "./agents.ts";
 import {
   commandsUpdate,
@@ -121,7 +122,14 @@ export function effortChoices(levels: readonly string[] | undefined): ControlCho
   ];
 }
 
-export type ClaudePrefs = { model: string | null; mode: string | null; effort?: string | null };
+export type ClaudePrefs = { model: string | null; mode: string | null; effort?: string | null; workItemTools?: boolean };
+
+/** Work-item tools: how calls reach the hub, and the plugin holding the work-item skill. */
+export interface WorkItemSupport {
+  forward: (key: string, tool: WorkItemToolName, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>;
+  /** Directory of the projAI Claude Code plugin (the skill), or null to leave it out. */
+  plugin: () => string | null;
+}
 
 const PLAN_OPTIONS: PermissionOption[] = [
   { optionId: "plan-accept", name: "Yes, auto-accept edits", kind: "allow_always" },
@@ -174,8 +182,11 @@ class ClaudeSession {
     private onEnd: (s: ClaudeSession) => void,
     queryImpl: QueryFn,
     prefs: ClaudePrefs = { model: null, mode: null },
+    private workItems: WorkItemSupport | null = null,
   ) {
     this.sessionId = start.sessionId;
+    this.workItemTools = prefs.workItemTools === true && workItems !== null;
+    const plugin = workItems?.plugin() ?? null;
     const mode = prefs.mode && CLAUDE_MODES.some((m) => m.id === prefs.mode) ? prefs.mode : "default";
     const effort = prefs.effort && EFFORT_LEVELS.includes(prefs.effort) ? prefs.effort : "default";
     this.controls = { models: [], model: prefs.model ?? "default", modes: CLAUDE_MODES, mode, efforts: [], effort };
@@ -200,6 +211,9 @@ class ClaudeSession {
         // Back up files before Claude edits them, so "rewind code" can restore them.
         enableFileCheckpointing: true,
         canUseTool: (name, input, opts) => this.canUseTool(name, input, opts),
+        // The work-item skill, and (in sessions with a work item) the tools it uses.
+        ...(plugin ? { plugins: [{ type: "local" as const, path: plugin }] } : {}),
+        ...(this.workItemTools ? { mcpServers: { [WORK_ITEM_SERVER]: this.workItemServer() } } : {}),
         abortController: this.abort,
         env: { ...process.env },
         stderr: (d: string) => {
@@ -294,6 +308,21 @@ class ClaudeSession {
     this.setControls({ mode: id });
   }
 
+  /** Whether this session's agent has the work-item tools. */
+  workItemTools = false;
+  private server: ReturnType<typeof workItemServer> | null = null;
+  private workItemServer() {
+    this.server ??= workItemServer((tool, input) => this.workItems!.forward(this.key, tool, input));
+    return this.server;
+  }
+
+  /** The session gained or lost its work items: add or remove the tools without restarting Claude. */
+  async setWorkItemTools(enabled: boolean) {
+    if (!this.workItems || enabled === this.workItemTools) return;
+    await this.q.setMcpServers(enabled ? { [WORK_ITEM_SERVER]: this.workItemServer() } : {});
+    this.workItemTools = enabled;
+  }
+
   /** Context window use, in the same shape ACP agents report it. */
   private reportContext() {
     void this.q
@@ -362,6 +391,8 @@ class ClaudeSession {
     input: Obj,
     opts: { signal: AbortSignal; suggestions?: PermissionUpdate[]; title?: string; toolUseID?: string },
   ): Promise<PermissionResult> {
+    // Reading the work item changes nothing; writes to the tracker are asked for below, like any tool.
+    if (name === READ_ONLY_TOOL) return Promise.resolve({ behavior: "allow", updatedInput: input });
     const requestId = String(this.nextPermission++);
     if (name === "AskUserQuestion") return this.askQuestions(requestId, input, opts.signal);
     if (name === "ExitPlanMode") return this.approvePlan(requestId, input, opts);
@@ -380,7 +411,8 @@ class ClaudeSession {
       this.events.permissionRequest(
         this.key,
         requestId,
-        { toolCallId: opts.toolUseID ?? "", title: opts.title ?? view.title, kind: view.kind },
+        // projAI's own tools get our title (with what will be posted), not Claude Code's generic one.
+        { toolCallId: opts.toolUseID ?? "", title: name.startsWith(`mcp__${WORK_ITEM_SERVER}__`) ? view.title : (opts.title ?? view.title), kind: view.kind, content: view.content },
         PERMISSION_OPTIONS(canRemember),
       );
     });
@@ -604,7 +636,12 @@ export class ClaudeDriver {
     private events: AgentEvents,
     private log: (m: string) => void,
     private queryImpl: QueryFn = query,
+    private workItems: WorkItemSupport | null = null,
   ) {}
+
+  setWorkItemTools(key: string, enabled: boolean) {
+    return this.get(key).setWorkItemTools(enabled);
+  }
 
   owns(key: string) {
     return this.sessions.has(key);
@@ -664,6 +701,7 @@ export class ClaudeDriver {
       (s) => this.sessions.get(key) === s && this.sessions.delete(key),
       this.queryImpl,
       prefs,
+      this.workItems,
     );
     this.sessions.set(key, session);
     try {
@@ -707,7 +745,12 @@ export class ClaudeDriver {
     const sessionId = randomUUID();
     const start: ClaudeStart = o.resumeAt ? { kind: "fork", from: current.sessionId, at: o.resumeAt, sessionId } : { kind: "new", sessionId };
     // The forked process keeps the model and mode you had.
-    await this.launch(key, o.cwd, exe, start, { model: current.controls.model, mode: current.controls.mode, effort: current.controls.effort });
+    await this.launch(key, o.cwd, exe, start, {
+      model: current.controls.model,
+      mode: current.controls.mode,
+      effort: current.controls.effort,
+      workItemTools: current.workItemTools,
+    });
     return { acpSessionId: sessionId, filesChanged, codeError };
   }
 

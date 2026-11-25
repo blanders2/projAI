@@ -25,9 +25,11 @@ are derived (not stored) by grouping a project's instances on their normalized g
 hub DB, `TrackerStore` in `trackerStore.ts`, clients in `trackerClients.ts`, logic in `trackerService.ts`), tracker
 projects that follow their tracker's name (`Project.nameTrackerId`), work items (`workItems.*`; tracker items are
 fetched on demand, the project's own are in the snapshot) and associations (`workItemLinks` in the snapshot).
-Tests use fake GitHub / Plan.io servers (`apps/hub/test/trackers.e2e.test.ts`). Writing to trackers, sessions from
-work items, time tracking, artifacts, sessions across several locations and diff-tool compare are planned (roadmap
-12-15); don't build them unless asked. Decided: projAI
+Work items drive sessions (roadmap 12): writes to trackers (comment, status, Plan.io time) always reviewed in a
+dialog or approved in a permission prompt; per-tracker workflow; `sessionTime` in contracts; Claude's work-item tools
+are an in-process MCP server in hostd (`workItemTools.ts`) whose calls go hostd → hub (`HubFromHostdMethods`,
+`workItem.tool`). Tests use fake GitHub / Plan.io servers (`apps/hub/test/fixtures/fakeTrackers.ts`). Artifacts,
+sessions across several locations, diff-tool compare and worktrees are planned; don't build them unless asked. Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
 instances and sessions can (optionally) be associated with their work items.
 

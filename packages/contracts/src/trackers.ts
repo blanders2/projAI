@@ -39,11 +39,31 @@ export const TrackerSource = z.object({
 });
 export type TrackerSource = z.infer<typeof TrackerSource>;
 
+/** A status a work item can be moved to on its tracker. GitHub repositories: open / closed. */
+export const TrackerStatus = z.object({ id: z.string(), name: z.string(), closed: z.boolean() });
+export type TrackerStatus = z.infer<typeof TrackerStatus>;
+
+/**
+ * How projAI moves a tracker's items along, set per tracker: which status means "in progress" (suggested when a
+ * session starts on an item) and "done" (suggested when you complete it), and how time is logged (Plan.io).
+ */
+export const TrackerWorkflow = z.object({
+  inProgressStatusId: z.string().nullable(),
+  doneStatusId: z.string().nullable(),
+  /** Plan.io time entry activity; null = the site's default. */
+  timeActivityId: z.string().nullable(),
+  /** Logged time is rounded up to this many minutes. */
+  roundMinutes: z.number().int().min(1).max(240),
+});
+export type TrackerWorkflow = z.infer<typeof TrackerWorkflow>;
+
 /** A tracker attached to a project. */
 export const ProjectTracker = TrackerSource.extend({
   id: z.string(),
   projectId: z.string(),
   accountId: z.string(),
+  /** Null until you set it (Settings for the tracker); suggestions use sensible guesses meanwhile. */
+  workflow: TrackerWorkflow.nullable(),
   createdAt: z.string(),
 });
 export type ProjectTracker = z.infer<typeof ProjectTracker>;
@@ -128,4 +148,64 @@ export function parseItemReference(
     return numbered.length === 1 ? { trackerId: numbered[0]!.id, number: Number(bare[1]) } : null;
   }
   return null;
+}
+
+/** Time spent in a session, from its transcript. */
+export interface SessionTime {
+  /** The agent working: from each message you send to the end of that turn. */
+  agentMs: number;
+  /** You reviewing and replying: from a turn's end to your next message, each gap capped (so a break isn't counted). */
+  youMs: number;
+  /** Both, per calendar day (local date of the hub, YYYY-MM-DD). */
+  byDay: Record<string, { agentMs: number; youMs: number }>;
+}
+
+/** A gap longer than this between a reply and your next message counts as this much (reading, thinking). */
+export const ATTENTION_CAP_MS = 15 * 60_000;
+
+/**
+ * Agent and your time in a session, from its events' timestamps: each user message starts a turn that its
+ * turn_end (or an error) closes; the time between a turn ending and your next message is yours, capped.
+ */
+export function sessionTime(events: readonly { ts: string; event: { kind: string } }[], day: (ts: string) => string = (t) => t.slice(0, 10)): SessionTime {
+  const out: SessionTime = { agentMs: 0, youMs: 0, byDay: {} };
+  const add = (ts: string, k: "agentMs" | "youMs", ms: number) => {
+    if (!(ms > 0)) return;
+    out[k] += ms;
+    const d = (out.byDay[day(ts)] ??= { agentMs: 0, youMs: 0 });
+    d[k] += ms;
+  };
+  let turnStart: number | null = null;
+  let lastEnd: number | null = null;
+  for (const e of events) {
+    const t = Date.parse(e.ts);
+    if (!Number.isFinite(t)) continue;
+    if (e.event.kind === "user") {
+      if (lastEnd !== null) add(e.ts, "youMs", Math.min(t - lastEnd, ATTENTION_CAP_MS));
+      turnStart = t;
+      lastEnd = null;
+    } else if ((e.event.kind === "turn_end" || e.event.kind === "error") && turnStart !== null) {
+      add(e.ts, "agentMs", t - turnStart);
+      turnStart = null;
+      lastEnd = t;
+    }
+  }
+  return out;
+}
+
+/** Hours to log for `ms`, rounded up to `roundMinutes` (at least one step when any time was spent). */
+export function hoursToLog(ms: number, roundMinutes: number): number {
+  if (ms <= 0) return 0;
+  const steps = Math.ceil(ms / (roundMinutes * 60_000));
+  return Math.round(((steps * roundMinutes) / 60) * 100) / 100;
+}
+
+/** The text a session started from a work item begins with (editable before sending). */
+export function workItemPrompt(item: Pick<WorkItem, "ref" | "title" | "kind" | "labels" | "url" | "description" | "repository">): string {
+  const head = `${item.kind ? `${item.kind}: ` : ""}${item.ref === "local" ? "" : `${item.repository && !item.ref.includes("/") ? `${item.repository}` : ""}${item.ref} `}${item.title}`;
+  const lines = [`Please work on this ${item.kind?.toLowerCase() === "bug" ? "bug" : "work item"}.`, "", head.trim()];
+  if (item.labels.length) lines.push(`Labels: ${item.labels.join(", ")}`);
+  if (item.url) lines.push(`Link: ${item.url}`);
+  if (item.description?.trim()) lines.push("", item.description.trim());
+  return lines.join("\n");
 }

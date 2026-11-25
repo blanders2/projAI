@@ -103,6 +103,16 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     {
       onNotification: (hostId, method, params) => sessions.onHostNotification(hostId, method, params),
       onDisconnected: (hostId, reason) => sessions.onHostDisconnected(hostId, reason),
+      // The agents' work-item tools: hostd forwards each call, keyed by session.
+      handlers: {
+        "workItem.tool": async ({ key, tool, input }) => {
+          try {
+            return await trackers.tool(key, tool, input);
+          } catch (err) {
+            return { text: err instanceof Error ? err.message : String(err), isError: true };
+          }
+        },
+      },
     },
   );
   const intervalsFrom = (s: HubSettings): PollIntervals => ({ statusMs: s.statusIntervalSec * 1000, fetchMs: s.fetchIntervalMin * 60_000 });
@@ -114,6 +124,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     log,
     (repoId) => statuses.list().find((s) => s.repoId === repoId)?.git?.branch ?? null,
     opts.trackerClient,
+    (sessionId) => void sessions.syncWorkItemTools(sessionId),
   );
   const sessions: SessionManager = new SessionManager(
     store,
@@ -144,6 +155,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       });
     },
     attachments,
+    (sessionId) => trackers.sessionHasItems(sessionId),
   );
   /** Stops the agents of sessions that are about to disappear with their repo or project. */
   const stopSessionsWhere = async (match: (s: { repoId: string; projectId: string }) => boolean) => {
@@ -273,6 +285,11 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       trackers.setMain(linkId);
       return { ok: true as const };
     },
+    "trackers.statuses": ({ trackerId }) => trackers.statuses(trackerId),
+    "trackers.setWorkflow": ({ trackerId, workflow }) => trackers.setWorkflow(trackerId, workflow),
+    "workItems.time": ({ projectId, itemKey }) => trackers.itemTime(projectId, itemKey),
+    "workItems.reportDraft": ({ item, sessionId, completing }) => trackers.reportDraft(item, sessionId, completing),
+    "workItems.report": (p) => trackers.report(p),
     "workItems.captureFromSession": ({ sessionId, title, description, kind }) => trackers.captureFromSession(sessionId, title, description, kind),
     "repos.add": async ({ projectId, hostId, path: repoPath, name, kind }) => {
       const trimmed = repoPath.trim().replace(/[\\/]+$/, "") || repoPath.trim();

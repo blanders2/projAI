@@ -20,3 +20,41 @@ describe("parseItemReference", () => {
     expect(parseItemReference("nothing", [gh])).toBeNull();
   });
 });
+
+import { hoursToLog, sessionTime, workItemPrompt } from "./trackers.ts";
+
+describe("sessionTime", () => {
+  const ev = (ts: string, kind: string) => ({ ts, event: { kind } });
+  it("counts the agent's turns and your gaps (capped), per day", () => {
+    const t = sessionTime([
+      ev("2026-11-24T10:00:00Z", "user"),
+      ev("2026-11-24T10:05:00Z", "update"),
+      ev("2026-11-24T10:10:00Z", "turn_end"), // agent 10 min
+      ev("2026-11-24T10:14:00Z", "user"), // you 4 min
+      ev("2026-11-24T10:15:00Z", "error"), // agent 1 min (failed turn)
+      ev("2026-11-25T09:00:00Z", "user"), // overnight: you capped at 15 min
+      ev("2026-11-25T09:02:00Z", "turn_end"), // agent 2 min
+    ]);
+    const m = 60_000;
+    expect(t.agentMs).toBe(13 * m);
+    expect(t.youMs).toBe(19 * m);
+    expect(t.byDay).toEqual({ "2026-11-24": { agentMs: 11 * m, youMs: 4 * m }, "2026-11-25": { agentMs: 2 * m, youMs: 15 * m } });
+  });
+});
+
+describe("hoursToLog", () => {
+  it("rounds up to whole steps", () => {
+    expect(hoursToLog(0, 15)).toBe(0);
+    expect(hoursToLog(60_000, 15)).toBe(0.25);
+    expect(hoursToLog(46 * 60_000, 15)).toBe(1);
+    expect(hoursToLog(61 * 60_000, 30)).toBe(1.5);
+  });
+});
+
+describe("workItemPrompt", () => {
+  it("starts a session with the item's title, link and description", () => {
+    expect(
+      workItemPrompt({ ref: "#42", title: "ADC drifts", kind: "Bug", labels: ["analog"], url: "https://x/42", description: "Steps…", repository: null }),
+    ).toBe("Please work on this bug.\n\nBug: #42 ADC drifts\nLabels: analog\nLink: https://x/42\n\nSteps…");
+  });
+});

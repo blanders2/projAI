@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { LocalItemKind, ProjectTracker, TrackerAccount, TrackerSource, WorkItem, WorkItemLink } from "@projai/contracts";
+import type { LocalItemKind, ProjectTracker, TrackerAccount, TrackerSource, TrackerWorkflow, WorkItem, WorkItemLink } from "@projai/contracts";
 
 type Row = Record<string, unknown>;
 const s = (v: unknown) => (v == null ? null : String(v));
@@ -23,6 +23,7 @@ const toTracker = (r: Row): ProjectTracker => ({
   parentName: s(r.parent_name),
   identifier: String(r.identifier),
   url: String(r.url),
+  workflow: r.workflow ? (JSON.parse(String(r.workflow)) as TrackerWorkflow) : null,
   createdAt: String(r.created_at),
 });
 const LOCAL_KIND_LABEL: Record<string, string> = { bug: "Bug", feature: "Feature", task: "Task" };
@@ -92,7 +93,7 @@ export class TrackerStore {
     return r ? toTracker(r) : undefined;
   }
   addTracker(projectId: string, accountId: string, src: TrackerSource): ProjectTracker {
-    const t: ProjectTracker = { ...src, id: randomUUID(), projectId, accountId, createdAt: new Date().toISOString() };
+    const t: ProjectTracker = { ...src, id: randomUUID(), projectId, accountId, workflow: null, createdAt: new Date().toISOString() };
     try {
       this.db
         .prepare(
@@ -110,6 +111,9 @@ export class TrackerStore {
     this.db
       .prepare("UPDATE project_trackers SET name = ?, parent_name = ?, identifier = ?, url = ?, ref = ? WHERE id = ?")
       .run(patch.name, patch.parentName, patch.identifier, patch.url, patch.ref, id);
+  }
+  setWorkflow(id: string, workflow: TrackerWorkflow) {
+    this.db.prepare("UPDATE project_trackers SET workflow = ? WHERE id = ?").run(JSON.stringify(workflow), id);
   }
   removeTracker(id: string) {
     this.db.prepare("DELETE FROM project_trackers WHERE id = ?").run(id);
@@ -149,6 +153,18 @@ export class TrackerStore {
   removeLocalItem(key: string) {
     this.db.prepare("DELETE FROM work_items WHERE id = ?").run(key.slice(6));
     this.db.prepare("DELETE FROM work_item_links WHERE item_key = ?").run(key);
+  }
+
+  // time logged on work items (on the tracker, or just recorded for the project's own items)
+  addTimeLog(projectId: string, itemKey: string, sessionId: string | null, hours: number, spentOn: string) {
+    this.db
+      .prepare("INSERT INTO time_logs (id, project_id, item_key, session_id, hours, spent_on, logged_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(randomUUID(), projectId, itemKey, sessionId, hours, spentOn, new Date().toISOString());
+  }
+  /** Hours logged for an item, per session (key "" for time not tied to a session). */
+  loggedHours(itemKey: string): Map<string, number> {
+    const rows = this.db.prepare("SELECT session_id, SUM(hours) AS h FROM time_logs WHERE item_key = ? GROUP BY session_id").all(itemKey) as Row[];
+    return new Map(rows.map((r) => [s(r.session_id) ?? "", Number(r.h)]));
   }
 
   // associations

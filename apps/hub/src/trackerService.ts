@@ -1,6 +1,20 @@
-import { parseItemReference, type LocalItemKind, type ProjectTracker, type TrackerKind, type TrackerSource, type WorkItem, type WorkItemLink } from "@projai/contracts";
+import {
+  hoursToLog,
+  parseItemReference,
+  reduceTranscript,
+  sessionTime,
+  type LocalItemKind,
+  type ProjectTracker,
+  type TrackerKind,
+  type TrackerSource,
+  type TrackerStatus,
+  type TrackerWorkflow,
+  type WorkItem,
+  type WorkItemLink,
+  type WorkItemToolName,
+} from "@projai/contracts";
 import type { Store } from "./store.ts";
-import { githubApiBase, planioBase, trackerClient, type TrackerClient } from "./trackerClients.ts";
+import { githubApiBase, itemIdOf, planioBase, trackerClient, type TrackerClient } from "./trackerClients.ts";
 import { TrackerStore } from "./trackerStore.ts";
 
 const CACHE_MS = 60_000;
@@ -24,6 +38,8 @@ export class TrackerService {
     private branchOf: (repoId: string) => string | null,
     /** Tests point clients at fake servers. */
     private makeClient: (kind: TrackerKind, baseUrl: string, secret: string) => TrackerClient = trackerClient,
+    /** A session's associations changed (its agent may need the work-item tools). */
+    private onSessionLinks: (sessionId: string) => void = () => {},
   ) {
     this.data = new TrackerStore(store.database);
   }
@@ -228,6 +244,7 @@ export class TrackerService {
       branchAtLink: target.repoId ? this.branchOf(target.repoId) : null,
     });
     this.changed();
+    if (target.sessionId) this.onSessionLinks(target.sessionId);
     return link;
   }
 
@@ -235,6 +252,7 @@ export class TrackerService {
     const link = this.data.getLink(linkId);
     if (!link) return;
     this.data.removeLink(linkId);
+    if (link.sessionId) this.onSessionLinks(link.sessionId);
     // A session keeps a main work item while it has any.
     if (link.main && link.sessionId) {
       const next = this.data.listLinks().find((l) => l.sessionId === link.sessionId);
@@ -248,6 +266,249 @@ export class TrackerService {
     if (!link?.sessionId) throw new Error("Only a session's work items have a main one");
     this.data.setMain(link.sessionId, linkId);
     this.changed();
+  }
+
+  // ---- writing back: workflow, time, reports, agent tools (roadmap 12) -----------------------
+
+  private static LOCAL_STATUSES: TrackerStatus[] = [
+    { id: "open", name: "Open", closed: false },
+    { id: "closed", name: "Closed", closed: true },
+  ];
+
+  private trackerOf(item: WorkItem) {
+    const t = item.trackerId ? this.data.getTracker(item.trackerId) : undefined;
+    if (item.trackerId && !t) throw new Error("That work item's tracker is no longer linked");
+    return t;
+  }
+
+  /** A tracker's statuses and activities, with its saved workflow or a guess from the status names. */
+  async statuses(trackerId: string) {
+    const t = this.data.getTracker(trackerId);
+    if (!t) throw new Error("No such tracker");
+    const client = this.clientFor(t.accountId);
+    const [statuses, activities] = await Promise.all([client.statuses(t), client.activities(t)]);
+    const open = statuses.filter((s) => !s.closed);
+    const guess: TrackerWorkflow = {
+      inProgressStatusId: open.find((s) => /in.?progress|doing|started/i.test(s.name))?.id ?? null,
+      doneStatusId: (statuses.find((s) => /resolved|done|fixed/i.test(s.name)) ?? statuses.find((s) => s.closed))?.id ?? null,
+      timeActivityId: activities.find((a) => a.isDefault)?.id ?? null,
+      roundMinutes: 15,
+    };
+    return { statuses, activities: activities.map(({ id, name }) => ({ id, name })), workflow: t.workflow ?? guess, saved: t.workflow !== null };
+  }
+
+  setWorkflow(trackerId: string, workflow: TrackerWorkflow) {
+    if (!this.data.getTracker(trackerId)) throw new Error("No such tracker");
+    this.data.setWorkflow(trackerId, workflow);
+    this.changed();
+    return this.data.getTracker(trackerId)!;
+  }
+
+  /** Sessions whose main work item this is, with their time; and what was logged. */
+  itemTime(projectId: string, itemKey: string) {
+    const logged = this.data.loggedHours(itemKey);
+    const sessionIds = [...new Set(this.data.listLinks().filter((l) => l.itemKey === itemKey && l.main && l.sessionId && l.projectId === projectId).map((l) => l.sessionId!))];
+    const byDay = new Map<string, { agentMs: number; youMs: number }>();
+    const sessions = sessionIds.map((sessionId) => {
+      const t = sessionTime(this.store.listEvents(sessionId));
+      for (const [date, d] of Object.entries(t.byDay)) {
+        const acc = byDay.get(date) ?? { agentMs: 0, youMs: 0 };
+        byDay.set(date, { agentMs: acc.agentMs + d.agentMs, youMs: acc.youMs + d.youMs });
+      }
+      return { sessionId, agentMs: t.agentMs, youMs: t.youMs, loggedHours: logged.get(sessionId) ?? 0 };
+    });
+    return {
+      sessions,
+      byDay: [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, d]) => ({ date, ...d })),
+      loggedHours: [...logged.values()].reduce((a, b) => a + b, 0),
+    };
+  }
+
+  /** What a report from a session would contain, for you to review and change. */
+  async reportDraft(item: WorkItem, sessionId: string | null, completing: boolean) {
+    const t = this.trackerOf(item);
+    const info = t ? await this.statuses(t.id) : null;
+    const workflow = info?.workflow ?? { inProgressStatusId: null, doneStatusId: "closed", timeActivityId: null, roundMinutes: 15 };
+    const statuses = info?.statuses ?? TrackerService.LOCAL_STATUSES;
+    let summary = "";
+    let unloggedMs = 0;
+    if (sessionId) {
+      const events = this.store.listEvents(sessionId);
+      const last = [...reduceTranscript(events).items].reverse().find((i) => i.type === "agent");
+      summary = last?.type === "agent" ? last.text.trim().slice(0, 4000) : "";
+      const time = sessionTime(events);
+      const logged = this.data.loggedHours(item.key).get(sessionId) ?? 0;
+      unloggedMs = Math.max(0, time.agentMs + time.youMs - logged * 3_600_000);
+    }
+    const current = statuses.find((s) => s.name === item.status);
+    const suggestedStatusId = completing
+      ? workflow.doneStatusId
+      : workflow.inProgressStatusId && current?.id !== workflow.inProgressStatusId && !current?.closed
+        ? workflow.inProgressStatusId
+        : null;
+    return {
+      summary,
+      unloggedMs,
+      suggestedHours: hoursToLog(unloggedMs, workflow.roundMinutes),
+      statuses,
+      suggestedStatusId: suggestedStatusId && statuses.some((s) => s.id === suggestedStatusId) ? suggestedStatusId : null,
+      activities: info?.activities ?? [],
+      activityId: workflow.timeActivityId,
+      canLogTime: t ? this.clientFor(t.accountId).canLogTime : true,
+    };
+  }
+
+  /** Comment, status and time on a work item: each part is tried and reported on its own. */
+  async report(p: {
+    item: WorkItem;
+    sessionId: string | null;
+    comment: string | null;
+    statusId: string | null;
+    hours: number | null;
+    activityId?: string | null;
+    spentOn?: string | null;
+  }) {
+    const done: string[] = [];
+    const errors: string[] = [];
+    const item = p.item;
+    const t = this.trackerOf(item);
+    if (!t && !this.data.getLocalItem(item.key)) throw new Error("No such work item");
+    if (t && t.projectId !== item.projectId) throw new Error("That work item isn't from this project's trackers");
+    const client = t ? this.clientFor(t.accountId) : null;
+    const spentOn = p.spentOn || new Date().toISOString().slice(0, 10);
+    const attempt = async (what: string, fn: () => Promise<void> | void) => {
+      try {
+        await fn();
+        done.push(what);
+      } catch (err) {
+        errors.push(`${what}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    };
+    if (p.comment?.trim()) {
+      await attempt("Comment posted", async () => {
+        if (client && t) await client.comment(t, item, p.comment!.trim());
+        else {
+          // The project's own items keep comments in their description, dated.
+          const local = this.data.getLocalItem(item.key)!;
+          const note = `${new Date().toISOString().slice(0, 16).replace("T", " ")}: ${p.comment!.trim()}`;
+          this.data.updateLocalItem(item.key, { description: local.description ? `${local.description}\n\n${note}` : note });
+        }
+      });
+    }
+    if (p.statusId) {
+      await attempt("Status changed", async () => {
+        if (client && t) await client.setStatus(t, item, p.statusId!);
+        else this.data.updateLocalItem(item.key, { open: p.statusId !== "closed" });
+      });
+    }
+    if (p.hours && p.hours > 0) {
+      await attempt(`${p.hours} h logged`, async () => {
+        if (client && t) {
+          if (!client.canLogTime) throw new Error("GitHub has no time tracking: put the time in the comment instead");
+          await client.logTime(t, item, { hours: p.hours!, spentOn, comment: p.comment?.trim().split("\n")[0] ?? "", activityId: p.activityId ?? null });
+        }
+        this.data.addTimeLog(item.projectId, item.key, p.sessionId, p.hours!, spentOn);
+      });
+    }
+    // Show the new state: refetch the item (and the copies on its associations).
+    if (t && client) {
+      this.cache.delete(t.id);
+      const fresh = await this.fresh(t, item).catch(() => null);
+      if (fresh) this.data.refreshLinks(fresh);
+    } else {
+      const local = this.data.getLocalItem(item.key);
+      if (local) this.data.refreshLinks(local);
+    }
+    this.changed();
+    return { done, errors };
+  }
+
+  /** The item as the tracker has it now. */
+  private async fresh(t: ProjectTracker, item: WorkItem): Promise<WorkItem | null> {
+    const client = this.clientFor(t.accountId);
+    if (t.kind === "github-board") return (await this.fetch(t, true)).items.find((i) => i.key === item.key) ?? null;
+    return client.item(t, Number(itemIdOf(item)));
+  }
+
+  /** The session's main work item, current. */
+  private async mainItem(sessionId: string): Promise<WorkItem | null> {
+    const link = this.data.listLinks().find((l) => l.sessionId === sessionId && l.main);
+    if (!link) return null;
+    const local = this.data.getLocalItem(link.itemKey);
+    if (local) return local;
+    const t = this.data.getTracker(link.itemKey.slice(0, link.itemKey.indexOf(":")));
+    if (!t) return null;
+    const stub = { key: link.itemKey, ref: link.itemRef } as WorkItem;
+    return this.fresh(t, stub);
+  }
+
+  /**
+   * The agents' work-item tools (Claude: an MCP server in hostd that forwards here). They act on the session's
+   * main work item only. Writes have already been approved in projAI's permission prompt.
+   */
+  async tool(sessionId: string, tool: WorkItemToolName, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+    const fail = (text: string) => ({ text, isError: true });
+    const item = await this.mainItem(sessionId).catch((e: unknown) => {
+      throw new Error(`Could not load the work item: ${e instanceof Error ? e.message : String(e)}`);
+    });
+    if (!item) return fail("This session has no work item. Ask the user to associate one in projAI (session menu → Associate with work item).");
+    const t = this.trackerOf(item);
+    const where = t ? `${t.identifier} ${item.ref}` : "the project's own work items";
+    switch (tool) {
+      case "read_work_item": {
+        const statuses = t ? (await this.statuses(t.id)).statuses : TrackerService.LOCAL_STATUSES;
+        const time = this.itemTime(item.projectId, item.key);
+        const spent = time.sessions.reduce((a, s) => a + s.agentMs + s.youMs, 0);
+        return {
+          isError: false,
+          text: [
+            `${item.title} (${where})`,
+            `Kind: ${item.kind ?? "unspecified"} · Status: ${item.status}${item.assignee ? ` · Assignee: ${item.assignee}` : ""}`,
+            item.labels.length ? `Labels: ${item.labels.join(", ")}` : "",
+            item.url ? `Link: ${item.url}` : "",
+            `Statuses it can move to: ${statuses.map((s) => s.name).join(", ")}`,
+            `Time in sessions on it so far: ${(spent / 3_600_000).toFixed(2)} h; logged: ${time.loggedHours} h${t && !this.clientFor(t.accountId).canLogTime ? " (this tracker has no time tracking)" : ""}`,
+            "",
+            item.description?.trim() || "(no description)",
+          ]
+            .filter((l, i) => l !== "" || i > 5)
+            .join("\n"),
+        };
+      }
+      case "comment_on_work_item": {
+        const body = typeof input.body === "string" ? input.body.trim() : "";
+        if (!body) return fail("Give the comment text in `body`.");
+        const r = await this.report({ item, sessionId, comment: body, statusId: null, hours: null });
+        return r.errors.length ? fail(r.errors.join("; ")) : { text: `Comment posted on ${where}.`, isError: false };
+      }
+      case "set_work_item_status": {
+        const wanted = String(input.status ?? "").trim().toLowerCase();
+        const statuses = t ? (await this.statuses(t.id)).statuses : TrackerService.LOCAL_STATUSES;
+        const s = statuses.find((x) => x.name.toLowerCase() === wanted || x.id === wanted);
+        if (!s) return fail(`No status "${String(input.status)}". Choose one of: ${statuses.map((x) => x.name).join(", ")}`);
+        const r = await this.report({ item, sessionId, comment: null, statusId: s.id, hours: null });
+        return r.errors.length ? fail(r.errors.join("; ")) : { text: `${where} is now "${s.name}".`, isError: false };
+      }
+      case "log_time_on_work_item": {
+        const hours = Number(input.hours);
+        if (!(hours > 0 && hours <= 24)) return fail("Give `hours` between 0 and 24.");
+        const r = await this.report({
+          item,
+          sessionId,
+          comment: typeof input.comment === "string" ? input.comment : null,
+          statusId: null,
+          hours,
+          activityId: t?.workflow?.timeActivityId ?? null,
+        });
+        // A comment given with the time was posted too (report does both).
+        return r.errors.length ? fail(r.errors.join("; ")) : { text: `${hours} h logged on ${where}.`, isError: false };
+      }
+    }
+  }
+
+  /** Whether a session has a work item (its agent then gets the work-item tools). */
+  sessionHasItems(sessionId: string) {
+    return this.data.listLinks().some((l) => l.sessionId === sessionId);
   }
 
   /** "This is a bug": a project work item from a session, associated with it. */

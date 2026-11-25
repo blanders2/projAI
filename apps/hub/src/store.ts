@@ -106,6 +106,15 @@ CREATE TABLE IF NOT EXISTS work_item_links (
   branch_at_link  TEXT,
   created_at      TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS time_logs (
+  id          TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  item_key    TEXT NOT NULL,
+  session_id  TEXT,
+  hours       REAL NOT NULL,
+  spent_on    TEXT NOT NULL,
+  logged_at   TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS session_events (
   session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   seq         INTEGER NOT NULL,
@@ -132,6 +141,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["repos", "remote_url", "TEXT"],
   ["repos", "kind", "TEXT NOT NULL DEFAULT 'git'"],
   ["projects", "name_tracker_id", "TEXT"],
+  ["project_trackers", "workflow", "TEXT"],
 ];
 
 type Row = Record<string, unknown>;

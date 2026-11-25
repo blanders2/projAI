@@ -55,6 +55,8 @@ export class SessionManager {
      */
     private onApprovalNeeded: (session: Session, what: string, kind: AttentionKind) => void = () => {},
     private attachments: AttachmentStore | null = null,
+    /** The session is associated with a work item: its agent gets the work-item tools. */
+    private hasWorkItems: (sessionId: string) => boolean = () => false,
   ) {
     // No agent survives a hub restart: questions and permission prompts left open can no longer be answered.
     for (const session of store.listSessions()) this.resolveOpenPermissions(session.id);
@@ -343,6 +345,18 @@ export class SessionManager {
     return r.servers;
   }
 
+  /** A session's work items changed: switch its running agent's work-item tools on or off (Claude). */
+  async syncWorkItemTools(sessionId: string) {
+    const hostId = this.live.get(sessionId);
+    const session = this.store.getSession(sessionId);
+    if (!hostId || session?.agent !== "claude") return;
+    try {
+      await (await this.hosts.peer(hostId)).call("agent.setWorkItemTools", { key: sessionId, enabled: this.hasWorkItems(sessionId) });
+    } catch (err) {
+      this.log(`[session ${sessionId.slice(0, 8)}] could not update work-item tools: ${errorText(err)}`);
+    }
+  }
+
   rename(sessionId: string, title: string) {
     this.require(sessionId);
     this.update(sessionId, { title: title.trim(), renamed: true });
@@ -484,6 +498,7 @@ export class SessionManager {
           model: session.controls?.model ?? null,
           mode: session.controls?.mode ?? null,
           effort: session.controls?.effort ?? null,
+          workItemTools: this.hasWorkItems(session.id),
         },
         { timeoutMs: START_TIMEOUT_MS },
       );

@@ -1,23 +1,55 @@
-import { AGENT_KINDS, AGENTS, type AgentAvailability, type AgentKind, type ClaudeHistorySession, type Repo } from "@projai/contracts";
+import {
+  AGENT_KINDS,
+  AGENTS,
+  normalizeRemote,
+  workItemPrompt,
+  type AgentAvailability,
+  type AgentKind,
+  type ClaudeHistorySession,
+  type Repo,
+  type Snapshot,
+  type TrackerStatus,
+  type WorkItem,
+} from "@projai/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { GitBranch, History, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { call, useHub } from "../hub.ts";
 import { hostLabel, timeAgo } from "../repo.tsx";
-import { attempt, cx, Field, FormDialog } from "../ui.tsx";
+import { attempt, cx, Field, FormDialog, toast } from "../ui.tsx";
 import { AgentBadge } from "./meta.tsx";
 
-/** Pick a repo and an agent; the agent starts on the repo's machine. */
+/**
+ * Where a session on a work item should run: a location associated with the item, else an instance of the
+ * GitHub repository its tracker is, else none (the dialog's first choice).
+ */
+function locationFor(item: WorkItem, snapshot: Snapshot | null): string | undefined {
+  if (!snapshot) return undefined;
+  const linked = snapshot.workItemLinks.find((l) => l.itemKey === item.key && l.repoId)?.repoId;
+  if (linked) return linked;
+  const tracker = snapshot.projectTrackers.find((t) => t.id === item.trackerId);
+  const repoName = tracker?.kind === "github-repo" ? tracker.ref : item.repository;
+  if (!repoName) return undefined;
+  const want = `github.com/${repoName}`.toLowerCase();
+  return snapshot.repos.find((r) => r.projectId === item.projectId && normalizeRemote(r.remoteUrl)?.endsWith(want))?.id;
+}
+
+/**
+ * Pick a location and an agent; the agent starts on that location's computer. With `fromItem`, the session works on
+ * that work item: it is associated with it, starts with a message about it, and can move it to "in progress".
+ */
 export function NewSessionDialog({
   projectId,
   open,
   onOpenChange,
   initialRepoId,
+  fromItem,
 }: {
   projectId: string;
   open: boolean;
   onOpenChange: (o: boolean) => void;
   initialRepoId?: string;
+  fromItem?: WorkItem;
 }) {
   const snapshot = useHub((s) => s.snapshot);
   const preferred = snapshot?.settings.defaultAgent ?? null;
@@ -27,12 +59,27 @@ export function NewSessionDialog({
   const [avail, setAvail] = useState<AgentAvailability[] | null>(null);
   const [detectError, setDetectError] = useState<string | null>(null);
   const navigate = useNavigate();
+  const [message, setMessage] = useState("");
+  const [move, setMove] = useState<{ status: TrackerStatus; checked: boolean } | null>(null);
+
+  // From a work item: prefill the first message, and offer the workflow's "in progress" status.
+  useEffect(() => {
+    if (!open || !fromItem) return;
+    setMessage(workItemPrompt(fromItem));
+    setMove(null);
+    void call("workItems.reportDraft", { item: fromItem, sessionId: null, completing: false })
+      .then((d) => {
+        const st = d.statuses.find((x) => x.id === d.suggestedStatusId);
+        if (st) setMove({ status: st, checked: true });
+      })
+      .catch(() => {});
+  }, [open, fromItem?.key]);
 
   const repo = repos.find((r) => r.id === repoId) ?? repos[0];
   const host = snapshot?.hosts.find((h) => h.id === repo?.hostId);
 
   useEffect(() => {
-    if (open) setRepoId(initialRepoId ?? repos[0]?.id ?? "");
+    if (open) setRepoId(initialRepoId ?? (fromItem ? locationFor(fromItem, snapshot) : undefined) ?? repos[0]?.id ?? "");
   }, [open, initialRepoId]);
 
   // Ask the repo's machine which agents it has.
@@ -59,13 +106,29 @@ export function NewSessionDialog({
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="New agent session"
-      description="The agent runs on the computer that holds the repository instance or folder, working in it."
+      wide={!!fromItem}
+      title={fromItem ? "Start a session on this work item" : "New agent session"}
+      description={
+        fromItem
+          ? `${fromItem.ref === "local" ? "" : `${fromItem.ref} `}${fromItem.title}`
+          : "The agent runs on the computer that holds the repository instance or folder, working in it."
+      }
       submitLabel="Start session"
       onSubmit={async () => {
         if (!repo) throw new Error("Add a repository instance or a folder to this project first.");
         if (!agent) throw new Error("Pick an agent.");
         const s = await call("sessions.create", { repoId: repo.id, agent });
+        if (fromItem) {
+          // Named after the work item (and kept: renamed sessions aren't retitled by their first message).
+          await call("sessions.rename", { sessionId: s.id, title: `${fromItem.ref === "local" ? "" : `${fromItem.ref} `}${fromItem.title}`.slice(0, 200) });
+          // Associated first (so it is the session's main work item and the agent gets the work-item tools), then the message.
+          await call("workItems.associate", { item: fromItem, sessionId: s.id, repoId: null, note: null });
+          if (move?.checked) {
+            const r = await call("workItems.report", { item: fromItem, sessionId: s.id, comment: null, statusId: move.status.id, hours: null });
+            for (const e of r.errors) toast(e, "error");
+          }
+          if (message.trim()) await attempt(() => call("sessions.prompt", { sessionId: s.id, text: message.trim() }));
+        }
         await navigate({ to: "/sessions/$sessionId", params: { sessionId: s.id } });
       }}
     >
@@ -133,7 +196,30 @@ export function NewSessionDialog({
         )}
       </div>
 
-      {open && repo && agent === "claude" && <ClaudeHistory repo={repo} onOpened={() => onOpenChange(false)} />}
+      {fromItem && (
+        <>
+          <Field label="First message" hint="Sent when the session starts. Edit it as you like.">
+            <textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              rows={7}
+              className="w-full rounded-md border border-line bg-bg px-2.5 py-1.5 font-mono text-[12px] text-fg outline-none focus:border-accent"
+            />
+          </Field>
+          {move && (
+            <label className="flex items-center gap-2 text-[12.5px]">
+              <input type="checkbox" checked={move.checked} onChange={(e) => setMove({ ...move, checked: e.target.checked })} />
+              Move it to "{move.status.name}" on the tracker
+            </label>
+          )}
+          {agent === "claude" && (
+            <p className="text-[11.5px] text-faint">
+              Claude gets tools to read the work item, comment, change its status and log time; each change asks you first.
+            </p>
+          )}
+        </>
+      )}
+      {open && repo && agent === "claude" && !fromItem && <ClaudeHistory repo={repo} onOpened={() => onOpenChange(false)} />}
     </FormDialog>
   );
 }

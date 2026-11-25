@@ -148,6 +148,7 @@ const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content:
       { name: "broken", status: "failed", error: "spawn ENOENT", scope: "project" },
     ],
     reconnectMcpServer: async (n: string) => void controlCalls.push(`reconnect:${n}`),
+    setMcpServers: async (servers: Record<string, unknown>) => void controlCalls.push(`mcp:${Object.keys(servers).join(",") || "(none)"}`),
     toggleMcpServer: async (n: string, on: boolean) => {
       controlCalls.push(`toggle:${n}:${on}`);
       mcpEnabled = on;
@@ -505,3 +506,59 @@ async function vitestUntil(fn: () => boolean, ms = 5000) {
     await new Promise((r) => setTimeout(r, 10));
   }
 }
+
+describe("work-item tools (Claude)", () => {
+  const forwarded: { key: string; tool: string; input: unknown }[] = [];
+  const wiPerms: { title: unknown; content: unknown }[] = [];
+  const wiDriver = new ClaudeDriver(
+    {
+      update: () => {},
+      permissionRequest: (_k, requestId, toolCall) => {
+        wiPerms.push({ title: toolCall?.title, content: toolCall?.content });
+        void wiDriver.answerPermission("w1", requestId, "allow");
+      },
+      questionRequest: () => {},
+      exited: () => {},
+    },
+    () => {},
+    fakeQuery,
+    {
+      forward: async (key, tool, input) => {
+        forwarded.push({ key, tool, input });
+        return { text: `did ${tool}`, isError: false };
+      },
+      plugin: () => "/tmp/projai-plugin",
+    },
+  );
+
+  it("gives sessions with a work item the projai tools and the skill plugin; reads need no approval, writes do", async () => {
+    await wiDriver.start("w1", tmp, null, { model: null, mode: null, workItemTools: true });
+    expect(lastOptions.plugins).toEqual([{ type: "local", path: "/tmp/projai-plugin" }]);
+    const server = (lastOptions.mcpServers as Record<string, { instance: { _registeredTools: Record<string, { handler: (a: Obj, e: Obj) => Promise<Obj> }> } }>).projai!;
+    expect(Object.keys(server.instance._registeredTools)).toEqual(["read_work_item", "comment_on_work_item", "set_work_item_status", "log_time_on_work_item"]);
+    // A tool call is forwarded to the hub for this session.
+    expect(await server.instance._registeredTools.comment_on_work_item!.handler({ body: "hi" }, {})).toEqual({ content: [{ type: "text", text: "did comment_on_work_item" }], isError: false });
+    expect(forwarded).toEqual([{ key: "w1", tool: "comment_on_work_item", input: { body: "hi" } }]);
+
+    const canUse = lastOptions.canUseTool as (n: string, i: Obj, o: Obj) => Promise<Obj>;
+    expect(await canUse("mcp__projai__read_work_item", {}, { signal: new AbortController().signal })).toMatchObject({ behavior: "allow" });
+    expect(wiPerms).toEqual([]);
+    expect(await canUse("mcp__projai__comment_on_work_item", { body: "Fixed it" }, { signal: new AbortController().signal, title: "Claude wants to use comment_on_work_item" })).toMatchObject({ behavior: "allow" });
+    expect(wiPerms).toEqual([{ title: "Post a comment on the work item", content: [{ type: "content", content: { type: "text", text: "Fixed it" } }] }]);
+  });
+
+  it("adds or removes the tools mid-session when the session's work items change", async () => {
+    controlCalls.length = 0;
+    await wiDriver.setWorkItemTools("w1", false);
+    await wiDriver.setWorkItemTools("w1", false); // no change, no call
+    await wiDriver.setWorkItemTools("w1", true);
+    expect(controlCalls).toEqual(["mcp:(none)", "mcp:projai"]);
+    wiDriver.stop("w1");
+  });
+
+  it("leaves the tools out of sessions without a work item", async () => {
+    await wiDriver.start("w2", tmp, null, { model: null, mode: null });
+    expect(lastOptions.mcpServers).toBeUndefined();
+    wiDriver.stop("w2");
+  });
+});

@@ -14,6 +14,10 @@ import type {
 import {
   Bug,
   CircleDot,
+  Clock,
+  MessageSquare,
+  Play,
+  Settings2,
   ClipboardList,
   ExternalLink,
   Lightbulb,
@@ -33,8 +37,9 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { call, useHub } from "./hub.ts";
 import { hostLabel } from "./repo.tsx";
-import { AgentBadge } from "./session/meta.tsx";
-import { attempt, Button, cx, Field, FormDialog, IconButton, Input } from "./ui.tsx";
+import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
+import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
+import { attempt, Button, cx, Field, FormDialog, IconButton, Input, toast } from "./ui.tsx";
 
 const NO_ACCOUNTS: TrackerAccount[] = [];
 const NO_TRACKERS: ProjectTracker[] = [];
@@ -326,11 +331,18 @@ export function WorkItemsSection({ projectId, snapshot }: { projectId: string; s
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
   const [linkOpen, setLinkOpen] = useState(false);
+  const [workflowFor, setWorkflowFor] = useState<ProjectTracker | null>(null);
+  const [assignee, setAssignee] = useState("");
+  const [withSessions, setWithSessions] = useState<"any" | "with" | "without">("any");
   const [createOpen, setCreateOpen] = useState(false);
   const { state, loading, reload } = useWorkItems(projectId, closed);
+  const sessionKeys = new Set(snapshot.workItemLinks.filter((l) => l.sessionId).map((l) => l.itemKey));
+  const assignees = [...new Set((state?.items ?? []).map((i) => i.assignee).filter((a): a is string => !!a))].sort();
   const items = (state?.items ?? []).filter(
     (i) =>
       (filter === "all" || (filter === "local" ? i.trackerId === null : i.trackerId === filter)) &&
+      (!assignee || (assignee === "-" ? !i.assignee : i.assignee === assignee)) &&
+      (withSessions === "any" || (withSessions === "with") === sessionKeys.has(i.key)) &&
       `${i.ref} ${i.title} ${i.labels.join(" ")} ${i.assignee ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()),
   );
   return (
@@ -354,6 +366,9 @@ export function WorkItemsSection({ projectId, snapshot }: { projectId: string; s
               <a href={t.url} target="_blank" rel="noreferrer" className="hover:text-fg">
                 {t.identifier}
               </a>
+              <button type="button" title="Workflow: statuses and time" className="text-faint hover:text-fg" onClick={() => setWorkflowFor(t)}>
+                <Settings2 className="size-3" />
+              </button>
               {snapshot.projects.find((p) => p.id === projectId)?.nameTrackerId === t.id && <span className="text-faint">(names the project)</span>}
               <button
                 type="button"
@@ -383,6 +398,22 @@ export function WorkItemsSection({ projectId, snapshot }: { projectId: string; s
             </option>
           ))}
           <option value="local">Project's own</option>
+        </select>
+        {assignees.length > 0 && (
+          <select value={assignee} onChange={(e) => setAssignee(e.target.value)} className={cx(select, "h-7 text-[12px]")}>
+            <option value="">Anyone</option>
+            {assignees.map((a) => (
+              <option key={a} value={a}>
+                @{a}
+              </option>
+            ))}
+            <option value="-">Unassigned</option>
+          </select>
+        )}
+        <select value={withSessions} onChange={(e) => setWithSessions(e.target.value as "any" | "with" | "without")} className={cx(select, "h-7 text-[12px]")}>
+          <option value="any">With or without sessions</option>
+          <option value="with">Being worked on</option>
+          <option value="without">No sessions yet</option>
         </select>
         <label className="flex items-center gap-1.5 text-[12px] text-muted">
           <input type="checkbox" checked={closed} onChange={(e) => setClosed(e.target.checked)} /> Closed too
@@ -414,6 +445,7 @@ export function WorkItemsSection({ projectId, snapshot }: { projectId: string; s
         </div>
       )}
       <LinkTrackerDialog projectId={projectId} open={linkOpen} onOpenChange={setLinkOpen} />
+      {workflowFor && <WorkflowDialog tracker={workflowFor} onClose={() => setWorkflowFor(null)} />}
       <CreateItemDialog projectId={projectId} open={createOpen} onOpenChange={setCreateOpen} />
     </section>
   );
@@ -422,6 +454,7 @@ export function WorkItemsSection({ projectId, snapshot }: { projectId: string; s
 function WorkItemRow({ item: i, snapshot, trackers }: { item: WorkItem; snapshot: Snapshot; trackers: ProjectTracker[] }) {
   const links = snapshot.workItemLinks.filter((l) => l.itemKey === i.key);
   const [target, setTarget] = useState<"session" | "location" | null>(null);
+  const [dialog, setDialog] = useState<"start" | "report" | "time" | null>(null);
   const tracker = trackers.find((t) => t.id === i.trackerId);
   const item = "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised";
   return (
@@ -461,6 +494,16 @@ function WorkItemRow({ item: i, snapshot, trackers }: { item: WorkItem; snapshot
           <Menu.Portal>
             <Menu.Positioner align="end" sideOffset={4} className="no-drag z-50">
               <Menu.Popup className="no-drag w-[240px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
+                <Menu.Item className={item} onClick={() => setDialog("start")}>
+                  <Play className="size-3.5 text-muted" /> Start a session on it…
+                </Menu.Item>
+                <Menu.Item className={item} onClick={() => setDialog("report")}>
+                  <MessageSquare className="size-3.5 text-muted" /> Post an update…
+                </Menu.Item>
+                <Menu.Item className={item} onClick={() => setDialog("time")}>
+                  <Clock className="size-3.5 text-muted" /> Time spent…
+                </Menu.Item>
+                <Menu.Separator className="my-1 h-px bg-line" />
                 <Menu.Item className={item} onClick={() => setTarget("session")}>
                   Associate a session…
                 </Menu.Item>
@@ -488,6 +531,9 @@ function WorkItemRow({ item: i, snapshot, trackers }: { item: WorkItem; snapshot
         </Menu.Root>
       </div>
       {target && <AssociateTargetDialog item={i} kind={target} onClose={() => setTarget(null)} />}
+      {dialog === "start" && <NewSessionDialog projectId={i.projectId} fromItem={i} open onOpenChange={() => setDialog(null)} />}
+      {dialog === "report" && <ReportDialog item={i} sessionId={links.find((l) => l.sessionId && l.main)?.sessionId ?? null} completing={false} onClose={() => setDialog(null)} />}
+      {dialog === "time" && <TimeDialog item={i} onClose={() => setDialog(null)} />}
     </div>
   );
 }
@@ -625,6 +671,7 @@ function ItemFormDialog({
  */
 export function LinkChips({ links, snapshot, show, max }: { links: WorkItemLink[]; snapshot: Snapshot; show: "items" | "targets"; max?: number }) {
   const sorted = [...links].sort((a, b) => Number(b.main) - Number(a.main));
+  const [reportFor, setReportFor] = useState<WorkItemLink | null>(null);
   const shown = max ? sorted.slice(0, max) : sorted;
   const item = "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised";
   return (
@@ -660,6 +707,7 @@ export function LinkChips({ links, snapshot, show, max }: { links: WorkItemLink[
             >
               {l.main && show === "items" && <Star className="size-3 shrink-0 fill-current text-warn" />}
               {show === "targets" && session && <AgentBadge agent={session.agent} className="size-3.5 text-[8px]" />}
+              {show === "targets" && session && <SessionStatusIcon status={session.status} />}
               <span className="min-w-0 truncate">{label}</span>
               {show === "targets" && detail && <span className="min-w-0 truncate text-faint">· {detail}</span>}
             </Menu.Trigger>
@@ -669,6 +717,11 @@ export function LinkChips({ links, snapshot, show, max }: { links: WorkItemLink[
                   {show === "items" && l.itemUrl && (
                     <Menu.Item className={item} onClick={() => window.open(l.itemUrl!, "_blank", "noreferrer")}>
                       <ExternalLink className="size-3.5 text-muted" /> Open on the tracker
+                    </Menu.Item>
+                  )}
+                  {show === "items" && (
+                    <Menu.Item className={item} onClick={() => setReportFor(l)}>
+                      <MessageSquare className="size-3.5 text-muted" /> Post an update…
                     </Menu.Item>
                   )}
                   {l.sessionId && !l.main && (
@@ -686,6 +739,7 @@ export function LinkChips({ links, snapshot, show, max }: { links: WorkItemLink[
         );
       })}
       {max && sorted.length > max && <span className="px-1 text-[11px] text-faint">+{sorted.length - max}</span>}
+      {reportFor && <ReportDialog item={itemFromLink(reportFor)} sessionId={reportFor.sessionId} completing={false} onClose={() => setReportFor(null)} />}
     </div>
   );
 }
@@ -825,4 +879,303 @@ export function CaptureBugDialog({ session, open, onOpenChange }: { session: Ses
 export function useSessionLinks(sessionId: string): WorkItemLink[] {
   const all = useHub((s) => s.snapshot?.workItemLinks ?? NO_LINKS);
   return useMemo(() => all.filter((l) => l.sessionId === sessionId), [all, sessionId]);
+}
+
+// ---- reporting back, time, workflow (roadmap 12) ----------------------------------------------
+
+/** The work item an association points to, from the copy it keeps (enough to report on it). */
+export function itemFromLink(l: WorkItemLink): WorkItem {
+  return {
+    key: l.itemKey,
+    projectId: l.projectId,
+    trackerId: l.itemKey.startsWith("local:") ? null : l.itemKey.slice(0, l.itemKey.indexOf(":")),
+    ref: l.itemRef,
+    title: l.itemTitle,
+    kind: null,
+    status: l.itemStatus,
+    open: l.itemOpen,
+    labels: [],
+    assignee: null,
+    url: l.itemUrl,
+    repository: null,
+    description: null,
+    updatedAt: null,
+  };
+}
+
+/** "12 min" under an hour, "1.5 h" above. */
+const fmtHours = (ms: number) => (ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`);
+
+/**
+ * Post an update on a work item: a summary comment (drafted from the session's last reply), a status change
+ * (suggested from the tracker's workflow), and time (Plan.io; GitHub gets it in the comment). Each part can be
+ * turned off; nothing is sent without you pressing the button. With `completing`, it is the session's wrap-up and
+ * can also mark the session complete.
+ */
+export function ReportDialog({
+  item,
+  sessionId,
+  completing,
+  onClose,
+  onCompleted,
+}: {
+  item: WorkItem;
+  sessionId: string | null;
+  completing: boolean;
+  onClose: () => void;
+  /** Completing: mark the session complete after reporting (or with nothing reported). */
+  onCompleted?: () => Promise<void>;
+}) {
+  type Draft = Awaited<ReturnType<typeof loadDraft>>;
+  const loadDraft = () => call("workItems.reportDraft", { item, sessionId, completing });
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [comment, setComment] = useState("");
+  const [doComment, setDoComment] = useState(true);
+  const [statusId, setStatusId] = useState("");
+  const [hours, setHours] = useState("");
+  const [doTime, setDoTime] = useState(false);
+  const [activityId, setActivityId] = useState("");
+  const [complete, setComplete] = useState(completing);
+  useEffect(() => {
+    loadDraft()
+      .then((d) => {
+        setDraft(d);
+        setComment(d.summary);
+        setDoComment(!!d.summary);
+        setStatusId(d.suggestedStatusId ?? "");
+        setHours(d.suggestedHours ? String(d.suggestedHours) : "");
+        setDoTime(completing && d.suggestedHours > 0);
+        setActivityId(d.activityId ?? "");
+      })
+      .catch((e: Error) => setError(e.message));
+  }, []);
+  const h = Number(hours);
+  const where = item.ref === "local" ? "this project's own work item" : `${item.ref} on its tracker`;
+  return (
+    <FormDialog
+      open
+      wide
+      onOpenChange={(o) => !o && onClose()}
+      title={completing ? "Wrap up the work item" : "Post an update"}
+      description={
+        <>
+          On {where}: {item.title}. Nothing is sent until you press the button.
+        </>
+      }
+      submitLabel={completing ? (complete ? "Send and complete" : "Send") : "Send"}
+      onSubmit={async () => {
+        if (!draft) throw new Error(error ?? "Still loading");
+        let text = doComment ? comment.trim() : "";
+        // GitHub has no time tracking: the time goes into the comment.
+        if (doTime && !draft.canLogTime && h > 0) text = `${text}${text ? "\n\n" : ""}Time spent: ${h} h`;
+        const wantsReport = !!text || !!statusId || (doTime && draft.canLogTime && h > 0);
+        if (wantsReport) {
+          const r = await call("workItems.report", {
+            item,
+            sessionId,
+            comment: text || null,
+            statusId: statusId || null,
+            hours: doTime && draft.canLogTime && h > 0 ? h : null,
+            activityId: activityId || null,
+          });
+          if (r.done.length) toast(r.done.join(" · "));
+          for (const e of r.errors) toast(e, "error");
+        }
+        if (completing && complete) await onCompleted?.();
+      }}
+    >
+      {error && <p className="text-[12.5px] text-bad">{error}</p>}
+      {!draft && !error && (
+        <p className="flex items-center gap-2 text-[12.5px] text-faint">
+          <Loader2 className="size-3.5 animate-spin" /> Preparing…
+        </p>
+      )}
+      {draft && (
+        <>
+          <label className="flex items-center gap-2 text-[12.5px] font-medium">
+            <input type="checkbox" checked={doComment} onChange={(e) => setDoComment(e.target.checked)} /> Post a comment
+          </label>
+          {doComment && (
+            <textarea
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              rows={7}
+              placeholder="What changed, how it was checked, links…"
+              className="w-full rounded-md border border-line bg-bg px-2.5 py-1.5 font-mono text-[12px] text-fg outline-none focus:border-accent"
+            />
+          )}
+          {doComment && sessionId && <p className="-mt-2 text-[11.5px] text-faint">Drafted from the agent's last reply in the session. Edit it before sending.</p>}
+          <Field label="Status">
+            <select value={statusId} onChange={(e) => setStatusId(e.target.value)} className={cx(select, "w-full")}>
+              <option value="">Don't change ({item.status})</option>
+              {draft.statuses.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                  {s.id === draft.suggestedStatusId ? " (suggested)" : ""}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div className="flex flex-col gap-1.5">
+            <label className="flex items-center gap-2 text-[12.5px] font-medium">
+              <input type="checkbox" checked={doTime} onChange={(e) => setDoTime(e.target.checked)} />
+              {draft.canLogTime ? "Log time" : "Mention the time in the comment (GitHub has no time tracking)"}
+            </label>
+            {doTime && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-24">
+                  <Input type="number" min={0} max={24} step={0.25} value={hours} onChange={(e) => setHours(e.target.value)} />
+                </div>
+                <span className="text-[12px] text-muted">hours</span>
+                {draft.canLogTime && draft.activities.length > 0 && (
+                  <select value={activityId} onChange={(e) => setActivityId(e.target.value)} className={select}>
+                    <option value="">Default activity</option>
+                    {draft.activities.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+            {sessionId && <p className="text-[11.5px] text-faint">This session has {fmtHours(draft.unloggedMs)} not logged yet (the agent working plus your replies).</p>}
+          </div>
+          {completing && (
+            <label className="flex items-center gap-2 text-[12.5px]">
+              <input type="checkbox" checked={complete} onChange={(e) => setComplete(e.target.checked)} /> Mark the session complete
+            </label>
+          )}
+        </>
+      )}
+    </FormDialog>
+  );
+}
+
+/** Time spent on a work item: per session (agent and you) and per day, and what was logged. */
+function TimeDialog({ item, onClose }: { item: WorkItem; onClose: () => void }) {
+  const sessions = useHub((s) => s.snapshot?.sessions);
+  const [time, setTime] = useState<{ sessions: { sessionId: string; agentMs: number; youMs: number; loggedHours: number }[]; byDay: { date: string; agentMs: number; youMs: number }[]; loggedHours: number } | null>(null);
+  useEffect(() => {
+    void call("workItems.time", { projectId: item.projectId, itemKey: item.key })
+      .then(setTime)
+      .catch(() => setTime({ sessions: [], byDay: [], loggedHours: 0 }));
+  }, []);
+  const total = (time?.sessions ?? []).reduce((a, s) => a + s.agentMs + s.youMs, 0);
+  return (
+    <FormDialog open onOpenChange={(o) => !o && onClose()} title="Time spent" description={`${item.ref === "local" ? "" : `${item.ref} `}${item.title}`} submitLabel="Close" onSubmit={async () => {}}>
+      {!time ? (
+        <Loader2 className="size-4 animate-spin text-faint" />
+      ) : time.sessions.length === 0 ? (
+        <p className="text-[12.5px] text-muted">No session has this as its main work item yet.</p>
+      ) : (
+        <div className="flex flex-col gap-3 text-[12.5px]">
+          <p>
+            {fmtHours(total)} in sessions · {time.loggedHours} h logged
+          </p>
+          <table className="w-full text-left">
+            <thead className="text-[11px] text-faint">
+              <tr>
+                <th className="font-normal">Session</th>
+                <th className="font-normal">Agent</th>
+                <th className="font-normal">You</th>
+                <th className="font-normal">Logged</th>
+              </tr>
+            </thead>
+            <tbody>
+              {time.sessions.map((s) => (
+                <tr key={s.sessionId}>
+                  <td className="max-w-[220px] truncate pr-2">{sessions?.find((x) => x.id === s.sessionId)?.title ?? "removed session"}</td>
+                  <td>{fmtHours(s.agentMs)}</td>
+                  <td>{fmtHours(s.youMs)}</td>
+                  <td>{s.loggedHours} h</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-muted">
+            {time.byDay.map((d) => (
+              <span key={d.date}>
+                {d.date}: {fmtHours(d.agentMs + d.youMs)}
+              </span>
+            ))}
+          </div>
+          <p className="text-[11.5px] text-faint">Agent: from each message to the end of its turn. You: from a reply to your next message, at most 15 minutes each.</p>
+        </div>
+      )}
+    </FormDialog>
+  );
+}
+
+/** Per tracker: which statuses mean "in progress" and "done", and how time is logged. */
+function WorkflowDialog({ tracker, onClose }: { tracker: ProjectTracker; onClose: () => void }) {
+  type Info = Awaited<ReturnType<typeof load>>;
+  const load = () => call("trackers.statuses", { trackerId: tracker.id });
+  const [info, setInfo] = useState<Info | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [wf, setWf] = useState<Info["workflow"] | null>(null);
+  useEffect(() => {
+    load()
+      .then((i) => {
+        setInfo(i);
+        setWf(i.workflow);
+      })
+      .catch((e: Error) => setError(e.message));
+  }, []);
+  return (
+    <FormDialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title={`Workflow for ${tracker.identifier}`}
+      description="What projAI suggests when a session starts on an item, and when you complete it. You always confirm before anything changes on the tracker."
+      submitLabel="Save"
+      onSubmit={async () => {
+        if (!wf) throw new Error(error ?? "Still loading");
+        await call("trackers.setWorkflow", { trackerId: tracker.id, workflow: wf });
+      }}
+    >
+      {error && <p className="text-[12.5px] text-bad">{error}</p>}
+      {!info && !error && <Loader2 className="size-4 animate-spin text-faint" />}
+      {info && wf && (
+        <>
+          {!info.saved && <p className="text-[11.5px] text-faint">Guessed from the status names; save to keep it.</p>}
+          {(["inProgressStatusId", "doneStatusId"] as const).map((k) => (
+            <Field key={k} label={k === "inProgressStatusId" ? "When a session starts on an item, suggest" : "When you complete the work, suggest"}>
+              <select value={wf[k] ?? ""} onChange={(e) => setWf({ ...wf, [k]: e.target.value || null })} className={cx(select, "w-full")}>
+                <option value="">No status change</option>
+                {info.statuses.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                    {s.closed ? " (closed)" : ""}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ))}
+          {info.activities.length > 0 && (
+            <Field label="Log time as">
+              <select value={wf.timeActivityId ?? ""} onChange={(e) => setWf({ ...wf, timeActivityId: e.target.value || null })} className={cx(select, "w-full")}>
+                <option value="">The site's default activity</option>
+                {info.activities.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <Field label="Round logged time up to">
+            <select value={wf.roundMinutes} onChange={(e) => setWf({ ...wf, roundMinutes: Number(e.target.value) })} className={cx(select, "w-full")}>
+              {[1, 5, 6, 10, 15, 30, 60].map((m) => (
+                <option key={m} value={m}>
+                  {m} minute{m === 1 ? "" : "s"}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </>
+      )}
+    </FormDialog>
+  );
 }

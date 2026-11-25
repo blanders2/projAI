@@ -71,6 +71,20 @@ export function describeTool(name: string, input: Obj, cwd: string): ToolView {
     case "Task":
     case "Agent":
       return { title: `Subagent: ${clip(str(input.description) ?? str(input.subagent_type) ?? "task", 80)}`, kind: "think", content: [], locations: [] };
+    // projAI's work-item tools: say exactly what goes to the tracker.
+    case "mcp__projai__comment_on_work_item":
+      return { title: "Post a comment on the work item", kind: "other", content: [{ type: "content", content: text(str(input.body) ?? "") }], locations: [] };
+    case "mcp__projai__set_work_item_status":
+      return { title: `Set the work item's status to "${str(input.status) ?? "?"}"`, kind: "other", content: [], locations: [] };
+    case "mcp__projai__log_time_on_work_item":
+      return {
+        title: `Log ${typeof input.hours === "number" ? input.hours : "?"} h on the work item`,
+        kind: "other",
+        content: str(input.comment) ? [{ type: "content", content: text(str(input.comment)!) }] : [],
+        locations: [],
+      };
+    case "mcp__projai__read_work_item":
+      return { title: "Read the work item", kind: "read", content: [], locations: [] };
     default: {
       const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
       return { title: mcp ? `${mcp[1]}: ${mcp[2]}` : name, kind: "other", content: [], locations: [] };

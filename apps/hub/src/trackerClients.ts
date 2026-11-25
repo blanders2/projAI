@@ -1,4 +1,4 @@
-import type { ProjectTracker, TrackerKind, TrackerSource, WorkItem } from "@projai/contracts";
+import type { ProjectTracker, TrackerKind, TrackerSource, TrackerStatus, WorkItem } from "@projai/contracts";
 
 /**
  * Read-only clients for GitHub (REST for repositories and issues, GraphQL for Projects boards) and Plan.io
@@ -18,7 +18,20 @@ export interface TrackerClient {
   items(t: ProjectTracker, includeClosed: boolean): Promise<{ source: TrackerSource; items: WorkItem[] }>;
   /** One item by its number (GitHub issue number / Plan.io issue id), or null if it isn't this tracker's. */
   item(t: ProjectTracker, number: number): Promise<WorkItem | null>;
+
+  // Writes (roadmap 12). Each changes the tracker, so callers ask you first.
+  statuses(t: ProjectTracker): Promise<TrackerStatus[]>;
+  /** Plan.io time entry activities; GitHub has none. */
+  activities(t: ProjectTracker): Promise<{ id: string; name: string; isDefault: boolean }[]>;
+  comment(t: ProjectTracker, item: WorkItem, body: string): Promise<void>;
+  setStatus(t: ProjectTracker, item: WorkItem, statusId: string): Promise<void>;
+  /** Plan.io only. */
+  logTime(t: ProjectTracker, item: WorkItem, e: { hours: number; spentOn: string; comment: string; activityId: string | null }): Promise<void>;
+  readonly canLogTime: boolean;
 }
+
+/** The tracker's own id for an item: the part of its key after the tracker id. */
+export const itemIdOf = (item: WorkItem) => item.key.slice(item.key.indexOf(":") + 1);
 
 export class TrackerHttpError extends Error {
   constructor(
@@ -55,7 +68,9 @@ async function request(url: string, init: RequestInit, label: string): Promise<u
             : `${label} answered ${res.status}`;
     throw new TrackerHttpError(detail ? `${what}: ${detail}` : what, res.status);
   }
-  return res.json();
+  // Some writes answer 204 / an empty body (Redmine's PUT).
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
 }
 
 // ---- GitHub ---------------------------------------------------------------------
@@ -90,8 +105,68 @@ export class GitHubClient implements TrackerClient {
       "user-agent": "projAI",
     };
   }
+  readonly canLogTime = false;
+
   private get<T>(path: string): Promise<T> {
     return request(`${this.api}${path}`, { headers: this.headers() }, "GitHub") as Promise<T>;
+  }
+  private send<T>(method: string, path: string, body: unknown): Promise<T> {
+    return request(
+      `${this.api}${path}`,
+      { method, headers: { ...this.headers(), "content-type": "application/json" }, body: JSON.stringify(body) },
+      "GitHub",
+    ) as Promise<T>;
+  }
+
+  /** The repository issue behind an item (board items name their repository in the ref). */
+  private issueOf(t: ProjectTracker, item: WorkItem): { repo: string; number: string } {
+    if (t.kind === "github-repo") return { repo: t.ref, number: itemIdOf(item) };
+    const m = /^(.+\/.+)#(\d+)$/.exec(item.ref);
+    if (!m) throw new Error("Draft items on a board aren't issues yet: convert it to an issue on GitHub first");
+    return { repo: m[1]!, number: m[2]! };
+  }
+
+  private boardField: { id: string; options: TrackerStatus[] } | null = null;
+  private async statusField(t: ProjectTracker) {
+    if (this.boardField) return this.boardField;
+    const d = await this.graphql<{ node: { field: { id: string; options: { id: string; name: string }[] } | null } | null }>(
+      `query($id: ID!) { node(id: $id) { ... on ProjectV2 { field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } }`,
+      { id: t.ref },
+    );
+    const f = d.node?.field;
+    if (!f) throw new Error("This board has no Status field");
+    this.boardField = { id: f.id, options: f.options.map((o) => ({ id: o.id, name: o.name, closed: /^(done|closed|complete)/i.test(o.name) })) };
+    return this.boardField;
+  }
+
+  async statuses(t: ProjectTracker): Promise<TrackerStatus[]> {
+    if (t.kind === "github-board") return (await this.statusField(t)).options;
+    return [
+      { id: "open", name: "Open", closed: false },
+      { id: "closed", name: "Closed", closed: true },
+    ];
+  }
+  async activities() {
+    return [];
+  }
+  async comment(t: ProjectTracker, item: WorkItem, body: string) {
+    const { repo, number } = this.issueOf(t, item);
+    await this.send("POST", `/repos/${repo}/issues/${number}/comments`, { body });
+  }
+  async setStatus(t: ProjectTracker, item: WorkItem, statusId: string) {
+    if (t.kind === "github-board") {
+      const field = await this.statusField(t);
+      await this.graphql(
+        `mutation($p: ID!, $i: ID!, $f: ID!, $o: String!) { updateProjectV2ItemFieldValue(input: { projectId: $p, itemId: $i, fieldId: $f, value: { singleSelectOptionId: $o } }) { projectV2Item { id } } }`,
+        { p: t.ref, i: itemIdOf(item), f: field.id, o: statusId },
+      );
+      return;
+    }
+    const { repo, number } = this.issueOf(t, item);
+    await this.send("PATCH", `/repos/${repo}/issues/${number}`, statusId === "closed" ? { state: "closed", state_reason: "completed" } : { state: "open" });
+  }
+  async logTime(): Promise<void> {
+    throw new Error("GitHub has no time tracking");
   }
   private async graphql<T>(query: string, variables: Obj = {}): Promise<T> {
     const r = (await request(
@@ -252,8 +327,37 @@ export class PlanioClient implements TrackerClient {
     private key: string,
   ) {}
 
+  readonly canLogTime = true;
+
   private get<T>(path: string): Promise<T> {
     return request(`${this.base}${path}`, { headers: { "x-redmine-api-key": this.key, accept: "application/json" } }, "Plan.io") as Promise<T>;
+  }
+  private send<T>(method: string, path: string, body: unknown): Promise<T> {
+    return request(
+      `${this.base}${path}`,
+      { method, headers: { "x-redmine-api-key": this.key, accept: "application/json", "content-type": "application/json" }, body: JSON.stringify(body) },
+      "Plan.io",
+    ) as Promise<T>;
+  }
+
+  async statuses(): Promise<TrackerStatus[]> {
+    const r = await this.get<{ issue_statuses: Obj[] }>("/issue_statuses.json");
+    return r.issue_statuses.map((s) => ({ id: String(s.id), name: str(s.name) ?? String(s.id), closed: s.is_closed === true }));
+  }
+  async activities() {
+    const r = await this.get<{ time_entry_activities: Obj[] }>("/enumerations/time_entry_activities.json");
+    return r.time_entry_activities.map((a) => ({ id: String(a.id), name: str(a.name) ?? String(a.id), isDefault: a.is_default === true }));
+  }
+  async comment(_t: ProjectTracker, item: WorkItem, body: string) {
+    await this.send("PUT", `/issues/${itemIdOf(item)}.json`, { issue: { notes: body } });
+  }
+  async setStatus(_t: ProjectTracker, item: WorkItem, statusId: string) {
+    await this.send("PUT", `/issues/${itemIdOf(item)}.json`, { issue: { status_id: Number(statusId) } });
+  }
+  async logTime(_t: ProjectTracker, item: WorkItem, e: { hours: number; spentOn: string; comment: string; activityId: string | null }) {
+    await this.send("POST", "/time_entries.json", {
+      time_entry: { issue_id: Number(itemIdOf(item)), hours: e.hours, spent_on: e.spentOn, comments: e.comment.slice(0, 1000), ...(e.activityId ? { activity_id: Number(e.activityId) } : {}) },
+    });
   }
 
   async verify() {

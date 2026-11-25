@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.331",
-    "@projai/contracts": "workspace:*"
+    "@projai/contracts": "workspace:*",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@agentclientprotocol/sdk": "2.9.1"

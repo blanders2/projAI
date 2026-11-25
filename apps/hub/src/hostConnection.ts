@@ -2,9 +2,9 @@ import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { HostdMethods, RpcPeer, createLineDecoder, type Host } from "@projai/contracts";
+import { HostdMethods, HubFromHostdMethods, RpcPeer, createLineDecoder, type Handlers, type Host } from "@projai/contracts";
 
-export type HostdPeer = RpcPeer<typeof HostdMethods>;
+export type HostdPeer = RpcPeer<typeof HostdMethods, typeof HubFromHostdMethods>;
 
 /** Resolves a path relative to this module; null when bundled to CJS (no import.meta.url). */
 export function besideThisFile(rel: string): string | null {
@@ -82,6 +82,8 @@ export async function connectHost(
   host: Host,
   log: (m: string) => void,
   onNotification: (method: string, params: unknown) => void = () => {},
+  /** Requests hostd makes of the hub (the agents' work-item tools). */
+  handlers: Partial<Handlers<typeof HubFromHostdMethods>> = {},
 ): Promise<HostConnection> {
   const bundle = resolveHostdBundle();
   let child: ChildProcess;
@@ -106,6 +108,8 @@ export async function connectHost(
       child.stdin.write(`${JSON.stringify(msg)}\n`);
     },
     onNotification,
+    localTable: HubFromHostdMethods,
+    handlers,
     timeoutMs: 150_000,
   });
 

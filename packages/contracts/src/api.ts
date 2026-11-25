@@ -27,7 +27,33 @@ import {
   SessionEvent,
   StoredEvent,
 } from "./model.ts";
-import { LocalItemKind, ProjectTracker, TrackerAccount, TrackerKind, TrackerSource, WorkItem, WorkItemLink } from "./trackers.ts";
+import {
+  LocalItemKind,
+  ProjectTracker,
+  TrackerAccount,
+  TrackerKind,
+  TrackerSource,
+  TrackerStatus,
+  TrackerWorkflow,
+  WorkItem,
+  WorkItemLink,
+} from "./trackers.ts";
+
+/** A choice on a tracker (Plan.io time entry activities). */
+const NamedId = z.object({ id: z.string(), name: z.string() });
+
+/** What a report on a work item can do: comment, change status, log time. Each is optional. */
+const ReportParams = z.object({
+  item: WorkItem,
+  /** The session the report is about (its time, and the agent's last reply as the default summary). */
+  sessionId: z.string().nullable(),
+  comment: z.string().trim().max(20_000).nullable(),
+  statusId: z.string().nullable(),
+  hours: z.number().min(0).max(24).nullable(),
+  activityId: z.string().nullable().optional(),
+  /** YYYY-MM-DD; defaults to today. */
+  spentOn: z.string().nullable().optional(),
+});
 
 /**
  * Method tables. Each entry is { params, result } as zod schemas. The server
@@ -143,6 +169,46 @@ export const HubMethods = {
     result: WorkItemLink,
   },
   "workItems.dissociate": { params: z.object({ linkId: z.string() }), result: Ok },
+
+  // ---- work items drive sessions (writes to trackers) --------------------------------
+  /** A tracker's statuses (and Plan.io time activities), with its workflow or a suggested one. */
+  "trackers.statuses": {
+    params: z.object({ trackerId: z.string() }),
+    result: z.object({ statuses: z.array(TrackerStatus), activities: z.array(NamedId), workflow: TrackerWorkflow, saved: z.boolean() }),
+  },
+  "trackers.setWorkflow": { params: z.object({ trackerId: z.string(), workflow: TrackerWorkflow }), result: ProjectTracker },
+  /** Time spent on a work item: the sessions it is the main work item of, per session and per day, and what was logged. */
+  "workItems.time": {
+    params: z.object({ projectId: z.string(), itemKey: z.string() }),
+    result: z.object({
+      sessions: z.array(z.object({ sessionId: z.string(), agentMs: z.number(), youMs: z.number(), loggedHours: z.number() })),
+      byDay: z.array(z.object({ date: z.string(), agentMs: z.number(), youMs: z.number() })),
+      loggedHours: z.number(),
+    }),
+  },
+  /**
+   * What a report from a session on a work item would say: the agent's last reply as a draft summary, the
+   * session's time not logged yet, and the statuses to choose from (with the workflow's suggestion).
+   */
+  "workItems.reportDraft": {
+    params: z.object({ item: WorkItem, sessionId: z.string().nullable(), completing: z.boolean() }),
+    result: z.object({
+      summary: z.string(),
+      unloggedMs: z.number(),
+      suggestedHours: z.number(),
+      statuses: z.array(TrackerStatus),
+      suggestedStatusId: z.string().nullable(),
+      activities: z.array(NamedId),
+      activityId: z.string().nullable(),
+      /** What this tracker can take: GitHub has no time tracking (time then goes into the comment). */
+      canLogTime: z.boolean(),
+    }),
+  },
+  /** Posts a comment, changes the status and/or logs time on a work item; each part reports its own outcome. */
+  "workItems.report": {
+    params: ReportParams,
+    result: z.object({ done: z.array(z.string()), errors: z.array(z.string()) }),
+  },
   /** Makes this the session's main work item. */
   "workItems.setMain": { params: z.object({ linkId: z.string() }), result: Ok },
   /** "This is a bug": a new project work item from a session (prefilled from it), associated with it. */
@@ -344,6 +410,8 @@ export const HostdMethods = {
       model: z.string().nullable().optional(),
       mode: z.string().nullable().optional(),
       effort: z.string().nullable().optional(),
+      /** The session has a work item: give the agent the work-item tools (Claude). */
+      workItemTools: z.boolean().optional(),
     }),
     result: z.object({
       acpSessionId: z.string(),
@@ -398,8 +466,23 @@ export const HostdMethods = {
     result: Ok,
   },
   "agent.stop": { params: z.object({ key: z.string() }), result: Ok },
+  /** Claude sessions: turn the work-item tools (and the work-item skill's instructions) on or off. */
+  "agent.setWorkItemTools": { params: z.object({ key: z.string(), enabled: z.boolean() }), result: Ok },
 } satisfies MethodTable;
 export type HostdMethods = typeof HostdMethods;
+
+export const WORK_ITEM_TOOLS = ["read_work_item", "comment_on_work_item", "set_work_item_status", "log_time_on_work_item"] as const;
+export const WorkItemToolName = z.enum(WORK_ITEM_TOOLS);
+export type WorkItemToolName = z.infer<typeof WorkItemToolName>;
+
+/** hostd -> hub requests: the agents' work-item tools act through the hub, which holds the tracker credentials. */
+export const HubFromHostdMethods = {
+  "workItem.tool": {
+    params: z.object({ key: z.string(), tool: WorkItemToolName, input: z.record(z.string(), z.unknown()) }),
+    result: z.object({ text: z.string(), isError: z.boolean() }),
+  },
+} satisfies MethodTable;
+export type HubFromHostdMethods = typeof HubFromHostdMethods;
 
 /** hostd -> hub notifications. */
 export const HostdNotifications = {

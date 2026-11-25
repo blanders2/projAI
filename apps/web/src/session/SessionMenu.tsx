@@ -1,7 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import type { Session } from "@projai/contracts";
-import { Bug, CircleCheck, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw } from "lucide-react";
-import { AssociateItemDialog, CaptureBugDialog } from "../trackers.tsx";
+import { Bug, CircleCheck, Link2, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw } from "lucide-react";
+import { AssociateItemDialog, CaptureBugDialog, itemFromLink, ReportDialog, useSessionLinks } from "../trackers.tsx";
 import { useEffect, useState } from "react";
 import { call } from "../hub.ts";
 import { attempt, cx, FormDialog, Input } from "../ui.tsx";
@@ -14,6 +14,9 @@ export function SessionMenu({ session, className }: { session: Session; classNam
   const [renaming, setRenaming] = useState(false);
   const [associating, setAssociating] = useState(false);
   const [capturing, setCapturing] = useState(false);
+  const [report, setReport] = useState<"update" | "wrap-up" | null>(null);
+  const links = useSessionLinks(session.id);
+  const main = links.find((l) => l.main) ?? links[0];
   const item = "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised [&_svg]:size-3.5 [&_svg]:text-muted";
   return (
     <>
@@ -44,13 +47,22 @@ export function SessionMenu({ session, className }: { session: Session; classNam
                   {session.pinnedAt ? <PinOff /> : <Pin />} {session.pinnedAt ? "Unpin" : "Pin to top"}
                 </Menu.Item>
               )}
-              <Menu.Item className={item} onClick={() => void completeSession(session, !session.completedAt)}>
+              <Menu.Item
+                className={item}
+                // With a work item, completing is the wrap-up: summary, time and status, all reviewed first.
+                onClick={() => (!session.completedAt && main ? setReport("wrap-up") : void completeSession(session, !session.completedAt))}
+              >
                 {session.completedAt ? <RotateCcw /> : <CircleCheck />} {session.completedAt ? "Reopen" : "Mark complete"}
               </Menu.Item>
               <Menu.Separator className="my-1 h-px bg-line" />
               <Menu.Item className={item} onClick={() => setAssociating(true)}>
                 <Link2 /> Associate with work item…
               </Menu.Item>
+              {main && (
+                <Menu.Item className={item} onClick={() => setReport("update")}>
+                  <MessageSquare /> Post an update on {main.itemRef === "local" ? "its work item" : main.itemRef}…
+                </Menu.Item>
+              )}
               <Menu.Item className={item} onClick={() => setCapturing(true)}>
                 <Bug /> This is a bug…
               </Menu.Item>
@@ -61,6 +73,17 @@ export function SessionMenu({ session, className }: { session: Session; classNam
       <RenameSessionDialog session={session} open={renaming} onOpenChange={setRenaming} />
       {associating && <AssociateItemDialog projectId={session.projectId} target={{ sessionId: session.id }} open onOpenChange={setAssociating} />}
       <CaptureBugDialog session={session} open={capturing} onOpenChange={setCapturing} />
+      {report && main && (
+        <ReportDialog
+          item={itemFromLink(main)}
+          sessionId={session.id}
+          completing={report === "wrap-up"}
+          onClose={() => setReport(null)}
+          onCompleted={async () => {
+            await completeSession(session, true);
+          }}
+        />
+      )}
     </>
   );
 }

@@ -32,7 +32,7 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) running in a main location, on that location's computer, and optionally working in other locations too, on the same or other computers (roadmap 14). It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
 | **Tracker** | An external project management source attached to a project (repository instances and sessions can then be associated with its work items, but don't have to be): a GitHub repository's issues, a GitHub Projects board (items from one or more repositories), or a Plan.io project (each subproject on its own). | Built, read-only (roadmap 11) |
 | **Artifact** | A file of a known kind found in a location, such as a schematic, with ways to open or preview it (roadmap 13). The kinds are defined by detection rules. | Planned |
-| **Work item** | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session, and any repository instance, can be associated with work items, and sessions can be started from one; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Built: list, own items, associations (roadmap 11); sessions from items, time, skill planned (12) |
+| **Work item** | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session, and any repository instance, can be associated with work items, and sessions can be started from one; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Built: list, own items, associations (roadmap 11); sessions from items, reports, time and the agent tools (12) |
 
 Relationships:
 
@@ -360,7 +360,32 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
       like any other, and later moved to a tracker ("File on GitHub / Plan.io"), keeping its sessions.
     - *Quick capture from a session.* "This is a bug" on a session (or on a message in it) creates a project work
       item prefilled from that context and associates the two in one step.
-12. **Work items drive sessions.** The loop from "someone filed a bug" to "it's fixed and the tracker says so",
+12. **Work items drive sessions (done, except a branch per item).** What's built:
+    - *Writes to trackers* (each one reviewed or approved first): GitHub comments, open/closed, and a Projects
+      board's Status field (GraphQL); Plan.io notes, status (`/issue_statuses.json`) and time entries with an
+      activity. The project's own items keep comments in their description and time in projAI. Each tracker has a
+      workflow (`ProjectTracker.workflow`: the "in progress" and "done" statuses, time activity, rounding), guessed
+      from status names until you save it (the gear on the tracker chip).
+    - *Start a session on it* (work item ⋯ menu): the New session dialog picks an associated location, or an
+      instance of the tracker's GitHub repository, prefills the first message (`workItemPrompt`), offers the "in
+      progress" status, names the session after the item and associates it as the main item.
+    - *Post an update / wrap up* (`ReportDialog`): a comment drafted from the agent's last reply, a status change
+      (the workflow's suggestion preselected), and time; "Mark complete" on a session with a work item opens it as
+      the wrap-up. Nothing is sent until you press the button; each part reports its own outcome.
+    - *Time*: `sessionTime` (contracts) from the transcript's timestamps: the agent from each message to its turn's
+      end, you from a turn's end to your next message (each gap capped at 15 minutes); `workItems.time` sums the
+      sessions an item is the main item of, per session and day, against what was logged (`time_logs`). Plan.io
+      gets time entries; GitHub, which has no time tracking, gets the time in the comment.
+    - *Agent tools and skill (Claude)*: sessions with a work item get an in-process MCP server "projai" in hostd
+      (`read_work_item`, `comment_on_work_item`, `set_work_item_status`, `log_time_on_work_item`), switched on or
+      off mid-session with `setMcpServers` as associations change. Each call goes hostd → hub (`workItem.tool`, a
+      hostd-to-hub request) and acts on the session's main item; reads are allowed, writes go through projAI's
+      permission prompt showing the exact text. A local Claude Code plugin (`~/.projai/claude-plugin`, skill
+      `work-item`, invoked as `/projai:work-item`) tells Claude how to use them.
+    - *Triage*: filters for assignee and "being worked on / no sessions yet", with each session's status on its chip.
+    Not yet: a branch and worktree per item (needs stage 5), the tools for ACP agents (they need a stdio MCP
+    server), and the time entry's own comment field separate from the comment.
+    Original plan: the loop from "someone filed a bug" to "it's fixed and the tracker says so",
     without leaving projAI. Built in steps, each useful on its own:
     1. *Start from a work item.* A "Start session" button on any work item opens the New session dialog with the
        location chosen for it (an instance associated with the item if there is one, otherwise an instance of the

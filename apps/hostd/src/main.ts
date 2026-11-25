@@ -1,13 +1,14 @@
 import os from "node:os";
-import { HostdMethods, RpcPeer, createLineDecoder, type Platform } from "@projai/contracts";
+import { HostdMethods, HubFromHostdMethods, RpcPeer, createLineDecoder, type Platform } from "@projai/contracts";
 import { AgentManager, detectAgents, type AgentEvents } from "./agents.ts";
 import { readMentions, searchFiles } from "./attachments.ts";
 import { ClaudeDriver } from "./claude.ts";
 import { claudeHistory, claudeSessions } from "./claudeHistory.ts";
+import { workItemPlugin } from "./workItemTools.ts";
 import { listDir } from "./fs.ts";
 import { gitStatus } from "./git.ts";
 
-export const HOSTD_VERSION = "0.6.0";
+export const HOSTD_VERSION = "0.7.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -19,7 +20,7 @@ const cwdOf = new Map<string, string>();
 const log = (...args: unknown[]) => process.stderr.write(`[hostd] ${args.map(String).join(" ")}\n`);
 const ok = { ok: true as const };
 
-const peer: RpcPeer<Record<never, never>, typeof HostdMethods> = new RpcPeer({
+const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPeer({
   send: (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`),
   localTable: HostdMethods,
   handlers: {
@@ -38,8 +39,8 @@ const peer: RpcPeer<Record<never, never>, typeof HostdMethods> = new RpcPeer({
 
     "agent.detect": () => ({ agents: detectAgents() }),
     // Claude goes through the Agent SDK driver; every other agent through ACP.
-    "agent.start": ({ key, agent, cwd, loadSessionId, model, mode, effort }) => {
-      const prefs = { model: model ?? null, mode: mode ?? null, effort: effort ?? null };
+    "agent.start": ({ key, agent, cwd, loadSessionId, model, mode, effort, workItemTools }) => {
+      const prefs = { model: model ?? null, mode: mode ?? null, effort: effort ?? null, workItemTools: workItemTools ?? false };
       cwdOf.set(key, cwd);
       return agent === "claude" ? claude.start(key, cwd, loadSessionId, prefs) : agents.start(key, agent, cwd, loadSessionId, prefs);
     },
@@ -86,6 +87,11 @@ const peer: RpcPeer<Record<never, never>, typeof HostdMethods> = new RpcPeer({
       else agents.answerPermission(key, requestId, optionId);
       return ok;
     },
+    "agent.setWorkItemTools": async ({ key, enabled }) => {
+      // Only Claude sessions have them so far (ACP agents would need a stdio MCP server).
+      if (claude.owns(key)) await claude.setWorkItemTools(key, enabled);
+      return ok;
+    },
     "agent.stop": ({ key }) => {
       if (claude.owns(key)) claude.stop(key);
       else agents.stop(key);
@@ -102,7 +108,18 @@ const events: AgentEvents = {
   exited: (key, reason) => peer.notify("agent.exited", { key, reason }),
 };
 const agents = new AgentManager(events, (m) => log(m));
-const claude = new ClaudeDriver(events, (m) => log(m));
+const claude = new ClaudeDriver(events, (m) => log(m), undefined, {
+  // The agents' work-item tools act through the hub, which holds the tracker credentials.
+  forward: (key, tool, input) => peer.call("workItem.tool", { key, tool, input }, { timeoutMs: 120_000 }),
+  plugin: () => {
+    try {
+      return workItemPlugin();
+    } catch (err) {
+      log(`could not write the projAI Claude plugin: ${String(err)}`);
+      return null;
+    }
+  },
+});
 
 process.stdin.setEncoding("utf8");
 process.stdin.on(
