@@ -57,22 +57,22 @@ export function NewSessionDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="New agent session"
-      description="The agent runs on the machine that holds the repository, working in that folder."
+      description="The agent runs on the computer that holds the repository instance, working in that folder."
       submitLabel="Start session"
       onSubmit={async () => {
-        if (!repo) throw new Error("Add a repository to this project first.");
+        if (!repo) throw new Error("Add a repository instance to this project first.");
         if (!agent) throw new Error("Pick an agent.");
         const s = await call("sessions.create", { repoId: repo.id, agent });
         await navigate({ to: "/sessions/$sessionId", params: { sessionId: s.id } });
       }}
     >
-      <Field label="Repository">
+      <Field label="Repository instance">
         <select
           value={repo?.id ?? ""}
           onChange={(e) => setRepoId(e.target.value)}
           className="h-8 w-full rounded-md border border-line bg-bg px-2 text-[13px] text-fg outline-none focus:border-accent"
         >
-          {repos.length === 0 && <option value="">No repositories in this project</option>}
+          {repos.length === 0 && <option value="">No repository instances in this project</option>}
           {repos.map((r) => (
             <option key={r.id} value={r.id}>
               {r.name} — {hostLabel(snapshot?.hosts.find((h) => h.id === r.hostId))}
@@ -118,7 +118,7 @@ export function NewSessionDialog({
           </div>
         )}
         {avail && agent === null && (
-          <p className="text-[11.5px] text-faint">No supported agent found on this machine. Hover one for install instructions.</p>
+          <p className="text-[11.5px] text-faint">No supported agent found on this computer. Hover one for install instructions.</p>
         )}
       </div>
 

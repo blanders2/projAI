@@ -15,10 +15,14 @@ export function parsePorcelainV2(
   let ahead = 0;
   let behind = 0;
   let dirty = 0;
+  let head: string | null = null;
 
   for (const line of output.split(/\r?\n/)) {
     if (!line) continue;
-    if (line.startsWith("# branch.head ")) {
+    if (line.startsWith("# branch.oid ")) {
+      const oid = line.slice("# branch.oid ".length);
+      head = /^[0-9a-f]{7,64}$/.test(oid) ? oid : null; // "(initial)" before the first commit
+    } else if (line.startsWith("# branch.head ")) {
       const head = line.slice("# branch.head ".length);
       branch = head === "(detached)" ? null : head;
     } else if (line.startsWith("# branch.upstream ")) {
@@ -35,7 +39,20 @@ export function parsePorcelainV2(
       dirty++;
     }
   }
-  return { branch, upstream, ahead, behind, dirty, fetchedAt, fetchError };
+  return { branch, upstream, ahead, behind, dirty, fetchedAt, fetchError, head };
+}
+
+/**
+ * The remote that identifies a checkout, from `git config --get-regexp ^remote\..*\.url$` output:
+ * `origin` if there is one, otherwise the first remote listed.
+ */
+export function pickRemoteUrl(configOutput: string): string | null {
+  const remotes: [string, string][] = [];
+  for (const line of configOutput.split(/\r?\n/)) {
+    const m = /^remote\.(.+)\.url\s+(.+)$/.exec(line.trim());
+    if (m) remotes.push([m[1]!, m[2]!.trim()]);
+  }
+  return (remotes.find(([n]) => n === "origin") ?? remotes[0])?.[1] ?? null;
 }
 
 export type SyncState = "unknown" | "error" | "no-upstream" | "up-to-date" | "behind" | "ahead" | "diverged";

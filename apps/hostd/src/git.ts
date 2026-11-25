@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { parsePorcelainV2, type GitStatus } from "@projai/contracts";
+import { parsePorcelainV2, pickRemoteUrl, type GitStatus } from "@projai/contracts";
 
 const GIT_ENV = {
   ...process.env,
@@ -41,6 +41,10 @@ export async function gitStatus(path: string, fetch: boolean): Promise<GitStatus
       fetchError = err instanceof Error ? err.message : String(err);
     }
   }
-  const out = await git(path, ["status", "--porcelain=v2", "--branch"], 30_000);
-  return parsePorcelainV2(out, lastFetch.get(path) ?? null, fetchError);
+  const [out, remotes] = await Promise.all([
+    git(path, ["status", "--porcelain=v2", "--branch"], 30_000),
+    // Exits 1 when there are no remotes.
+    git(path, ["config", "--get-regexp", "^remote\\..*\\.url$"], 10_000).catch(() => ""),
+  ]);
+  return { ...parsePorcelainV2(out, lastFetch.get(path) ?? null, fetchError), remoteUrl: pickRemoteUrl(remotes) };
 }

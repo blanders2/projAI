@@ -59,7 +59,7 @@ export function Sidebar() {
           className="flex h-8 items-center gap-2 rounded-md px-2 text-muted hover:bg-raised hover:text-fg [&.active]:bg-raised [&.active]:text-fg"
         >
           <Server className="size-3.5" />
-          <span className="flex-1">Hosts</span>
+          <span className="flex-1">Computers</span>
           <span className="font-mono text-[11px] text-faint">
             {connected}/{total}
           </span>

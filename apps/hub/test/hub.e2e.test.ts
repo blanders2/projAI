@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import { RpcPeer, type HubMethods, type Snapshot, type WireMessage } from "@projai/contracts";
+import { compareInstances, groupRepositories, RpcPeer, type HubMethods, type Snapshot, type WireMessage } from "@projai/contracts";
 import { startHub, type RunningHub } from "../src/hub.ts";
 
 /**
@@ -87,6 +87,36 @@ describe("hub end to end", () => {
     const status = await until(() => latest?.repoStatuses.find((s) => s.repoId === repo.id && s.git?.fetchedAt));
     expect(status.error).toBeNull();
     expect(status.git).toMatchObject({ branch: "main", upstream: "origin/main", ahead: 1, behind: 1, dirty: 1, fetchError: null });
+  });
+
+  it("groups instances of the same repository by their remote, and compares them", async () => {
+    // A second checkout of the same origin (as if on another computer), and an unrelated repo without a remote.
+    const second = path.join(tmp, "second");
+    git(tmp, "clone", "-q", path.join(tmp, "origin.git"), second);
+    const solo = path.join(tmp, "solo");
+    git(tmp, "init", "-q", solo);
+    const project = await client.call("projects.create", { name: "Instances" });
+    const a = await client.call("repos.add", { projectId: project.id, hostId: "local", path: path.join(tmp, "work"), name: null });
+    const b = await client.call("repos.add", { projectId: project.id, hostId: "local", path: second, name: null });
+    const c = await client.call("repos.add", { projectId: project.id, hostId: "local", path: solo, name: null });
+    expect(a.remoteUrl).toBe(path.join(tmp, "origin.git"));
+    expect(c.remoteUrl).toBeNull();
+    const repos = await until(() => {
+      const list = latest?.repos.filter((r) => r.projectId === project.id) ?? [];
+      return list.length === 3 && list;
+    });
+    const groups = groupRepositories(repos);
+    expect(groups.map((g) => g.instances.map((i) => i.id))).toEqual([[a.id, b.id], [c.id]]);
+    expect(groups[0]!.name).toBe("origin");
+
+    const statuses = await until(() => {
+      const st = latest!.repoStatuses.filter((s) => (s.repoId === a.id || s.repoId === b.id) && s.git?.head);
+      return st.length === 2 && st;
+    });
+    // work has a local commit; second is a fresh clone of the newer origin: different commits on main.
+    expect(compareInstances(groups[0]!.instances, statuses, latest!.hosts)).toMatchObject({ kind: "differ" });
+    expect(statuses.find((s) => s.repoId === b.id)!.git!.head).toMatch(/^[0-9a-f]{40}$/);
+    await client.call("projects.remove", { projectId: project.id });
   });
 
   it("rejects paths that are not git repos, and duplicates", async () => {

@@ -23,10 +23,10 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 
 | Term | Meaning | Status |
 |---|---|---|
-| **Computer** [`Host`] | A machine projAI can reach: this one (local), or another Linux/Windows machine over SSH. | Built (named "Host" in code and UI) |
+| **Computer** [`Host`] | A machine projAI can reach: this one (local), or another Linux/Windows machine over SSH. | Built ("Computers" in the UI; `Host` in code) |
 | **Project** | The top-level container: a set of repository instances spread across local and remote computers, defined folders, sessions, and (later) trackers. Everything below belongs to exactly one project. A project is either a *tracker project*, named after its tracker's project (roadmap 11), or a *custom project* you name yourself. | Built (custom projects only) |
-| **Repository** | One codebase as a concept, identified by its git remote (e.g. `github.com/blanders2/projAI`). A project can hold several. | Planned (stage 2 below) |
-| **Repository instance** [`Repo`] | A repository checked out on one computer at one path, with its own branch and sync status. One repository can have instances on several computers. | Built, not yet grouped by repository |
+| **Repository** | One codebase as a concept, identified by its git remote (e.g. `github.com/blanders2/projAI`). A project can hold several. Not stored: the project's instances whose remotes normalize to the same key (`groupRepositories` in contracts); an instance with no remote is a repository of its own. | Built (roadmap 9) |
+| **Repository instance** [`Repo`] | A repository checked out on one computer at one path, with its own branch and sync status. One repository can have instances on several computers. | Built |
 | **Folder** | A directory on a computer that belongs to the project but is not a git repository (docs, data, configs, deploy directories). | Planned |
 | **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Implicit today (instances only) |
 | **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) running in a main location, on that location's computer, and optionally working in other locations too, on the same or other computers (roadmap 14). It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
@@ -50,10 +50,13 @@ Computer  ── holds instances and folders of any number of projects
 
 Open questions (decide before building the stage that needs them):
 
-- Is a repository identified only by its git remote, and is a repository with no remote its own repository?
+- Should you be able to group or split instances by hand when their remotes don't match (e.g. a fork and its
+  upstream, or a mirror)? Today grouping is automatic only.
 
 Decided:
 
+- **A repository is identified by its git remote** (`origin`, else the first remote), normalized so the SSH and
+  HTTPS spellings match; an instance with no remote is its own repository.
 - **Sessions can span several locations** (e.g. frontend on one computer, backend on another): a main location
   where the agent runs, plus others it can work in (roadmap 14).
 - **Sessions can run in folders**, not only repository instances (roadmap 10).
@@ -266,11 +269,17 @@ Session status: `starting → idle ⇄ running ⇄ awaiting-approval`, and `stop
 
 Organizing projects (see [Vocabulary](#vocabulary)), in stages:
 
-8. **Vocabulary in the product.** Use the terms above in the UI and docs ("Computer" for host, "repository
-   instance" where it matters). No data changes.
-9. **Repositories and their instances.** Group instances by git remote under one repository; show each
-   instance's status side by side and how instances compare with each other (e.g. "the laptop is 3 commits behind
-   the server"). A migration groups existing repos by remote.
+8. **Vocabulary in the product (done).** The UI says Computers (sidebar, list, dialogs), repository instance where
+   it matters, and computer instead of machine or host. Code names are unchanged.
+9. **Repositories and their instances (done).** hostd's `git.status` also reports the checked-out commit and the
+   remote URL; the hub stores each instance's remote (`repos.remote_url`, updated when it changes), and the project
+   page groups instances into repository cards: name and remote, then one row per instance with its computer,
+   branch, upstream, commit, ahead/behind and path. `compareInstances` (contracts) sums them up: all at the same
+   commit, different commits on a branch (with which instance is behind or ahead of its upstream), or different
+   branches; computers that haven't reported yet are named rather than blocking the rest. Commits on different
+   computers can't be compared directly, so "newer" comes from each instance's upstream counts after a fetch.
+   Existing repos need no migration: their remote is filled in on the next status check. "Add repository" is now
+   "Add instance", and a checkout with a remote already in the project joins that repository.
 10. **Folders.** Add non-git directories to a project, with open in shell / VS Code, and sessions: a session can
     run in a folder just as in a repository instance (decided). The agent starts in the folder on its computer and
     everything that doesn't depend on git works the same: streaming, permissions, models and modes, images,

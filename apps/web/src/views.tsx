@@ -1,5 +1,5 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { groupSessions, type Session } from "@projai/contracts";
+import { compareInstances, groupRepositories, groupSessions, type Repo, type RepositoryGroup, type Session, type Snapshot } from "@projai/contracts";
 import { Bot, ChevronRight, FolderGit2, Monitor, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AddHostDialog, AddRepoDialog } from "./dialogs.tsx";
@@ -58,6 +58,7 @@ export function ProjectView() {
   if (!project) return <div className="p-6 text-muted">Project not found.</div>;
 
   const repos = snapshot.repos.filter((r) => r.projectId === projectId);
+  const groups = groupRepositories(repos);
   const sessions = snapshot.sessions.filter((s) => s.projectId === projectId);
   const grouped = groupSessions(sessions);
   const sessionRow = (s: Session) => {
@@ -128,59 +129,20 @@ export function ProjectView() {
       <AgentWorkbench scope={{ project, repo: null, session: null }}>
       <div className="p-5">
         <Section
-          title={`Repositories · ${repos.length}`}
+          title={`Repositories · ${groups.length}`}
           action={
             <Button onClick={() => setAddRepo(true)}>
-              <Plus className="size-3.5" /> Add repository
+              <Plus className="size-3.5" /> Add instance
             </Button>
           }
         >
           {repos.length === 0 ? (
-            <Empty>Add a git checkout from this computer or any SSH host.</Empty>
+            <Empty>Add a git checkout from this computer or any other computer you've added.</Empty>
           ) : (
-            <div className="overflow-hidden rounded-lg border border-line">
-              {repos.map((r) => {
-                const status = snapshot.repoStatuses.find((s) => s.repoId === r.id);
-                const hostState = snapshot.hostStates.find((h) => h.hostId === r.hostId);
-                const host = snapshot.hosts.find((h) => h.id === r.hostId);
-                const sync = repoSync(status, hostState);
-                const g = status?.git;
-                return (
-                  <div
-                    key={r.id}
-                    id={`repo-${r.id}`}
-                    className="group flex items-center gap-3 border-b border-line bg-panel px-3 py-2.5 last:border-b-0 target:bg-raised"
-                  >
-                    <SyncDot state={sync.state} detail={sync.detail} />
-                    <FolderGit2 className="size-4 shrink-0 text-faint" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{r.name}</span>
-                        {g?.branch && <span className="rounded bg-raised px-1.5 font-mono text-[11px] text-muted">{g.branch}</span>}
-                        {g?.upstream && <span className="font-mono text-[11px] text-faint">→ {g.upstream}</span>}
-                        <SyncCounts status={status} />
-                      </div>
-                      <div className="mt-0.5 truncate font-mono text-[11.5px] text-faint">
-                        {hostLabel(host)} · {r.path}
-                      </div>
-                      {sync.detail && <div className={cx("mt-0.5 text-[11.5px]", sync.state === "error" ? "text-bad" : "text-warn")}>{sync.detail}</div>}
-                    </div>
-                    <span className="hidden text-[11px] text-faint sm:block" title="Last successful fetch">
-                      fetched {timeAgo(g?.fetchedAt)}
-                    </span>
-                    <RepoActions repo={r} />
-                    <IconButton
-                      label="Remove from project"
-                      onClick={async () => {
-                        if (confirm(`Remove ${r.name} from this project? Nothing on disk changes.`))
-                          await attempt(() => call("repos.remove", { repoId: r.id }));
-                      }}
-                    >
-                      <Trash2 />
-                    </IconButton>
-                  </div>
-                );
-              })}
+            <div className="flex flex-col gap-3">
+              {groups.map((g) => (
+                <RepositoryCard key={g.key} group={g} snapshot={snapshot} />
+              ))}
             </div>
           )}
         </Section>
@@ -197,7 +159,7 @@ export function ProjectView() {
             <Empty>
               <Bot className="mb-1 size-4" />
               {repos.length === 0
-                ? "Add a repository, then start Claude Code, OpenCode, Gemini or Grok in it."
+                ? "Add a repository instance, then start Claude Code, OpenCode, Gemini or Grok in it."
                 : "Start an agent session in one of this project's repositories."}
             </Empty>
           ) : (
@@ -228,15 +190,91 @@ export function ProjectView() {
   );
 }
 
+/** A repository with its instances on one or more computers, and how they compare. */
+function RepositoryCard({ group, snapshot }: { group: RepositoryGroup; snapshot: Snapshot }) {
+  const cmp = compareInstances(group.instances, snapshot.repoStatuses, snapshot.hosts);
+  return (
+    <div className="overflow-hidden rounded-lg border border-line">
+      <div className="border-b border-line bg-raised/40 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <FolderGit2 className="size-4 shrink-0 text-faint" />
+          <span className="shrink-0 font-medium">{group.name}</span>
+          {group.instances.length > 1 && (
+            <span className="shrink-0 rounded bg-raised px-1.5 text-[11px] whitespace-nowrap text-muted">{group.instances.length} instances</span>
+          )}
+          <span className="min-w-0 truncate font-mono text-[11px] text-faint" title={group.remoteUrl ?? undefined}>
+            {group.remoteUrl ?? "no git remote"}
+          </span>
+        </div>
+        {cmp.kind !== "single" && (
+          <div className={cx("mt-1 text-[11.5px]", cmp.kind === "in-sync" ? "text-ok" : cmp.kind === "differ" ? "text-warn" : "text-faint")}>
+            {cmp.text}
+          </div>
+        )}
+      </div>
+      {group.instances.map((r) => (
+        <InstanceRow key={r.id} repo={r} groupName={group.name} snapshot={snapshot} />
+      ))}
+    </div>
+  );
+}
+
+/** One repository instance: the computer it is on, its path, branch and sync state. */
+function InstanceRow({ repo: r, groupName, snapshot }: { repo: Repo; groupName: string; snapshot: Snapshot }) {
+  const status = snapshot.repoStatuses.find((s) => s.repoId === r.id);
+  const hostState = snapshot.hostStates.find((h) => h.hostId === r.hostId);
+  const host = snapshot.hosts.find((h) => h.id === r.hostId);
+  const sync = repoSync(status, hostState);
+  const g = status?.git;
+  const HostIcon = host?.kind === "ssh" ? Server : Monitor;
+  return (
+    <div id={`repo-${r.id}`} className="group flex items-center gap-3 border-b border-line bg-panel px-3 py-2.5 last:border-b-0 target:bg-raised">
+      <SyncDot state={sync.state} detail={sync.detail} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="inline-flex items-center gap-1 font-medium">
+            <HostIcon className="size-3.5 shrink-0 text-faint" />
+            {hostLabel(host)}
+          </span>
+          {r.name !== groupName && <span className="text-[12px] text-muted">{r.name}</span>}
+          {g?.branch && <span className="rounded bg-raised px-1.5 font-mono text-[11px] text-muted">{g.branch}</span>}
+          {g?.upstream && <span className="font-mono text-[11px] text-faint">→ {g.upstream}</span>}
+          {g?.head && (
+            <span className="font-mono text-[11px] text-faint" title={g.head}>
+              {g.head.slice(0, 7)}
+            </span>
+          )}
+          <SyncCounts status={status} />
+        </div>
+        <div className="mt-0.5 truncate font-mono text-[11.5px] text-faint">{r.path}</div>
+        {sync.detail && <div className={cx("mt-0.5 text-[11.5px]", sync.state === "error" ? "text-bad" : "text-warn")}>{sync.detail}</div>}
+      </div>
+      <span className="hidden text-[11px] text-faint sm:block" title="Last successful fetch">
+        fetched {timeAgo(g?.fetchedAt)}
+      </span>
+      <RepoActions repo={r} />
+      <IconButton
+        label="Remove from project"
+        onClick={async () => {
+          if (confirm(`Remove the ${hostLabel(host)} instance of ${groupName} from this project? Nothing on disk changes.`))
+            await attempt(() => call("repos.remove", { repoId: r.id }));
+        }}
+      >
+        <Trash2 />
+      </IconButton>
+    </div>
+  );
+}
+
 export function HostsView() {
   const snapshot = useHub((s) => s.snapshot);
   const [addHost, setAddHost] = useState(false);
   if (!snapshot) return null;
   return (
     <div className="flex h-full flex-col">
-      <Header title="Hosts">
+      <Header title="Computers">
         <Button onClick={() => setAddHost(true)}>
-          <Plus className="size-3.5" /> Add SSH host
+          <Plus className="size-3.5" /> Add computer (SSH)
         </Button>
       </Header>
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
@@ -261,7 +299,7 @@ export function HostsView() {
                   </div>
                   <div className="mt-0.5 text-[11.5px] text-faint">
                     {state}
-                    {st?.hostdVersion ? ` · hostd ${st.hostdVersion}` : ""} · {repoCount} repo(s)
+                    {st?.hostdVersion ? ` · hostd ${st.hostdVersion}` : ""} · {repoCount} repository instance{repoCount === 1 ? "" : "s"}
                   </div>
                   {st?.error && <div className="mt-0.5 text-[11.5px] break-words text-bad">{st.error}</div>}
                 </div>
@@ -270,9 +308,9 @@ export function HostsView() {
                 </IconButton>
                 {h.kind === "ssh" && (
                   <IconButton
-                    label="Remove host"
+                    label="Remove computer"
                     onClick={async () => {
-                      if (confirm(`Remove host ${h.name}?`)) await attempt(() => call("hosts.remove", { hostId: h.id }));
+                      if (confirm(`Remove the computer ${h.name} from projAI? Nothing on it changes.`)) await attempt(() => call("hosts.remove", { hostId: h.id }));
                     }}
                   >
                     <Trash2 />

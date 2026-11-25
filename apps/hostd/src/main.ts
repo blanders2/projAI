@@ -7,7 +7,7 @@ import { claudeHistory, claudeSessions } from "./claudeHistory.ts";
 import { listDir } from "./fs.ts";
 import { gitStatus } from "./git.ts";
 
-export const HOSTD_VERSION = "0.5.0";
+export const HOSTD_VERSION = "0.6.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);

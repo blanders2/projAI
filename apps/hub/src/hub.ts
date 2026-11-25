@@ -199,7 +199,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       const trimmed = repoPath.trim().replace(/[\\/]+$/, "") || repoPath.trim();
       // Check it is really a git repo before saving it.
       const peer = await hosts.peer(hostId);
-      await peer.call("git.status", { path: trimmed, fetch: false }).catch((err: Error) => {
+      const git = await peer.call("git.status", { path: trimmed, fetch: false }).catch((err: Error) => {
         throw new Error(`Not a usable git repository: ${err.message}`);
       });
       const repo = store.addRepo({
@@ -207,6 +207,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
         hostId,
         path: trimmed,
         name: name?.trim() || trimmed.split(/[\\/]/).filter(Boolean).pop() || trimmed,
+        remoteUrl: git.remoteUrl ?? null,
       });
       changed();
       void statuses.refresh(repo.id, true);

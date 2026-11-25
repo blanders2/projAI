@@ -80,6 +80,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["sessions", "renamed", "INTEGER NOT NULL DEFAULT 0"],
   ["sessions", "pinned_at", "TEXT"],
   ["sessions", "completed_at", "TEXT"],
+  ["repos", "remote_url", "TEXT"],
 ];
 
 type Row = Record<string, unknown>;
@@ -100,6 +101,7 @@ const toRepo = (r: Row): Repo => ({
   hostId: String(r.host_id),
   name: String(r.name),
   path: String(r.path),
+  remoteUrl: s(r.remote_url),
   createdAt: String(r.created_at),
 });
 const toSession = (r: Row): Session => ({
@@ -235,12 +237,12 @@ export class Store {
     const r = this.db.prepare("SELECT * FROM repos WHERE id = ?").get(id) as Row | undefined;
     return r ? toRepo(r) : undefined;
   }
-  addRepo(input: { projectId: string; hostId: string; path: string; name: string }): Repo {
-    const repo: Repo = { id: randomUUID(), ...input, createdAt: new Date().toISOString() };
+  addRepo(input: { projectId: string; hostId: string; path: string; name: string; remoteUrl?: string | null }): Repo {
+    const repo: Repo = { id: randomUUID(), ...input, remoteUrl: input.remoteUrl ?? null, createdAt: new Date().toISOString() };
     try {
       this.db
-        .prepare("INSERT INTO repos (id, project_id, host_id, name, path, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(repo.id, repo.projectId, repo.hostId, repo.name, repo.path, repo.createdAt);
+        .prepare("INSERT INTO repos (id, project_id, host_id, name, path, remote_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(repo.id, repo.projectId, repo.hostId, repo.name, repo.path, repo.remoteUrl, repo.createdAt);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("UNIQUE")) throw new Error("That repo is already in this project");
@@ -248,7 +250,12 @@ export class Store {
       throw err;
     }
     return repo;
+  }  /** Records an instance's git remote when it changes (it decides which repository the instance belongs to). */
+  setRepoRemote(id: string, remoteUrl: string | null): boolean {
+    const r = this.db.prepare("UPDATE repos SET remote_url = ? WHERE id = ? AND remote_url IS NOT ?").run(remoteUrl, id, remoteUrl);
+    return Number(r.changes) > 0;
   }
+
   removeRepo(id: string) {
     this.db.prepare("DELETE FROM repos WHERE id = ?").run(id);
   }

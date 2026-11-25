@@ -58,6 +58,8 @@ export class RepoStatusTracker {
       const peer = await this.hosts.peer(repo.hostId);
       const git = await peer.call("git.status", { path: repo.path, fetch });
       if (fetch) this.lastFetch.set(repoId, Date.now());
+      // Older hostd versions don't report the remote; only record it when they do.
+      if (git.remoteUrl !== undefined) this.store.setRepoRemote(repoId, git.remoteUrl);
       this.put({ repoId, git, checkedAt: new Date().toISOString(), error: null });
     } catch (err) {
       const prev = this.statuses.get(repoId);

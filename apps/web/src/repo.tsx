@@ -25,7 +25,7 @@ const LABEL: Record<SyncState, string> = {
 
 export function repoSync(status: RepoStatus | undefined, hostState: HostState | undefined) {
   if (hostState && hostState.state !== "connected" && !status?.git) {
-    return { state: (hostState.state === "error" ? "error" : "unknown") as SyncState, detail: hostState.error ?? "Host not connected" };
+    return { state: (hostState.state === "error" ? "error" : "unknown") as SyncState, detail: hostState.error ?? "Computer not connected" };
   }
   const state = syncState(status?.git ?? null, status?.error ?? null);
   return { state, detail: status?.error ?? status?.git?.fetchError ?? null };
@@ -108,7 +108,7 @@ export function RepoActions({ repo, className }: { repo: Repo; className?: strin
 }
 
 export function hostLabel(host: Host | undefined) {
-  if (!host) return "unknown host";
+  if (!host) return "unknown computer";
   return host.kind === "local" ? "This computer" : host.name;
 }
 

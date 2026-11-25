@@ -16,7 +16,7 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
         onOpenChange(o);
       }}
       title="New project"
-      description="A project groups repositories, on any of your machines, and the agent sessions that work in them."
+      description="A project groups repository instances on any of your computers, and the agent sessions that work in them."
       submitLabel="Create project"
       onSubmit={async () => {
         const p = await call("projects.create", { name });
@@ -55,15 +55,15 @@ export function AddRepoDialog({
         onOpenChange(o);
       }}
       wide
-      title="Add repository"
-      description="Pick an existing git checkout on any of your machines. Clone it there first if it is not there yet."
-      submitLabel="Add repository"
+      title="Add repository instance"
+      description="Pick a git checkout on any of your computers (clone it there first if needed). Another checkout of a repository already in this project, with the same git remote, joins it as one more instance."
+      submitLabel="Add instance"
       onSubmit={async () => {
         if (!path) throw new Error("Select a git repository first (the green folders).");
         await call("repos.add", { projectId, hostId, path, name: name || null });
       }}
     >
-      <Field label="Machine" hint={hosts.length < 2 ? "Add remote machines under Hosts in the sidebar." : undefined}>
+      <Field label="Computer" hint={hosts.length < 2 ? "Add other computers under Computers in the sidebar." : undefined}>
         <select
           value={hostId}
           onChange={(e) => setHostId(e.target.value)}
@@ -78,7 +78,7 @@ export function AddRepoDialog({
         </select>
       </Field>
       <div className="flex flex-col gap-1.5">
-        <span className="text-[12px] font-medium text-muted">Repository</span>
+        <span className="text-[12px] font-medium text-muted">Folder</span>
         <FolderPicker hostId={hostId} value={path} onChange={setPath} />
       </div>
       <Field label="Display name" hint="Optional.">
@@ -101,7 +101,7 @@ export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         }
         onOpenChange(o);
       }}
-      title="Add SSH host"
+      title="Add a computer over SSH"
       description={
         <>
           projAI runs your system <code className="font-mono">ssh</code>, so aliases, keys and ProxyJump from{" "}
@@ -109,7 +109,7 @@ export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenCha
           must be on the remote PATH.
         </>
       }
-      submitLabel="Add host"
+      submitLabel="Add computer"
       onSubmit={async () => {
         await call("hosts.add", { name: name || target, kind: "ssh", sshTarget: target });
       }}

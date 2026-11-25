@@ -262,6 +262,7 @@ describe("agent sessions", () => {
     await client.call("sessions.rename", { sessionId: a.id, title: "  Fix the login bug  " });
     await client.call("sessions.prompt", { sessionId: a.id, text: "hello there" });
     await waitTurns(a.id, 1);
+    await until("renamed", () => session(a.id)?.renamed);
     expect(session(a.id)).toMatchObject({ title: "Fix the login bug", renamed: true });
     await expect(client.call("sessions.rename", { sessionId: a.id, title: "   " })).rejects.toThrow();
 

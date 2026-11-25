@@ -55,7 +55,7 @@ async function ensureRemoteHostd(target: string, bundle: string, log: (m: string
   if (nodeCheck.code !== 0) {
     const why = nodeCheck.stderr.trim() || "no output";
     if (/spawn ssh ENOENT/.test(why)) {
-      throw new Error("The ssh command is not installed on this computer (or not on PATH). Install OpenSSH client to reach remote hosts.");
+      throw new Error("The ssh command is not installed on this computer (or not on PATH). Install the OpenSSH client to reach your other computers.");
     }
     throw new Error(
       /not (found|recognized)/i.test(why)

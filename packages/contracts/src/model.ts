@@ -45,6 +45,8 @@ export const Repo = z.object({
   name: z.string(),
   /** Absolute path on the host, in that host's native format (C:\src\x on Windows). */
   path: z.string(),
+  /** Its git remote, as last seen; instances with the same (normalized) remote are one repository. */
+  remoteUrl: z.string().nullable(),
   createdAt: z.string(),
 });
 export type Repo = z.infer<typeof Repo>;
@@ -61,6 +63,10 @@ export const GitStatus = z.object({
   fetchedAt: z.string().nullable(),
   /** Set when the most recent fetch failed (offline, auth); counts may be stale. */
   fetchError: z.string().nullable(),
+  /** The checked-out commit (full sha); null in a repository with no commits yet. */
+  head: z.string().nullable().optional(),
+  /** URL of the `origin` remote (or the first remote), which identifies the repository; null if there is none. */
+  remoteUrl: z.string().nullable().optional(),
 });
 export type GitStatus = z.infer<typeof GitStatus>;
 

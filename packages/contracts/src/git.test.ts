@@ -23,7 +23,9 @@ describe("parsePorcelainV2", () => {
       dirty: 4,
       fetchedAt: null,
       fetchError: null,
+      head: "1234abcd",
     });
+    expect(parsePorcelainV2("# branch.oid (initial)\n# branch.head main\n").head).toBeNull();
   });
 
   it("handles detached HEAD, no upstream, and CRLF", () => {
