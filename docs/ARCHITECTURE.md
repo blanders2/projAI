@@ -29,7 +29,7 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Implicit today (instances only) |
 | **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) working in one location, on that location's computer. It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
 | **Tracker** | An external project management source linked to a project: a GitHub repository's issues, or a Plan.io project. | Planned |
-| **Work item** | A bug, feature request or task pulled in from a tracker. | Planned |
+| **Work item** | A bug, feature request or task pulled in from a tracker. Sessions can be started from one and stay linked to it, so its progress can be reported back (roadmap 12). | Planned |
 
 Relationships:
 
@@ -261,8 +261,31 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
 11. **Trackers (read-only).** Link a project to GitHub (issues of a repository, through the GitHub API or `gh`) and
     Plan.io (Redmine-based: its REST API with a per-user API key, kept on the hub, never sent to the UI). Show each
     project's open bugs and feature requests as work items, with filters and links back.
-12. **Work items drive sessions.** Start a session from a work item with its text as context, keep the link
-    between them, and later post progress or a summary back to the tracker.
+12. **Work items drive sessions.** The loop from "someone filed a bug" to "it's fixed and the tracker says so",
+    without leaving projAI. Built in steps, each useful on its own:
+    1. *Start from a work item.* A "Start session" button on any work item opens the New session dialog with the
+       location chosen for it (the repository instance its tracker belongs to, on the computer you pick) and the
+       first message prefilled from the item: title, description, labels, recent comments and its link. You can
+       edit the message before it goes out.
+    2. *Keep the link.* The session records its work item; the session header shows it (number, title, status,
+       link), and the work item lists its sessions with their status. One work item can have several sessions (a
+       first attempt, a follow-up), and a session has at most one work item.
+    3. *A branch per work item.* With worktrees (stage 5), a session started from an item gets its own branch and
+       worktree, named from the item (e.g. `fix/123-login-timeout`), so parallel work on different items doesn't
+       collide.
+    4. *Report back.* From the session, post a comment to the item: a summary of what changed (written by the
+       agent, which you review before posting), plus links to the commit or pull request. For GitHub, a PR made
+       from the session says `Fixes #123`. For Plan.io, a note on the issue (Redmine journal).
+    5. *Status follows the work.* Optionally move the item along as you work: "In progress" when its first session
+       starts, and "Resolved" (or closing the GitHub issue) when you mark the session complete. Always shown as a
+       suggestion you confirm, never automatic by default; which statuses map to these steps is set per tracker,
+       since every Plan.io project has its own workflow.
+    6. *Triage view.* A project's work items in one list across its trackers: filter by tracker, status, label and
+       assignee; see which items have sessions and how they're going; start several sessions on different items in
+       parallel and watch them from the sidebar (or your phone).
+
+    Open questions for this stage: should a status change ever happen without asking; should comments be posted as
+    you or marked as written by an agent; and should Plan.io time spent on a session be logged as a time entry.
 
 ## Known limitations
 
