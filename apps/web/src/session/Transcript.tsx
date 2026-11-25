@@ -24,6 +24,7 @@ import {
 import { Fragment, useState, type ReactNode } from "react";
 import { call } from "../hub.ts";
 import { attempt, Button, cx } from "../ui.tsx";
+import { fmtMoney } from "./ControlsBar.tsx";
 
 const TOOL_ICON: Record<string, LucideIcon> = {
   read: FileText,
@@ -96,10 +97,26 @@ function Item({ item, sessionId, rewind }: { item: TranscriptItem; sessionId: st
       );
     case "permission":
       return <Permission item={item} sessionId={sessionId} />;
-    case "turn_end":
-      return item.stopReason === "end_turn" ? null : (
-        <p className="text-center text-[11.5px] text-faint">Turn ended: {item.stopReason.replace(/_/g, " ")}</p>
+    case "turn_end": {
+      const st = item.stats;
+      const parts = st
+        ? [
+            st.durationMs !== null ? `${(st.durationMs / 1000).toFixed(1)}s` : null,
+            st.inputTokens !== null && st.outputTokens !== null ? `${st.inputTokens.toLocaleString()} in · ${st.outputTokens.toLocaleString()} out` : null,
+            st.cost ? `≈${fmtMoney(st.cost)}` : null,
+          ].filter(Boolean)
+        : [];
+      return (
+        <>
+          {item.stopReason !== "end_turn" && <p className="text-center text-[11.5px] text-faint">Turn ended: {item.stopReason.replace(/_/g, " ")}</p>}
+          {parts.length > 0 && (
+            <p className="-mt-1.5 text-right text-[10.5px] text-faint" title="This turn's time, tokens and cost at API prices">
+              {parts.join(" · ")}
+            </p>
+          )}
+        </>
       );
+    }
     case "error":
       return <p className="rounded-lg border border-bad/30 bg-bad/10 px-3 py-2 text-[12.5px] break-words text-bad">{item.message}</p>;
     case "notice":

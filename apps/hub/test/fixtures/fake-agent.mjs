@@ -113,6 +113,8 @@ const app = agent({ name: "fake-agent" })
       return { stopReason: "end_turn" };
     }
 
+    const turns = (load()[sessionId]?.history.length ?? 1);
+    await update({ sessionUpdate: "usage_update", used: 1000 * turns, size: 200000, cost: { amount: 0.01 * turns, currency: "USD" } });
     await update({ sessionUpdate: "agent_thought_chunk", content: text("Thinking about it") });
     for (const chunk of ["Hel", "lo", " wor", "ld"]) {
       await update({ sessionUpdate: "agent_message_chunk", content: text(chunk) });

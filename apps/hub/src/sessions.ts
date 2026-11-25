@@ -3,6 +3,7 @@ import {
   AGENTS,
   HostdNotifications,
   SessionControls,
+  SessionUsage,
   canCoalesce,
   coalesce,
   planRewind,
@@ -65,7 +66,49 @@ export class SessionManager {
     return this.store.getSession(session.id)!;
   }
 
-  async prompt(sessionId: string, text: string): Promise<void> {
+  /** Sends now, or queues the message while the agent is busy (it goes out when the current turn ends). */
+  async prompt(sessionId: string, text: string): Promise<{ queued: boolean }> {
+    const session = this.require(sessionId);
+    if (session.status === "running" || session.status === "awaiting-approval" || session.status === "starting") {
+      this.update(sessionId, { queue: [...session.queue, { id: randomUUID(), text }] });
+      return { queued: true };
+    }
+    await this.sendNow(sessionId, text);
+    return { queued: false };
+  }
+
+  /** Drops a queued message, or (with `send`) sends it now when the agent is free. */
+  async dequeue(sessionId: string, id: string, send: boolean) {
+    const session = this.require(sessionId);
+    const item = session.queue.find((q) => q.id === id);
+    if (!item) throw new Error("That message is no longer queued");
+    if (send && (session.status === "running" || session.status === "awaiting-approval" || session.status === "starting")) {
+      throw new Error("The agent is still working; this message will go out when it finishes");
+    }
+    const rest = session.queue.filter((q) => q.id !== id);
+    // Sending one by hand resumes the queue: the rest follow after this turn.
+    this.update(sessionId, { queue: rest, queuePaused: send ? false : rest.length > 0 && session.queuePaused });
+    if (send) await this.sendNow(sessionId, item.text);
+  }
+
+  /** After a turn: send the next queued message, unless the turn was stopped or failed (then pause the queue). */
+  private continueQueue(sessionId: string, turnEndedNormally: boolean) {
+    const s = this.store.getSession(sessionId);
+    if (!s || s.queue.length === 0) return;
+    if (!turnEndedNormally) {
+      if (!s.queuePaused) this.update(sessionId, { queuePaused: true });
+      return;
+    }
+    if (s.queuePaused || s.status !== "idle") return;
+    const [next, ...rest] = s.queue;
+    this.update(sessionId, { queue: rest });
+    void this.sendNow(sessionId, next!.text).catch((err: unknown) => {
+      this.record(sessionId, { kind: "error", message: errorText(err) });
+      this.update(sessionId, { queuePaused: true });
+    });
+  }
+
+  private async sendNow(sessionId: string, text: string): Promise<void> {
     let session = this.require(sessionId);
     if (session.status === "running" || session.status === "awaiting-approval" || session.status === "starting") {
       throw new Error("The agent is still working. Wait for it to finish, or press Stop.");
@@ -91,16 +134,19 @@ export class SessionManager {
     void this.hosts
       .peer(hostId)
       .then((peer) => peer.call("agent.prompt", { key: sessionId, text, messageId }, { timeoutMs: 0 }))
-      .then(({ stopReason, checkpoint }) => {
+      .then(({ stopReason, checkpoint, stats }) => {
         if (this.closed) return;
-        this.record(sessionId, { kind: "turn_end", stopReason, checkpoint: checkpoint ?? null });
+        this.record(sessionId, { kind: "turn_end", stopReason, checkpoint: checkpoint ?? null, stats: stats ?? null });
+        if (stats?.cost) this.addCost(sessionId, stats.cost.amount, stats.cost.currency);
         if (this.live.has(sessionId)) this.update(sessionId, { status: "idle" });
+        this.continueQueue(sessionId, stopReason !== "cancelled" && this.live.has(sessionId));
       })
       .catch((err: unknown) => {
         // If the agent died, onExited already recorded why.
         if (this.closed || !this.live.has(sessionId)) return;
         this.record(sessionId, { kind: "error", message: errorText(err) });
         this.update(sessionId, { status: "idle" });
+        this.continueQueue(sessionId, false);
       });
   }
 
@@ -229,6 +275,22 @@ export class SessionManager {
       if (update.sessionUpdate === "session_info_update" && typeof update.title === "string" && update.title.trim()) {
         this.update(key, { title: update.title.trim() });
       }
+      // Context / cost / rate limits go on the session, not in the transcript.
+      if (update.sessionUpdate === "usage_update") {
+        const cost = update.cost as { amount?: unknown; currency?: unknown } | null | undefined;
+        this.patchUsage(key, {
+          contextUsed: typeof update.used === "number" ? update.used : undefined,
+          contextSize: typeof update.size === "number" ? update.size : undefined,
+          // ACP agents report a running total for the session.
+          ...(cost && typeof cost.amount === "number" ? { cost: { amount: cost.amount, currency: String(cost.currency ?? "USD") } } : {}),
+        });
+        return;
+      }
+      if (update.sessionUpdate === "rate_limit_update") {
+        const r = SessionUsage.shape.rateLimit.unwrap().safeParse(update.rateLimit);
+        if (r.success) this.patchUsage(key, { rateLimit: r.data });
+        return;
+      }
       // The agent switched model or mode itself (e.g. Claude entering plan mode): keep the pickers in sync.
       if (update.sessionUpdate === "controls_update") {
         const c = SessionControls.safeParse(update.controls);
@@ -276,6 +338,7 @@ export class SessionManager {
     this.resolveOpenPermissions(sessionId);
     if (wasLive && !deliberate) this.record(sessionId, { kind: "error", message: reason });
     this.update(sessionId, { status: "stopped" });
+    this.continueQueue(sessionId, false);
   }
 
   private async startAgent(session: Session, loadSessionId: string | null) {
@@ -315,6 +378,22 @@ export class SessionManager {
     } finally {
       this.starting.delete(session.id);
     }
+  }
+
+  private patchUsage(sessionId: string, patch: Partial<SessionUsage>) {
+    const s = this.store.getSession(sessionId);
+    if (!s) return;
+    const base: SessionUsage = s.usage ?? { contextUsed: null, contextSize: null, cost: null, rateLimit: null };
+    const next = { ...base };
+    for (const [k, v] of Object.entries(patch) as [keyof SessionUsage, never][]) if (v !== undefined) next[k] = v;
+    this.update(sessionId, { usage: next });
+  }
+
+  /** Adds one turn's cost to the session total (kept across agent restarts). */
+  private addCost(sessionId: string, amount: number, currency: string) {
+    const prev = this.store.getSession(sessionId)?.usage?.cost;
+    const total = prev && prev.currency === currency ? prev.amount + amount : amount;
+    this.patchUsage(sessionId, { cost: { amount: total, currency } });
   }
 
   private resolveOpenPermissions(sessionId: string) {

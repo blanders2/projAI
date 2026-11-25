@@ -222,8 +222,9 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     },
     "agents.detect": async ({ hostId }) => (await hosts.peer(hostId)).call("agent.detect", {}),
     "sessions.create": ({ repoId, agent }) => sessions.create(repoId, agent),
-    "sessions.prompt": async ({ sessionId, text }) => {
-      await sessions.prompt(sessionId, text);
+    "sessions.prompt": ({ sessionId, text }) => sessions.prompt(sessionId, text),
+    "sessions.dequeue": async ({ sessionId, id, send }) => {
+      await sessions.dequeue(sessionId, id, send);
       return { ok: true as const };
     },
     "sessions.cancel": async ({ sessionId }) => {

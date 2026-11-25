@@ -73,6 +73,9 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["sessions", "can_resume", "INTEGER NOT NULL DEFAULT 0"],
   ["sessions", "error", "TEXT"],
   ["sessions", "controls", "TEXT"],
+  ["sessions", "usage", "TEXT"],
+  ["sessions", "queue", "TEXT NOT NULL DEFAULT '[]'"],
+  ["sessions", "queue_paused", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 type Row = Record<string, unknown>;
@@ -107,11 +110,16 @@ const toSession = (r: Row): Session => ({
   canResume: Number(r.can_resume) === 1,
   error: s(r.error),
   controls: r.controls ? (JSON.parse(String(r.controls)) as Session["controls"]) : null,
+  usage: r.usage ? (JSON.parse(String(r.usage)) as Session["usage"]) : null,
+  queue: r.queue ? (JSON.parse(String(r.queue)) as Session["queue"]) : [],
+  queuePaused: Number(r.queue_paused) === 1,
   createdAt: String(r.created_at),
   updatedAt: String(r.updated_at),
 });
 
-export type SessionPatch = Partial<Pick<Session, "title" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "error" | "controls">>;
+export type SessionPatch = Partial<
+  Pick<Session, "title" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "error" | "controls" | "usage" | "queue" | "queuePaused">
+>;
 
 const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
   title: "title",
@@ -121,6 +129,9 @@ const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
   canResume: "can_resume",
   error: "error",
   controls: "controls",
+  usage: "usage",
+  queue: "queue",
+  queuePaused: "queue_paused",
 };
 
 export class Store {

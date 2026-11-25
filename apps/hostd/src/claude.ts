@@ -11,7 +11,7 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentQuestion, ControlChoice, PermissionOption, QuestionAnswers, SessionControls } from "@projai/contracts";
+import type { AgentQuestion, ControlChoice, PermissionOption, QuestionAnswers, SessionControls, TurnStats } from "@projai/contracts";
 import type { AgentEvents } from "./agents.ts";
 import { resolveAgentCommand } from "./agents.ts";
 import { commandsUpdate, describeTool, todosToPlan, toolCallUpdate, toolResultUpdate, turnOutcome, type Update } from "./claudeMap.ts";
@@ -109,7 +109,7 @@ export type ClaudeStart =
   | { kind: "resume"; sessionId: string }
   | { kind: "fork"; from: string; at: string; sessionId: string };
 
-type TurnResult = { stopReason: string; checkpoint: string | null };
+type TurnResult = { stopReason: string; checkpoint: string | null; stats: TurnStats | null };
 
 class ClaudeSession {
   private input = new InputQueue();
@@ -123,6 +123,8 @@ class ClaudeSession {
   private silent = false;
   /** Model and mode pickers; models are filled in once Claude Code is up. */
   controls: SessionControls;
+  /** `total_cost_usd` on results is a running total for this process; turn cost is the difference. */
+  private costSoFar = 0;
   private cancelled = false;
   private permissions = new Map<string, (optionId: string | null) => void>();
   private nextPermission = 1;
@@ -188,6 +190,7 @@ class ClaudeSession {
       ...this.controls,
       models: models.map((m) => ({ id: m.value, name: m.displayName || m.value, description: m.description || null })),
     };
+    this.reportContext();
     void this.pump();
   }
 
@@ -222,6 +225,28 @@ class ClaudeSession {
     if (!CLAUDE_MODES.some((m) => m.id === id)) throw new Error(`Unknown mode: ${id}`);
     await this.q.setPermissionMode(id as PermissionMode);
     this.setControls({ mode: id });
+  }
+
+  /** Context window use, in the same shape ACP agents report it. */
+  private reportContext() {
+    void this.q
+      .getContextUsage()
+      .then((c) => this.emit({ sessionUpdate: "usage_update", used: c.totalTokens, size: c.maxTokens }))
+      .catch(() => {});
+  }
+
+  private turnStats(r: Obj): TurnStats {
+    const total = typeof r.total_cost_usd === "number" ? r.total_cost_usd : null;
+    const cost = total === null ? null : Math.max(0, total >= this.costSoFar ? total - this.costSoFar : total);
+    if (total !== null) this.costSoFar = total;
+    const u = (r.usage ?? {}) as Obj;
+    const n = (k: string) => (typeof u[k] === "number" ? (u[k] as number) : 0);
+    return {
+      durationMs: typeof r.duration_ms === "number" ? r.duration_ms : null,
+      inputTokens: n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens"),
+      outputTokens: n("output_tokens"),
+      cost: cost === null ? null : { amount: cost, currency: "USD" },
+    };
   }
 
   private setControls(patch: Partial<SessionControls>) {
@@ -428,6 +453,8 @@ class ClaudeSession {
         return;
       }
       case "result": {
+        const stats = this.turnStats(m as unknown as Obj);
+        this.reportContext();
         const outcome = turnOutcome(m as unknown as Obj, this.cancelled);
         const t = this.turn;
         this.turn = null;
@@ -435,7 +462,7 @@ class ClaudeSession {
         this.streamed.clear();
         if (!t) return;
         if ("error" in outcome) t.reject(new Error(outcome.error));
-        else t.resolve({ ...outcome, checkpoint: this.lastEntry });
+        else t.resolve({ ...outcome, checkpoint: this.lastEntry, stats });
         return;
       }
       case "system": {
@@ -451,6 +478,19 @@ class ClaudeSession {
         if (s.subtype === "local_command_output" && typeof s.content === "string") {
           this.emit({ sessionUpdate: "command_output", text: s.content });
         }
+        return;
+      }
+      case "rate_limit_event": {
+        const r = (m as unknown as { rate_limit_info?: Obj }).rate_limit_info ?? {};
+        this.emit({
+          sessionUpdate: "rate_limit_update",
+          rateLimit: {
+            status: r.status === "rejected" ? "limited" : r.status === "allowed_warning" ? "warning" : "ok",
+            window: typeof r.rateLimitType === "string" ? r.rateLimitType : null,
+            utilization: typeof r.utilization === "number" ? r.utilization : null,
+            resetsAt: typeof r.resetsAt === "number" ? new Date(r.resetsAt * 1000).toISOString() : null,
+          },
+        });
         return;
       }
       default:

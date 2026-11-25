@@ -115,6 +115,44 @@ export const SessionControls = z.object({
 });
 export type SessionControls = z.infer<typeof SessionControls>;
 
+export const Money = z.object({ amount: z.number(), currency: z.string() });
+export type Money = z.infer<typeof Money>;
+
+/**
+ * How much the session is using. Claude: context from getContextUsage(), cost summed from its turns
+ * (API-equivalent; subscription plans aren't billed per token), rate limits from rate_limit_event.
+ * ACP agents: their usage_update (context used/size, running cost).
+ */
+export const SessionUsage = z.object({
+  contextUsed: z.number().nullable(),
+  contextSize: z.number().nullable(),
+  cost: Money.nullable(),
+  rateLimit: z
+    .object({
+      status: z.enum(["ok", "warning", "limited"]),
+      /** e.g. "five_hour", "seven_day" */
+      window: z.string().nullable(),
+      /** 0..1 */
+      utilization: z.number().nullable(),
+      resetsAt: z.string().nullable(),
+    })
+    .nullable(),
+});
+export type SessionUsage = z.infer<typeof SessionUsage>;
+
+/** Per-turn numbers shown under a reply. */
+export const TurnStats = z.object({
+  durationMs: z.number().nullable(),
+  inputTokens: z.number().nullable(),
+  outputTokens: z.number().nullable(),
+  cost: Money.nullable(),
+});
+export type TurnStats = z.infer<typeof TurnStats>;
+
+/** A message typed while the agent was busy; sent when the current turn ends. */
+export const QueuedMessage = z.object({ id: z.string(), text: z.string() });
+export type QueuedMessage = z.infer<typeof QueuedMessage>;
+
 /**
  * starting           agent process launching / session being created or resumed
  * idle               ready for a prompt
@@ -143,6 +181,11 @@ export const Session = z.object({
   error: z.string().nullable(),
   /** Model and mode pickers; null until the agent has started once. */
   controls: SessionControls.nullable(),
+  usage: SessionUsage.nullable(),
+  /** Messages waiting for the current turn to end, oldest first. */
+  queue: z.array(QueuedMessage),
+  /** The queue stopped auto-sending (after you stopped a turn or it failed); send or clear it yourself. */
+  queuePaused: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -185,7 +228,12 @@ export const SessionEvent = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("permission_resolved"), requestId: z.string(), optionId: z.string().nullable() }),
   /** `checkpoint`: the agent's id for the end of this turn (Claude: last chain entry UUID), to rewind back to. */
-  z.object({ kind: z.literal("turn_end"), stopReason: z.string(), checkpoint: z.string().nullable().optional() }),
+  z.object({
+    kind: z.literal("turn_end"),
+    stopReason: z.string(),
+    checkpoint: z.string().nullable().optional(),
+    stats: TurnStats.nullable().optional(),
+  }),
   z.object({ kind: z.literal("error"), message: z.string() }),
   z.object({ kind: z.literal("notice"), message: z.string() }),
   z.object({ kind: z.literal("question"), requestId: z.string(), questions: z.array(AgentQuestion) }),

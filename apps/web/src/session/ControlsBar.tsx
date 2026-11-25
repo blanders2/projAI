@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import type { ControlChoice, SessionControls } from "@projai/contracts";
+import type { ControlChoice, SessionControls, SessionUsage } from "@projai/contracts";
 import { Check, ChevronDown, Cpu, ShieldCheck } from "lucide-react";
 import { call } from "../hub.ts";
 import { attempt, cx } from "../ui.tsx";
@@ -16,11 +16,31 @@ export async function setMode(sessionId: string, mode: string) {
 }
 
 /** Model and mode pickers above the message box (only what the agent offers). */
-export function ControlsBar({ sessionId, controls, disabled }: { sessionId: string; controls: SessionControls; disabled: boolean }) {
+export function ControlsBar({
+  sessionId,
+  controls,
+  usage,
+  disabled,
+}: {
+  sessionId: string;
+  controls: SessionControls | null;
+  usage: SessionUsage | null;
+  disabled: boolean;
+}) {
+  if (!usage && !(controls && (controls.models.length || controls.modes.length))) return null;
+  return (
+    <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+      {controls && <Pickers sessionId={sessionId} controls={controls} disabled={disabled} />}
+      {usage && <UsageIndicators usage={usage} />}
+    </div>
+  );
+}
+
+function Pickers({ sessionId, controls, disabled }: { sessionId: string; controls: SessionControls; disabled: boolean }) {
   const model = controls.models.find((m) => m.id === controls.model);
   const mode = controls.modes.find((m) => m.id === controls.mode);
   return (
-    <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+    <>
       {controls.models.length > 0 && (
         <Picker
           icon={<Cpu />}
@@ -44,7 +64,7 @@ export function ControlsBar({ sessionId, controls, disabled }: { sessionId: stri
           onPick={(id) => void setMode(sessionId, id)}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -104,5 +124,50 @@ function Picker({
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
+  );
+}
+
+const fmtTokens = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+export const fmtMoney = (m: { amount: number; currency: string }) =>
+  m.currency === "USD" ? `$${m.amount < 0.01 ? m.amount.toFixed(4) : m.amount.toFixed(2)}` : `${m.amount.toFixed(2)} ${m.currency}`;
+const WINDOW_LABEL: Record<string, string> = {
+  five_hour: "5-hour limit",
+  seven_day: "Weekly limit",
+  seven_day_opus: "Weekly Opus limit",
+  seven_day_sonnet: "Weekly Sonnet limit",
+  overage: "Extra usage",
+};
+
+/** Context window, session cost and usage-limit warnings (only what the agent reports). */
+export function UsageIndicators({ usage }: { usage: SessionUsage }) {
+  const pct = usage.contextUsed !== null && usage.contextSize ? Math.min(100, (usage.contextUsed / usage.contextSize) * 100) : null;
+  const rl = usage.rateLimit;
+  return (
+    <div className="ml-auto flex items-center gap-2 text-[11px] text-faint">
+      {rl && rl.status !== "ok" && (
+        <span
+          className={cx("rounded-md border px-1.5 py-0.5", rl.status === "limited" ? "border-bad/40 bg-bad/10 text-bad" : "border-warn/40 bg-warn/10 text-warn")}
+          title="Your plan's usage limit, as reported by the agent"
+        >
+          {rl.status === "limited" ? "Limit reached" : (WINDOW_LABEL[rl.window ?? ""] ?? "Usage limit")}
+          {rl.utilization !== null && rl.status !== "limited" ? ` ${Math.round(rl.utilization * 100)}%` : ""}
+          {rl.resetsAt ? ` · resets ${new Date(rl.resetsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}
+        </span>
+      )}
+      {pct !== null && (
+        <span className="flex items-center gap-1.5" title={`Context: ${fmtTokens(usage.contextUsed!)} of ${fmtTokens(usage.contextSize!)} tokens`}>
+          <span className="h-1.5 w-12 overflow-hidden rounded-full bg-raised">
+            <span
+              className={cx("block h-full rounded-full", pct > 85 ? "bg-bad" : pct > 60 ? "bg-warn" : "bg-accent")}
+              style={{ width: `${Math.max(2, pct)}%` }}
+            />
+          </span>
+          {Math.round(pct)}%
+        </span>
+      )}
+      {usage.cost && (
+        <span title="Cost of this session at API prices. Subscription plans aren't charged per token.">≈{fmtMoney(usage.cost)}</span>
+      )}
+    </div>
   );
 }

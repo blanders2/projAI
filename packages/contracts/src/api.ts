@@ -14,6 +14,7 @@ import {
   RemoteMode,
   RemoteStatus,
   SessionControls,
+  TurnStats,
   Repo,
   Session,
   Snapshot,
@@ -74,8 +75,13 @@ export const HubMethods = {
 
   /** Starts the agent on the repo's host and opens an ACP session. Resolves once the session is ready. */
   "sessions.create": { params: z.object({ repoId: z.string(), agent: AgentKind }), result: Session },
-  /** Sends a message. Returns once accepted; the turn streams in via `sessionEvents`. Resumes a stopped session first. */
-  "sessions.prompt": { params: z.object({ sessionId: z.string(), text: z.string().min(1) }), result: Ok },
+  /**
+   * Sends a message. Returns once accepted; the turn streams in via `sessionEvents`. Resumes a stopped session
+   * first. While the agent is busy the message is queued instead (`queued: true`) and sent when the turn ends.
+   */
+  "sessions.prompt": { params: z.object({ sessionId: z.string(), text: z.string().min(1) }), result: z.object({ queued: z.boolean() }) },
+  /** Removes a queued message; with `send`, sends it now instead (if the agent is free). */
+  "sessions.dequeue": { params: z.object({ sessionId: z.string(), id: z.string(), send: z.boolean() }), result: Ok },
   /** Asks the agent to stop the current turn. */
   "sessions.cancel": { params: z.object({ sessionId: z.string() }), result: Ok },
   "sessions.respondPermission": {
@@ -190,7 +196,7 @@ export const HostdMethods = {
   /** Runs one turn. Resolves when the turn ends (can take many minutes). `messageId` is a UUID for the prompt. */
   "agent.prompt": {
     params: z.object({ key: z.string(), text: z.string(), messageId: z.string().optional() }),
-    result: z.object({ stopReason: z.string(), checkpoint: z.string().nullable().optional() }),
+    result: z.object({ stopReason: z.string(), checkpoint: z.string().nullable().optional(), stats: TurnStats.nullable().optional() }),
   },
   "agent.answer": {
     params: z.object({ key: z.string(), requestId: z.string(), answers: QuestionAnswers.nullable() }),

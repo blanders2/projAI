@@ -1,4 +1,4 @@
-import type { AgentQuestion, PermissionOption, QuestionAnswers, StoredEvent } from "./model.ts";
+import type { AgentQuestion, PermissionOption, QuestionAnswers, StoredEvent, TurnStats } from "./model.ts";
 
 /**
  * Turns a session's stored events (our own events plus raw ACP
@@ -54,7 +54,7 @@ export type TranscriptItem =
     }
   /** Output of an agent's built-in info command (e.g. Claude's /context, /usage). */
   | { type: "command_output"; key: string; text: string }
-  | { type: "turn_end"; key: string; stopReason: string }
+  | { type: "turn_end"; key: string; stopReason: string; stats: TurnStats | null }
   | { type: "error"; key: string; message: string }
   | { type: "notice"; key: string; message: string };
 
@@ -149,7 +149,7 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
         tools.clear();
         break;
       case "turn_end":
-        items.push({ type: "turn_end", key, stopReason: event.stopReason });
+        items.push({ type: "turn_end", key, stopReason: event.stopReason, stats: event.stats ?? null });
         break;
       case "error":
         items.push({ type: "error", key, message: event.message });

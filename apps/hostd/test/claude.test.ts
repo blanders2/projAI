@@ -17,6 +17,7 @@ type Obj = Record<string, unknown>;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-claude-"));
 let lastOptions: Obj = {};
 let interrupted = 0;
+let costRuns = 0;
 const rewound: string[] = [];
 const controlCalls: string[] = [];
 
@@ -43,6 +44,14 @@ const scripts: Record<string, (c: Ctx) => Promise<void>> = {
     const d = await canUseTool("ExitPlanMode", { plan: "1. Do it" }, { signal: new AbortController().signal, toolUseID: "p1" });
     emit({ type: "assistant", uuid: "entry-plan2", parent_tool_use_id: null, message: { id: "m8", content: [{ type: "text", text: d.behavior === "allow" ? "Coding now" : String(d.message) }] } });
     emit({ type: "result", subtype: "success", is_error: false });
+  },
+  costly: async ({ emit }) => {
+    emit({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", rateLimitType: "five_hour", utilization: 0.92, resetsAt: 1795576800 } });
+    emit({ type: "assistant", uuid: "entry-c", parent_tool_use_id: null, message: { id: "mc", content: [{ type: "text", text: "ok" }] } });
+    costRuns++;
+    // Like Claude Code: total_cost_usd is a running total for the process.
+    emit({ type: "result", subtype: "success", is_error: false, duration_ms: 1500, total_cost_usd: 0.002 * costRuns,
+      usage: { input_tokens: 2, cache_read_input_tokens: 100, cache_creation_input_tokens: 10, output_tokens: 5 } });
   },
   ctx: async ({ emit }) => {
     emit({ type: "system", subtype: "local_command_output", content: "Context: 12% used" });
@@ -114,6 +123,7 @@ const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content:
     ],
     setModel: async (m?: string) => void controlCalls.push(`model:${m ?? "(default)"}`),
     setPermissionMode: async (m: string) => void controlCalls.push(`mode:${m}`),
+    getContextUsage: async () => ({ totalTokens: 19667, maxTokens: 1000000, percentage: 2 }),
     rewindFiles: async (id: string, o?: { dryRun?: boolean }) => {
       if (o?.dryRun) return id === "no-backup" ? { canRewind: false } : { canRewind: true, filesChanged: ["a.ts"] };
       rewound.push(id);
@@ -153,7 +163,9 @@ const driver = new ClaudeDriver(
   () => {},
   fakeQuery,
 );
-const kinds = () => updates.map((u) => u.sessionUpdate);
+// Usage reports follow every turn; most tests care about the conversation updates.
+const convo = () => updates.filter((u) => u.sessionUpdate !== "usage_update" && u.sessionUpdate !== "rate_limit_update");
+const kinds = () => convo().map((u) => u.sessionUpdate);
 const text = () => updates.filter((u) => u.sessionUpdate === "agent_message_chunk").map((u) => (u.content as Obj).text).join("");
 
 beforeAll(() => {
@@ -197,7 +209,7 @@ describe("Claude driver (Agent SDK)", () => {
 
   it("streams text once, even though the full message repeats it", async () => {
     updates.length = 0;
-    expect(await driver.prompt("k1", "hi", "11111111-1111-4111-8111-111111111111")).toEqual({ stopReason: "end_turn", checkpoint: "entry-hi" });
+    expect(await driver.prompt("k1", "hi", "11111111-1111-4111-8111-111111111111")).toMatchObject({ stopReason: "end_turn", checkpoint: "entry-hi" });
     expect(text()).toBe("Hello");
   });
 
@@ -210,8 +222,8 @@ describe("Claude driver (Agent SDK)", () => {
     driver.answerPermission("k1", perms[0]!.requestId, "allow");
     expect(await turn).toMatchObject({ stopReason: "end_turn" });
     expect(kinds()).toEqual(["plan", "tool_call", "tool_call_update", "agent_message_chunk"]);
-    expect(updates[1]).toMatchObject({ title: "Edit a.ts", kind: "edit", content: [{ type: "diff", path: "a.ts", oldText: "x", newText: "y" }] });
-    expect(updates[2]).toEqual({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" }); // diff kept, no text dump
+    expect(convo()[1]).toMatchObject({ title: "Edit a.ts", kind: "edit", content: [{ type: "diff", path: "a.ts", oldText: "x", newText: "y" }] });
+    expect(convo()[2]).toEqual({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" }); // diff kept, no text dump
     expect(text()).toBe("Edited.");
   });
 
@@ -255,7 +267,7 @@ describe("Claude driver (Agent SDK)", () => {
       { question: "Tea or coffee?", header: "Drink", multiSelect: false, options: [{ label: "Tea", description: "Leaves" }, { label: "Coffee", description: "Beans" }] },
     ]);
     driver.answerQuestion("k1", asks[0]!.requestId, { "Tea or coffee?": "Coffee" });
-    expect(await turn).toEqual({ stopReason: "end_turn", checkpoint: "entry-ask" });
+    expect(await turn).toMatchObject({ stopReason: "end_turn", checkpoint: "entry-ask" });
     expect(text()).toBe("You said Coffee");
 
     // Dismissing tells Claude nobody answered.
@@ -270,7 +282,7 @@ describe("Claude driver (Agent SDK)", () => {
   it("shows what info commands print", async () => {
     updates.length = 0;
     await driver.prompt("k1", "ctx");
-    expect(updates).toEqual([{ sessionUpdate: "command_output", text: "Context: 12% used" }]);
+    expect(convo()).toEqual([{ sessionUpdate: "command_output", text: "Context: 12% used" }]);
   });
 
   it("rewinds code with the message id, and the conversation by forking at the checkpoint", async () => {
@@ -324,6 +336,20 @@ describe("Claude driver (Agent SDK)", () => {
     await turn;
     expect(controlCalls).toEqual(["mode:acceptEdits"]);
     expect(text()).toBe("Coding now");
+  });
+
+  it("reports each turn's time, tokens and cost (from running totals), context use, and usage limits", async () => {
+    // Cost so far in this process came from earlier scripted turns without totals; start the count here.
+    updates.length = 0;
+    const t1 = await driver.prompt("k1", "costly");
+    const t2 = await driver.prompt("k1", "costly");
+    expect(t1.stats).toEqual({ durationMs: 1500, inputTokens: 112, outputTokens: 5, cost: { amount: 0.002, currency: "USD" } });
+    expect(t2.stats?.cost?.amount).toBeCloseTo(0.002, 6); // 0.004 total minus 0.002 already counted
+    expect(updates).toContainEqual({ sessionUpdate: "usage_update", used: 19667, size: 1000000 });
+    expect(updates).toContainEqual({
+      sessionUpdate: "rate_limit_update",
+      rateLimit: { status: "warning", window: "five_hour", utilization: 0.92, resetsAt: new Date(1795576800 * 1000).toISOString() },
+    });
   });
 
   it("reapplies the remembered model and mode when starting", async () => {

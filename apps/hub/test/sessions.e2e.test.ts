@@ -134,14 +134,38 @@ describe("agent sessions", () => {
     expect(items.at(-2)).toMatchObject({ type: "agent", text: "Edited." });
   });
 
-  it("refuses a second prompt mid-turn, and cancels", async () => {
+  it("queues a message sent mid-turn; stopping the turn pauses the queue; send now resumes it", async () => {
     await client.call("sessions.prompt", { sessionId: id, text: "wait" });
     await waitStatus(id, "running");
-    await expect(client.call("sessions.prompt", { sessionId: id, text: "hi" })).rejects.toThrow(/still working/);
+    expect(await client.call("sessions.prompt", { sessionId: id, text: "hi" })).toEqual({ queued: true });
+    await until("queued", () => session(id)?.queue.length === 1);
     await client.call("sessions.cancel", { sessionId: id });
     await waitTurns(id, 3);
     expect(session(id)?.status).toBe("idle");
     expect((await transcript(id)).items.at(-1)).toMatchObject({ type: "turn_end", stopReason: "cancelled" });
+    await until("paused", () => session(id)?.queuePaused);
+    expect(session(id)!.queue.map((q) => q.text)).toEqual(["hi"]);
+
+    await client.call("sessions.dequeue", { sessionId: id, id: session(id)!.queue[0]!.id, send: true });
+    await waitTurns(id, 4);
+    await until("queue drained", () => session(id)?.queue.length === 0 && !session(id)?.queuePaused && session(id)?.status === "idle");
+    expect((await transcript(id)).items.filter((i) => i.type === "user").at(-1)).toMatchObject({ text: "hi" });
+  });
+
+  it("sends queued messages by itself when a turn ends normally", async () => {
+    await client.call("sessions.prompt", { sessionId: id, text: "use tool" });
+    await waitStatus(id, "awaiting-approval");
+    await client.call("sessions.prompt", { sessionId: id, text: "first" });
+    await client.call("sessions.prompt", { sessionId: id, text: "second" });
+    await until("two queued", () => session(id)?.queue.length === 2);
+    const pending = (await transcript(id)).items.filter((i) => i.type === "permission").at(-1);
+    if (pending?.type !== "permission") throw new Error("no permission");
+    await client.call("sessions.respondPermission", { sessionId: id, requestId: pending.requestId, optionId: "allow" });
+    await waitTurns(id, 7); // the tool turn, then "first", then "second"
+    await until("queue drained", () => session(id)?.queue.length === 0 && !session(id)?.queuePaused);
+    expect((await transcript(id)).items.filter((i) => i.type === "user").slice(-3).map((i) => i.type === "user" && i.text)).toEqual(["use tool", "first", "second"]);
+    // The fake agent reports context use and a running cost with each reply.
+    expect(session(id)!.usage).toMatchObject({ contextUsed: expect.any(Number), contextSize: 200000, cost: { amount: expect.any(Number), currency: "USD" } });
   });
 
   it("stops, then resumes on the next message without duplicating history", async () => {

@@ -97,6 +97,16 @@
   config option with category `"model"` (`session/set_config_option`), followed via `current_mode_update` /
   `config_option_update`. hostd reports changes as a `controls_update`, which the hub stores and does not put in
   the transcript. Shift+Tab cycles modes, as in Claude Code.
+- **Usage: context, cost, limits.** Agent-neutral `SessionUsage` on the session (not in the transcript). Claude:
+  `getContextUsage()` after each turn (reported as an ACP-shaped `usage_update`), per-turn stats from the result
+  message (`total_cost_usd` is a running total per process, measured; the turn cost is the difference, and the hub
+  keeps its own session total across restarts), and `rate_limit_event` mapped to a `rate_limit_update`
+  (ok / warning / limited, window, utilization, reset time). ACP agents: their `usage_update` (used, size, running
+  cost). Costs are shown as API-equivalent ("≈"); subscription plans aren't charged per token.
+- **Typing ahead.** Sending while the agent is busy queues the message on the session (`queue`, persisted). After
+  a turn that ends normally the hub sends the next one; a stopped or failed turn (or an agent exit) pauses the
+  queue (`queuePaused`) so nothing runs unexpectedly. Each queued message can be removed or sent now, and sending
+  one by hand resumes the queue. Works the same for every agent.
 - **Agents run where the code is.** hostd spawns the agent in the repo folder on the repo's machine. Commands come
   from `packages/contracts/src/agents.ts`; override per machine with `PROJAI_AGENT_<KIND>` (e.g.
   `PROJAI_AGENT_GEMINI="/opt/gemini/bin/gemini --acp"`, or a JSON array).

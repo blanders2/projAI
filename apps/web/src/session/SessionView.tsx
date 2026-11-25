@@ -1,6 +1,6 @@
 import { reduceTranscript } from "@projai/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowUp, Square, Trash2 } from "lucide-react";
+import { ArrowUp, ListPlus, Send, Square, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { call, useHub, useTranscript } from "../hub.ts";
 import { clearSessionNotifications } from "../notifications.ts";
@@ -9,7 +9,7 @@ import { hostLabel } from "../repo.tsx";
 import { attempt, Button, cx, MenuButton, toast } from "../ui.tsx";
 import { create } from "zustand";
 import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
-import type { SessionControls } from "@projai/contracts";
+import type { QueuedMessage, SessionControls, SessionUsage } from "@projai/contracts";
 import { ControlsBar, cycleModes, setMode } from "./ControlsBar.tsx";
 import { RewindDialog } from "./RewindDialog.tsx";
 import { TranscriptView } from "./Transcript.tsx";
@@ -118,6 +118,9 @@ export function SessionView() {
             commands={transcript.meta.commands}
             agent={agentLabel(session.agent)}
             controls={session.controls}
+            usage={session.usage}
+            queue={session.queue}
+            queuePaused={session.queuePaused}
             localCommands={session.agent === "claude" ? [{ name: "rewind", description: "Go back to an earlier message (conversation and/or code)" }] : []}
             onLocalCommand={(name) => {
               if (name !== "rewind") return;
@@ -151,6 +154,9 @@ function Composer({
   localCommands,
   onLocalCommand,
   controls,
+  usage,
+  queue,
+  queuePaused,
 }: {
   sessionId: string;
   status: string;
@@ -161,6 +167,9 @@ function Composer({
   localCommands: { name: string; description: string }[];
   onLocalCommand: (name: string) => void;
   controls: SessionControls | null;
+  usage: SessionUsage | null;
+  queue: QueuedMessage[];
+  queuePaused: boolean;
 }) {
   // The draft lives in a small store so "rewind" can put the rewound message back here for editing.
   const text = useDrafts((d) => d[sessionId] ?? "");
@@ -189,7 +198,8 @@ function Composer({
     const t = text.trim();
     const local = localCommands.find((c) => t === `/${c.name}`);
     if (local) return runLocal(local.name);
-    if (!t || working || blocked || sending) return;
+    // While the agent works, sending queues the message (it goes out when the turn ends).
+    if (!t || blocked || sending) return;
     setSending(true);
     const ok = await attempt(() => call("sessions.prompt", { sessionId, text: t }));
     if (ok) setText("");
@@ -217,7 +227,9 @@ function Composer({
         : "This session has ended and cannot be resumed"
       : status === "error"
         ? "The agent could not start"
-        : `Message ${agent}${commands.length ? " — / for commands" : ""}`;
+        : working
+          ? `Queue a message; it goes to ${agent} when this turn ends`
+          : `Message ${agent}${commands.length ? " — / for commands" : ""}`;
 
   return (
     <div className="shrink-0 px-5 pb-4">
@@ -239,9 +251,8 @@ function Composer({
             ))}
           </div>
         )}
-        {controls && (controls.models.length > 0 || controls.modes.length > 0) && (
-          <ControlsBar sessionId={sessionId} controls={controls} disabled={status === "starting" || status === "error"} />
-        )}
+        {queue.length > 0 && <QueueList sessionId={sessionId} queue={queue} paused={queuePaused} busy={working || status === "starting"} agent={agent} />}
+        <ControlsBar sessionId={sessionId} controls={controls} usage={usage} disabled={status === "starting" || status === "error"} />
         <div className={cx("flex items-end gap-2 rounded-xl border bg-panel p-2 focus-within:border-faint", blocked ? "border-line opacity-60" : "border-line")}>
           <textarea
             ref={box}
@@ -282,28 +293,65 @@ function Composer({
             }}
             className="max-h-60 min-h-[28px] flex-1 resize-none bg-transparent px-1.5 py-1 text-[13px] leading-relaxed text-fg outline-none placeholder:text-faint"
           />
-          {working ? (
+          {working && (
             <button
               type="button"
               title="Stop the current turn"
               onClick={() => void attempt(() => call("sessions.cancel", { sessionId }))}
-              className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-fg text-bg hover:bg-fg/85"
+              className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-line text-fg hover:bg-raised"
             >
               <Square className="size-3 fill-current" />
             </button>
-          ) : (
+          )}
+          {(!working || text.trim()) && (
             <button
               type="button"
-              title="Send (Enter)"
+              title={working ? "Queue (Enter): sends when this turn ends" : "Send (Enter)"}
               disabled={!text.trim() || blocked || sending}
               onClick={() => void send()}
               className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-fg text-bg hover:bg-fg/85 disabled:opacity-30"
             >
-              <ArrowUp className="size-4" />
+              {working ? <ListPlus className="size-4" /> : <ArrowUp className="size-4" />}
             </button>
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Messages typed while the agent worked: they go out one by one as turns end. */
+function QueueList({ sessionId, queue, paused, busy, agent }: { sessionId: string; queue: QueuedMessage[]; paused: boolean; busy: boolean; agent: string }) {
+  return (
+    <div className="mb-1.5 overflow-hidden rounded-lg border border-line bg-panel">
+      <div className={cx("px-3 py-1 text-[11px]", paused ? "text-warn" : "text-faint")}>
+        {paused
+          ? "Queue paused (the last turn was stopped or failed). Send these yourself or remove them."
+          : `Queued: ${queue.length === 1 ? "goes" : "go"} to ${agent} when the current turn ends`}
+      </div>
+      {queue.map((q) => (
+        <div key={q.id} className="flex items-center gap-2 border-t border-line px-3 py-1.5">
+          <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted">{q.text}</span>
+          {!busy && (
+            <button
+              type="button"
+              title="Send now"
+              onClick={() => void attempt(() => call("sessions.dequeue", { sessionId, id: q.id, send: true }))}
+              className="inline-flex size-6 items-center justify-center rounded text-faint hover:bg-raised hover:text-fg"
+            >
+              <Send className="size-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            title="Remove from queue"
+            onClick={() => void attempt(() => call("sessions.dequeue", { sessionId, id: q.id, send: false }))}
+            className="inline-flex size-6 items-center justify-center rounded text-faint hover:bg-raised hover:text-fg"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
