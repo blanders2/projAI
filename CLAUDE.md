@@ -34,6 +34,8 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
 - `pnpm dev`: hub with reload on :4317 plus the Vite UI on :5317
 - `pnpm typecheck`: run before every commit
 - `pnpm service:install` / `service:uninstall` / `service:status`: the hub as a systemd user service (Linux)
+- `pnpm app:install` / `app:uninstall`: projAI in the Linux app menu (`scripts/app-entry.mjs`; the window's
+  WM_CLASS `projAI` is set in `apps/desktop/src/main.ts` and must match `StartupWMClass`)
 - `pnpm test`: vitest; end-to-end tests run a real hub and hostd against temp git repos, and drive a scripted ACP
   agent (`apps/hub/test/fixtures/fake-agent.mjs`, built on the official SDK) through every session feature
 - Try the UI without real agents: start the hub with

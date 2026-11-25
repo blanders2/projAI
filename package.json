@@ -15,7 +15,9 @@
     "start:web": "pnpm --filter @projai/hub start",
     "service:install": "node apps/hub/dist/hub.js service install",
     "service:uninstall": "node apps/hub/dist/hub.js service uninstall",
-    "service:status": "node apps/hub/dist/hub.js service status"
+    "service:status": "node apps/hub/dist/hub.js service status",
+    "app:install": "node scripts/app-entry.mjs install",
+    "app:uninstall": "node scripts/app-entry.mjs uninstall"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

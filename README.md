@@ -39,6 +39,13 @@ longer does that at install time:
 pnpm build && pnpm start
 ```
 
+Add it to your app menu (Linux), so it opens like any other app. The entry runs this checkout, so it picks up
+new builds; remove it with `pnpm app:uninstall`:
+
+```bash
+pnpm app:install
+```
+
 Browser instead of a desktop window, serving the built UI on http://127.0.0.1:4317:
 
 ```bash
