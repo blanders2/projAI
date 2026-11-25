@@ -1,5 +1,5 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { ChevronRight, FolderGit2, Pin, Plus, Server, Settings } from "lucide-react";
+import { ChevronRight, Folder, FolderGit2, Pin, Plus, Server, Settings } from "lucide-react";
 import { useState } from "react";
 import { groupSessions, type Project, type Session, type Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
@@ -87,7 +87,8 @@ function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snaps
   const [open, setOpen] = useState(true);
   const [newSession, setNewSession] = useState(false);
   const params = useParams({ strict: false });
-  const repos = snapshot.repos.filter((r) => r.projectId === project.id);
+  // Repository instances first, then folders.
+  const repos = snapshot.repos.filter((r) => r.projectId === project.id).sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "git" ? -1 : 1));
   // Sessions belong to their project: each list only ever shows that project's sessions.
   const { pinned, open: openSessions, completed } = groupSessions(snapshot.sessions.filter((s) => s.projectId === project.id));
   const [showCompleted, setShowCompleted] = useState(false);
@@ -125,7 +126,7 @@ function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snaps
 
       {open && (
         <div className="ml-3 border-l border-line pl-1.5">
-          {repos.length === 0 && <p className="px-2 py-1.5 text-[12px] text-faint">No repositories</p>}
+          {repos.length === 0 && <p className="px-2 py-1.5 text-[12px] text-faint">No repositories or folders</p>}
           {repos.map((r) => {
             const status = snapshot.repoStatuses.find((s) => s.repoId === r.id);
             const hostState = snapshot.hostStates.find((h) => h.hostId === r.hostId);
@@ -139,8 +140,17 @@ function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snaps
                 hash={`repo-${r.id}`}
                 className="group/repo flex h-7 items-center gap-2 rounded-md px-2 text-[12.5px] hover:bg-raised"
               >
-                <SyncDot state={sync.state} detail={sync.detail} />
-                <FolderGit2 className="size-3.5 shrink-0 text-faint" />
+                {r.kind === "folder" ? (
+                  <>
+                    <span className="size-2 shrink-0" />
+                    <Folder className="size-3.5 shrink-0 text-faint" />
+                  </>
+                ) : (
+                  <>
+                    <SyncDot state={sync.state} detail={sync.detail} />
+                    <FolderGit2 className="size-3.5 shrink-0 text-faint" />
+                  </>
+                )}
                 <span className="min-w-0 truncate">{r.name}</span>
                 {host?.kind === "ssh" && <span className="shrink-0 truncate text-[11px] text-faint">{host.name}</span>}
                 <span className="ml-auto flex items-center group-hover/repo:hidden">

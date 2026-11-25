@@ -82,6 +82,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["sessions", "pinned_at", "TEXT"],
   ["sessions", "completed_at", "TEXT"],
   ["repos", "remote_url", "TEXT"],
+  ["repos", "kind", "TEXT NOT NULL DEFAULT 'git'"],
 ];
 
 type Row = Record<string, unknown>;
@@ -100,6 +101,7 @@ const toRepo = (r: Row): Repo => ({
   id: String(r.id),
   projectId: String(r.project_id),
   hostId: String(r.host_id),
+  kind: r.kind === "folder" ? "folder" : "git",
   name: String(r.name),
   path: String(r.path),
   remoteUrl: s(r.remote_url),
@@ -238,15 +240,15 @@ export class Store {
     const r = this.db.prepare("SELECT * FROM repos WHERE id = ?").get(id) as Row | undefined;
     return r ? toRepo(r) : undefined;
   }
-  addRepo(input: { projectId: string; hostId: string; path: string; name: string; remoteUrl?: string | null }): Repo {
-    const repo: Repo = { id: randomUUID(), ...input, remoteUrl: input.remoteUrl ?? null, createdAt: new Date().toISOString() };
+  addRepo(input: { projectId: string; hostId: string; path: string; name: string; remoteUrl?: string | null; kind?: Repo["kind"] }): Repo {
+    const repo: Repo = { id: randomUUID(), ...input, kind: input.kind ?? "git", remoteUrl: input.remoteUrl ?? null, createdAt: new Date().toISOString() };
     try {
       this.db
-        .prepare("INSERT INTO repos (id, project_id, host_id, name, path, remote_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(repo.id, repo.projectId, repo.hostId, repo.name, repo.path, repo.remoteUrl, repo.createdAt);
+        .prepare("INSERT INTO repos (id, project_id, host_id, kind, name, path, remote_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(repo.id, repo.projectId, repo.hostId, repo.kind, repo.name, repo.path, repo.remoteUrl, repo.createdAt);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("UNIQUE")) throw new Error("That repo is already in this project");
+      if (msg.includes("UNIQUE")) throw new Error("That folder is already in this project");
       if (msg.includes("FOREIGN KEY")) throw new Error("Unknown project or host");
       throw err;
     }

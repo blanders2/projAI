@@ -34,15 +34,19 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
   );
 }
 
+/** Adds a location to a project: a repository instance (a git checkout) or, with `kind="folder"`, any other folder. */
 export function AddRepoDialog({
   projectId,
   open,
   onOpenChange,
+  kind = "git",
 }: {
   projectId: string;
   open: boolean;
   onOpenChange: (o: boolean) => void;
+  kind?: "git" | "folder";
 }) {
+  const folder = kind === "folder";
   const hosts = useHub((s) => s.snapshot?.hosts ?? NO_HOSTS);
   const [hostId, setHostId] = useState("local");
   const [path, setPath] = useState<string | null>(null);
@@ -59,12 +63,16 @@ export function AddRepoDialog({
         onOpenChange(o);
       }}
       wide
-      title="Add repository instance"
-      description="Pick a git checkout on any of your computers (clone it there first if needed). Another checkout of a repository already in this project, with the same git remote, joins it as one more instance."
-      submitLabel="Add instance"
+      title={folder ? "Add folder" : "Add repository instance"}
+      description={
+        folder
+          ? "A folder on any of your computers that isn't a git repository (documents, data, configs). You can open it and run sessions in it."
+          : "Pick a git checkout on any of your computers (clone it there first if needed). Another checkout of a repository already in this project, with the same git remote, joins it as one more instance."
+      }
+      submitLabel={folder ? "Add folder" : "Add instance"}
       onSubmit={async () => {
-        if (!path) throw new Error("Select a git repository first (the green folders).");
-        await call("repos.add", { projectId, hostId, path, name: name || null });
+        if (!path) throw new Error(folder ? "Open the folder to add first." : "Select a git repository first (the green folders).");
+        await call("repos.add", { projectId, hostId, path, name: name || null, kind });
       }}
     >
       <Field label="Computer" hint={hosts.length < 2 ? "Add other computers under Computers in the sidebar." : undefined}>
@@ -83,7 +91,7 @@ export function AddRepoDialog({
       </Field>
       <div className="flex flex-col gap-1.5">
         <span className="text-[12px] font-medium text-muted">Folder</span>
-        <FolderPicker hostId={hostId} value={path} onChange={setPath} />
+        <FolderPicker hostId={hostId} value={path} onChange={setPath} mode={kind} />
       </div>
       <Field label="Display name" hint="Optional.">
         <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={defaultName || "Defaults to the folder name"} />

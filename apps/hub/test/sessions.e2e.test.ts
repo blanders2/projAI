@@ -291,6 +291,35 @@ describe("agent sessions", () => {
     for (const id of [a.id, b.id]) await client.call("sessions.remove", { sessionId: id });
   });
 
+  it("adds folders (not git checkouts) and runs sessions in them", async () => {
+    const dir = path.join(tmp, "notes folder");
+    fs.mkdirSync(path.join(dir, "drafts"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "drafts", "plan.md"), "the plan\n");
+    const projectId = snap!.projects[0]!.id;
+    await expect(client.call("repos.add", { projectId, hostId: "local", path: path.join(tmp, "repo"), name: null, kind: "folder" })).rejects.toThrow(
+      /is a git repository/,
+    );
+    await expect(client.call("repos.add", { projectId, hostId: "local", path: path.join(tmp, "nope"), name: null, kind: "folder" })).rejects.toThrow(
+      /Not a usable folder/,
+    );
+    const folder = await client.call("repos.add", { projectId, hostId: "local", path: dir, name: null, kind: "folder" });
+    expect(folder).toMatchObject({ kind: "folder", name: "notes folder", remoteUrl: null });
+
+    // @-mentions list files by walking the folder (there is no git index), and are read relative to it.
+    expect((await client.call("repos.searchFiles", { repoId: folder.id, query: "plan" })).files).toContain("drafts/plan.md");
+    const s = await client.call("sessions.create", { repoId: folder.id, agent: "gemini" });
+    expect(s.status).toBe("idle");
+    await client.call("sessions.prompt", { sessionId: s.id, text: "describe @drafts/plan.md" });
+    await waitTurns(s.id, 1);
+    expect((await transcript(s.id)).items.find((i) => i.type === "agent")).toMatchObject({ text: "text,resource:plan.md:the plan" });
+
+    // No git status is polled for folders.
+    await client.call("repos.refresh", { repoId: folder.id, fetch: true });
+    expect(snap!.repoStatuses.find((x) => x.repoId === folder.id)).toBeUndefined();
+    await client.call("sessions.remove", { sessionId: s.id });
+    await client.call("repos.remove", { repoId: folder.id });
+  });
+
   it("keeps subagent steps, task progress and compaction in the transcript", async () => {
     const s = await client.call("sessions.create", { repoId, agent: "gemini" });
     await client.call("sessions.prompt", { sessionId: s.id, text: "subagent" });

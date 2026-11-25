@@ -5,19 +5,22 @@ import { call } from "./hub.ts";
 import { cx, IconButton, Input } from "./ui.tsx";
 
 /**
- * Browses folders on any host (local or over ssh, via hostd) and lets the
- * user pick a git repository. Clicking a repo selects it; clicking any other
- * folder opens it. The path bar accepts typed or pasted paths (Enter to go).
+ * Browses folders on any computer (local or over ssh, via hostd). In "git" mode it picks a git repository:
+ * clicking a repo selects it, clicking any other folder opens it. In "folder" mode the folder you are in is the
+ * selection, so you browse to it. The path bar accepts typed or pasted paths (Enter to go).
  */
 export function FolderPicker({
   hostId,
   value,
   onChange,
+  mode = "git",
 }: {
   hostId: string;
   value: string | null;
   onChange: (path: string | null) => void;
+  mode?: "git" | "folder";
 }) {
+  const picks = (e: { isGitRepo: boolean }) => mode === "git" && e.isGitRepo;
   const [listing, setListing] = useState<DirListing | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,8 +41,8 @@ export function FolderPicker({
       setPathInput(l.path);
       setFilter("");
       listRef.current?.scrollTo({ top: 0 });
-      // Landing inside a repo (e.g. typed its path) selects it.
-      onChange(l.isGitRepo ? l.path : null);
+      // Git mode: landing inside a repo (e.g. typed its path) selects it. Folder mode: where you are is the choice.
+      onChange(mode === "folder" ? (l.path && !l.isGitRepo ? l.path : null) : l.isGitRepo ? l.path : null);
     } catch (err) {
       if (id !== request.current) return;
       setError(err instanceof Error ? err.message : String(err));
@@ -97,7 +100,7 @@ export function FolderPicker({
                 e.preventDefault();
                 const only = entries.length === 1 ? entries[0] : undefined;
                 if (only) {
-                  if (only.isGitRepo) onChange(only.path);
+                  if (picks(only)) onChange(only.path);
                   else void go(only.path);
                 }
               }
@@ -126,12 +129,12 @@ export function FolderPicker({
                   key={e.path}
                   role="button"
                   tabIndex={0}
-                  onClick={() => (e.isGitRepo ? onChange(e.path) : void go(e.path))}
+                  onClick={() => (picks(e) ? onChange(e.path) : void go(e.path))}
                   onDoubleClick={() => void go(e.path)}
                   onKeyDown={(ev) => {
                     if (ev.key === "Enter") {
                       ev.preventDefault();
-                      if (e.isGitRepo) onChange(e.path);
+                      if (picks(e)) onChange(e.path);
                       else void go(e.path);
                     }
                   }}
@@ -152,7 +155,7 @@ export function FolderPicker({
                   {e.isGitRepo && <span className="rounded bg-raised px-1.5 text-[10.5px] text-muted">git</span>}
                   <IconButton
                     label={`Open ${e.name}`}
-                    className={cx("size-5", !e.isGitRepo && "invisible group-hover:visible")}
+                    className={cx("size-5", !picks(e) && "invisible group-hover:visible")}
                     onClick={(ev) => {
                       ev.stopPropagation();
                       void go(e.path);
@@ -168,7 +171,13 @@ export function FolderPicker({
       </div>
 
       <p className={cx("truncate font-mono text-[11.5px]", value ? "text-fg" : "text-faint")} title={value ?? undefined}>
-        {value ? `Selected: ${value}` : "Click a git repository (green) to select it."}
+        {value
+          ? `Selected: ${value}`
+          : mode === "folder"
+            ? listing?.isGitRepo
+              ? "This is a git repository: add it as a repository instance instead."
+              : "Open the folder you want; the one you're in is selected."
+            : "Click a git repository (green) to select it."}
       </p>
     </div>
   );

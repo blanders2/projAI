@@ -37,11 +37,19 @@ export const Project = z.object({
 });
 export type Project = z.infer<typeof Project>;
 
-/** A repository checkout on one host, belonging to one project. */
+/** What a location is: a repository instance (a git checkout) or a plain folder. */
+export const LocationKind = z.enum(["git", "folder"]);
+export type LocationKind = z.infer<typeof LocationKind>;
+
+/**
+ * A location in a project, on one computer: a repository instance (`kind: "git"`) or a folder (`kind: "folder"`,
+ * a directory that isn't a git repository). Sessions run in either. (Named `Repo` for history.)
+ */
 export const Repo = z.object({
   id: z.string(),
   projectId: z.string(),
   hostId: z.string(),
+  kind: LocationKind,
   name: z.string(),
   /** Absolute path on the host, in that host's native format (C:\src\x on Windows). */
   path: z.string(),

@@ -1,6 +1,6 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { compareInstances, groupRepositories, groupSessions, type Repo, type RepositoryGroup, type Session, type Snapshot } from "@projai/contracts";
-import { Bot, ChevronRight, FolderGit2, Monitor, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
+import { Bot, ChevronRight, Folder, FolderGit2, Monitor, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AddHostDialog, AddRepoDialog } from "./dialogs.tsx";
 import { call, useHub } from "./hub.ts";
@@ -52,6 +52,7 @@ export function ProjectView() {
   const snapshot = useHub((s) => s.snapshot);
   const navigate = useNavigate();
   const [addRepo, setAddRepo] = useState(false);
+  const [addFolder, setAddFolder] = useState(false);
   const [newSession, setNewSession] = useState(false);
   const project = snapshot?.projects.find((p) => p.id === projectId);
   if (!snapshot) return null;
@@ -59,6 +60,7 @@ export function ProjectView() {
 
   const repos = snapshot.repos.filter((r) => r.projectId === projectId);
   const groups = groupRepositories(repos);
+  const folders = repos.filter((r) => r.kind === "folder");
   const sessions = snapshot.sessions.filter((s) => s.projectId === projectId);
   const grouped = groupSessions(sessions);
   const sessionRow = (s: Session) => {
@@ -136,12 +138,31 @@ export function ProjectView() {
             </Button>
           }
         >
-          {repos.length === 0 ? (
+          {groups.length === 0 ? (
             <Empty>Add a git checkout from this computer or any other computer you've added.</Empty>
           ) : (
             <div className="flex flex-col gap-3">
               {groups.map((g) => (
                 <RepositoryCard key={g.key} group={g} snapshot={snapshot} />
+              ))}
+            </div>
+          )}
+        </Section>
+
+        <Section
+          title={`Folders · ${folders.length}`}
+          action={
+            <Button onClick={() => setAddFolder(true)}>
+              <Plus className="size-3.5" /> Add folder
+            </Button>
+          }
+        >
+          {folders.length === 0 ? (
+            <Empty>Folders that aren't git repositories (documents, data, configs) on any computer. Sessions can run in them too.</Empty>
+          ) : (
+            <div className="overflow-hidden rounded-lg border border-line">
+              {folders.map((f) => (
+                <FolderRow key={f.id} folder={f} snapshot={snapshot} />
               ))}
             </div>
           )}
@@ -159,8 +180,8 @@ export function ProjectView() {
             <Empty>
               <Bot className="mb-1 size-4" />
               {repos.length === 0
-                ? "Add a repository instance, then start Claude Code, OpenCode, Gemini or Grok in it."
-                : "Start an agent session in one of this project's repositories."}
+                ? "Add a repository instance or a folder, then start Claude Code, OpenCode, Gemini or Grok in it."
+                : "Start an agent session in one of this project's repositories or folders."}
             </Empty>
           ) : (
             <div className="flex flex-col gap-3">
@@ -185,6 +206,7 @@ export function ProjectView() {
       </div>
       </AgentWorkbench>
       <AddRepoDialog projectId={projectId} open={addRepo} onOpenChange={setAddRepo} />
+      <AddRepoDialog projectId={projectId} open={addFolder} onOpenChange={setAddFolder} kind="folder" />
       <NewSessionDialog projectId={projectId} open={newSession} onOpenChange={setNewSession} />
     </div>
   );
@@ -215,6 +237,39 @@ function RepositoryCard({ group, snapshot }: { group: RepositoryGroup; snapshot:
       {group.instances.map((r) => (
         <InstanceRow key={r.id} repo={r} groupName={group.name} snapshot={snapshot} />
       ))}
+    </div>
+  );
+}
+
+/** A folder in the project: its name, computer and path, with open and remove. */
+function FolderRow({ folder: f, snapshot }: { folder: Repo; snapshot: Snapshot }) {
+  const host = snapshot.hosts.find((h) => h.id === f.hostId);
+  const hostState = snapshot.hostStates.find((h) => h.hostId === f.hostId);
+  const offline = host?.kind === "ssh" && hostState?.state !== "connected";
+  const HostIcon = host?.kind === "ssh" ? Server : Monitor;
+  return (
+    <div id={`repo-${f.id}`} className="flex items-center gap-3 border-b border-line bg-panel px-3 py-2.5 last:border-b-0 target:bg-raised">
+      <Folder className="size-4 shrink-0 text-faint" />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2">
+          <span className="font-medium">{f.name}</span>
+          <span className={cx("inline-flex items-center gap-1 text-[12px]", offline ? "text-warn" : "text-muted")}>
+            <HostIcon className="size-3 shrink-0" />
+            {hostLabel(host)}
+            {offline ? " (not connected)" : ""}
+          </span>
+        </div>
+        <div className="mt-0.5 truncate font-mono text-[11.5px] text-faint">{f.path}</div>
+      </div>
+      <RepoActions repo={f} />
+      <IconButton
+        label="Remove from project"
+        onClick={async () => {
+          if (confirm(`Remove the folder ${f.name} from this project? Nothing on disk changes.`)) await attempt(() => call("repos.remove", { repoId: f.id }));
+        }}
+      >
+        <Trash2 />
+      </IconButton>
     </div>
   );
 }

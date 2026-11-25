@@ -46,10 +46,10 @@ export interface RepositoryGroup {
   instances: Repo[];
 }
 
-/** A project's instances grouped into repositories, in the order their first instance was added. */
+/** A project's instances grouped into repositories, in the order their first instance was added. Folders are left out. */
 export function groupRepositories(repos: readonly Repo[]): RepositoryGroup[] {
   const groups = new Map<string, RepositoryGroup>();
-  for (const r of [...repos].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+  for (const r of [...repos].filter((x) => x.kind !== "folder").sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     const norm = normalizeRemote(r.remoteUrl);
     const key = norm ?? `instance:${r.id}`;
     let g = groups.get(key);

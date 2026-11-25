@@ -10,6 +10,7 @@ import {
   GitStatus,
   Host,
   HubSettings,
+  LocationKind,
   AgentQuestion,
   PermissionOption,
   Platform,
@@ -72,12 +73,14 @@ export const HubMethods = {
   "projects.rename": { params: z.object({ projectId: z.string(), name: z.string().min(1) }), result: Project },
   "projects.remove": { params: z.object({ projectId: z.string() }), result: Ok },
 
+  /** Adds a location: a repository instance (default; must be a git checkout) or a folder (must not be one). */
   "repos.add": {
     params: z.object({
       projectId: z.string(),
       hostId: z.string(),
       path: z.string().min(1),
       name: z.string().min(1).nullable(),
+      kind: LocationKind.optional(),
     }),
     result: Repo,
   },

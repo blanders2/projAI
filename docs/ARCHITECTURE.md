@@ -27,8 +27,8 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Project** | The top-level container: a set of repository instances spread across local and remote computers, defined folders, sessions, and (later) trackers. Everything below belongs to exactly one project. A project is either a *tracker project*, named after its tracker's project (roadmap 11), or a *custom project* you name yourself. | Built (custom projects only) |
 | **Repository** | One codebase as a concept, identified by its git remote (e.g. `github.com/blanders2/projAI`). A project can hold several. Not stored: the project's instances whose remotes normalize to the same key (`groupRepositories` in contracts); an instance with no remote is a repository of its own. | Built (roadmap 9) |
 | **Repository instance** [`Repo`] | A repository checked out on one computer at one path, with its own branch and sync status. One repository can have instances on several computers. | Built |
-| **Folder** | A directory on a computer that belongs to the project but is not a git repository (docs, data, configs, deploy directories). | Planned |
-| **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Implicit today (instances only) |
+| **Folder** | A directory on a computer that belongs to the project but is not a git repository (docs, data, configs, deploy directories). | Built (roadmap 10) |
+| **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Built: `Repo` with `kind` "git" or "folder" |
 | **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) running in a main location, on that location's computer, and optionally working in other locations too, on the same or other computers (roadmap 14). It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
 | **Tracker** | An external project management source attached to a project (repository instances and sessions can then be associated with its work items, but don't have to be): a GitHub repository's issues, a GitHub Projects board (items from one or more repositories), or a Plan.io project (each subproject on its own). | Planned |
 | **Artifact** | A file of a known kind found in a location, such as a schematic, with ways to open or preview it (roadmap 13). The kinds are defined by detection rules. | Planned |
@@ -288,8 +288,12 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
    computers can't be compared directly, so "newer" comes from each instance's upstream counts after a fetch.
    Existing repos need no migration: their remote is filled in on the next status check. "Add repository" is now
    "Add instance", and a checkout with a remote already in the project joins that repository.
-10. **Folders.** Add non-git directories to a project, with open in shell / VS Code, and sessions: a session can
-    run in a folder just as in a repository instance (decided). The agent starts in the folder on its computer and
+10. **Folders (done).** Add non-git directories to a project, with open in shell / VS Code, and sessions: a session can
+    run in a folder just as in a repository instance. Built as a location kind: `Repo.kind` is `"git"` or `"folder"`
+    (`repos.kind` column), so sessions, actions and @-mentions work unchanged; `repos.add` with `kind: "folder"` checks
+    the folder exists and is not itself a git checkout, and the status poller skips folders. The project page has a
+    Folders section, the sidebar lists folders after repository instances, and the folder picker has a mode where
+    the folder you browse to is the selection. The agent starts in the folder on its computer and
     everything that doesn't depend on git works the same: streaming, permissions, models and modes, images,
     @-mentions (from a folder walk instead of `git ls-files`, which hostd already falls back to), Claude rewind
     (Claude Code's own file checkpoints don't need git), and opening Claude Code conversations had in that folder in

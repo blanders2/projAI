@@ -55,13 +55,14 @@ export class RepoStatusTracker {
 
   /** Refresh every repo on a host, e.g. right after it connects. */
   refreshHost(hostId: string, fetch: boolean) {
-    for (const r of this.store.listRepos()) if (r.hostId === hostId) void this.refresh(r.id, fetch);
+    for (const r of this.store.listRepos()) if (r.hostId === hostId && r.kind === "git") void this.refresh(r.id, fetch);
   }
 
   async refresh(repoId: string, fetch: boolean): Promise<void> {
     if (this.inflight.has(repoId)) return;
     const repo = this.store.getRepo(repoId);
-    if (!repo) return;
+    // Folders have no git status.
+    if (!repo || repo.kind !== "git") return;
     this.inflight.add(repoId);
     try {
       const peer = await this.hosts.peer(repo.hostId);
@@ -87,7 +88,7 @@ export class RepoStatusTracker {
     const connected = new Set(this.hosts.states().filter((s) => s.state === "connected").map((s) => s.hostId));
     const now = Date.now();
     for (const r of this.store.listRepos()) {
-      if (!connected.has(r.hostId)) continue;
+      if (!connected.has(r.hostId) || r.kind !== "git") continue;
       const due = this.intervals.fetchMs > 0 && now - (this.lastFetch.get(r.id) ?? 0) >= this.intervals.fetchMs;
       void this.refresh(r.id, due);
     }

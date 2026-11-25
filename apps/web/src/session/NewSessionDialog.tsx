@@ -60,27 +60,35 @@ export function NewSessionDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="New agent session"
-      description="The agent runs on the computer that holds the repository instance, working in that folder."
+      description="The agent runs on the computer that holds the repository instance or folder, working in it."
       submitLabel="Start session"
       onSubmit={async () => {
-        if (!repo) throw new Error("Add a repository instance to this project first.");
+        if (!repo) throw new Error("Add a repository instance or a folder to this project first.");
         if (!agent) throw new Error("Pick an agent.");
         const s = await call("sessions.create", { repoId: repo.id, agent });
         await navigate({ to: "/sessions/$sessionId", params: { sessionId: s.id } });
       }}
     >
-      <Field label="Repository instance">
+      <Field label="Where it works">
         <select
           value={repo?.id ?? ""}
           onChange={(e) => setRepoId(e.target.value)}
           className="h-8 w-full rounded-md border border-line bg-bg px-2 text-[13px] text-fg outline-none focus:border-accent"
         >
-          {repos.length === 0 && <option value="">No repository instances in this project</option>}
-          {repos.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name} — {hostLabel(snapshot?.hosts.find((h) => h.id === r.hostId))}
-            </option>
-          ))}
+          {repos.length === 0 && <option value="">No repositories or folders in this project</option>}
+          {(["git", "folder"] as const).map((kind) => {
+            const list = repos.filter((r) => r.kind === kind);
+            if (!list.length) return null;
+            return (
+              <optgroup key={kind} label={kind === "git" ? "Repository instances" : "Folders"}>
+                {list.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name} — {hostLabel(snapshot?.hosts.find((h) => h.id === r.hostId))}
+                  </option>
+                ))}
+              </optgroup>
+            );
+          })}
         </select>
       </Field>
 

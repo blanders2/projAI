@@ -227,10 +227,21 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       changed();
       return { ok: true as const };
     },
-    "repos.add": async ({ projectId, hostId, path: repoPath, name }) => {
+    "repos.add": async ({ projectId, hostId, path: repoPath, name, kind }) => {
       const trimmed = repoPath.trim().replace(/[\\/]+$/, "") || repoPath.trim();
-      // Check it is really a git repo before saving it.
       const peer = await hosts.peer(hostId);
+      const defaultName = trimmed.split(/[\\/]/).filter(Boolean).pop() || trimmed;
+      if (kind === "folder") {
+        // A folder must exist; a git checkout belongs in the project as a repository instance instead.
+        const listing = await peer.call("fs.list", { path: trimmed }).catch((err: Error) => {
+          throw new Error(`Not a usable folder: ${err.message}`);
+        });
+        if (listing.isGitRepo) throw new Error("That folder is a git repository: add it as a repository instance instead.");
+        const folder = store.addRepo({ projectId, hostId, path: listing.path, name: name?.trim() || defaultName, kind: "folder" });
+        changed();
+        return folder;
+      }
+      // Check it is really a git repo before saving it.
       const git = await peer.call("git.status", { path: trimmed, fetch: false }).catch((err: Error) => {
         throw new Error(`Not a usable git repository: ${err.message}`);
       });

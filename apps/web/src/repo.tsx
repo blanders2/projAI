@@ -94,6 +94,7 @@ export function RepoActions({ repo, className }: { repo: Repo; className?: strin
           </IconButton>
         </>
       )}
+      {repo.kind === "git" && (
       <IconButton
         label="Fetch and refresh status"
         onClick={(e) => {
@@ -103,6 +104,7 @@ export function RepoActions({ repo, className }: { repo: Repo; className?: strin
       >
         <RefreshCw />
       </IconButton>
+      )}
     </span>
   );
 }

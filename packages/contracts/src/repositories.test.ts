@@ -37,6 +37,7 @@ const repo = (id: string, hostId: string, remoteUrl: string | null, createdAt: s
   id,
   projectId: "p",
   hostId,
+  kind: "git",
   name: `folder-${id}`,
   path: `/src/${id}`,
   remoteUrl,
@@ -60,6 +61,7 @@ describe("groupRepositories", () => {
       repo("1", "local", "git@github.com:me/app.git", "2026-01-01"),
       repo("3", "local", null, "2026-01-03"),
       repo("4", "lab", null, "2026-01-04"),
+      { ...repo("5", "local", null, "2026-01-05"), kind: "folder" }, // folders aren't repositories
     ]);
     expect(groups.map((g) => [g.name, g.instances.map((i) => i.id)])).toEqual([
       ["app", ["1", "2"]],

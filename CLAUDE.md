@@ -20,8 +20,9 @@ computer at one path), **Folder** (a non-git directory in a project), **Location
 planned), **Work item** (a bug/feature request from a tracker) and **Artifact** (a detected file of a known kind,
 e.g. a schematic, with open/preview links). Built: the vocabulary in the UI ("Computers") and repositories, which
 are derived (not stored) by grouping a project's instances on their normalized git remote (`groupRepositories`,
-`compareInstances` in contracts). Folders, trackers, work items, artifacts, sessions across several locations and
-diff-tool compare are planned (roadmap 10-15); don't build them unless asked. Decided: projAI
+`compareInstances` in contracts), and folders: a `Repo` with `kind: "folder"` (no git status; sessions, actions and
+@-mentions work the same). Trackers, work items, artifacts, sessions across several locations and diff-tool compare
+are planned (roadmap 11-15); don't build them unless asked. Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
 instances and sessions can (optionally) be associated with their work items.
 
