@@ -53,7 +53,6 @@ Open questions (decide before building the stage that needs them):
 - Is a repository identified only by its git remote, and is a repository with no remote its own repository?
 - Can a session ever span several locations (e.g. frontend on one computer, backend on another)? Today it runs
   in exactly one.
-- Can agents run sessions in folders, or are folders only for browsing and opening?
 - Do trackers attach to the project, to a repository (GitHub issues belong to one), or either?
 - Are files changed only through agent sessions, or also through a file browser/editor in projAI?
 
@@ -263,7 +262,14 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
 9. **Repositories and their instances.** Group instances by git remote under one repository; show each
    instance's status side by side and how instances compare with each other (e.g. "the laptop is 3 commits behind
    the server"). A migration groups existing repos by remote.
-10. **Folders.** Add non-git directories to a project, with open in shell / VS Code (and sessions, if decided).
+10. **Folders.** Add non-git directories to a project, with open in shell / VS Code, and sessions: a session can
+    run in a folder just as in a repository instance (decided). The agent starts in the folder on its computer and
+    everything that doesn't depend on git works the same: streaming, permissions, models and modes, images,
+    @-mentions (from a folder walk instead of `git ls-files`, which hostd already falls back to), Claude rewind
+    (Claude Code's own file checkpoints don't need git), and opening Claude Code conversations had in that folder in
+    the terminal. What differs: no git status or sync dot on the folder, and no branch or worktree per session
+    (stage 5); diffs come from the agent's edits, not from git. The New session dialog offers folders next to
+    repository instances, and session rows show the folder in place of the repository.
 11. **Trackers (read-only).** Link a project to GitHub (issues of a repository, through the GitHub API or `gh`) and
     Plan.io (Redmine-based: its REST API with a per-user API key, kept on the hub, never sent to the UI). Show each
     project's open bugs and feature requests as work items, with filters and links back.
