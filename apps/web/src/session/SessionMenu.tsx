@@ -1,0 +1,76 @@
+import { Menu } from "@base-ui/react/menu";
+import type { Session } from "@projai/contracts";
+import { CircleCheck, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { call } from "../hub.ts";
+import { attempt, cx, FormDialog, Input } from "../ui.tsx";
+
+export const pinSession = (s: Session, pinned: boolean) => attempt(() => call("sessions.setPinned", { sessionId: s.id, pinned }));
+export const completeSession = (s: Session, completed: boolean) => attempt(() => call("sessions.setCompleted", { sessionId: s.id, completed }));
+
+/** Rename, pin and complete: the same menu on every session row and in the session's header. */
+export function SessionMenu({ session, className }: { session: Session; className?: string }) {
+  const [renaming, setRenaming] = useState(false);
+  const item = "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised [&_svg]:size-3.5 [&_svg]:text-muted";
+  return (
+    <>
+      <Menu.Root>
+        <Menu.Trigger
+          aria-label="Session options"
+          title="Session options"
+          // Rows are links: keep the click here.
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          className={cx(
+            "inline-flex size-6 shrink-0 items-center justify-center rounded text-muted hover:bg-line hover:text-fg data-[popup-open]:bg-line data-[popup-open]:text-fg [&_svg]:size-3.5",
+            className,
+          )}
+        >
+          <MoreHorizontal />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner align="end" sideOffset={4} className="no-drag z-50">
+            <Menu.Popup className="no-drag w-[200px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
+              <Menu.Item className={item} onClick={() => setRenaming(true)}>
+                <Pencil /> Rename…
+              </Menu.Item>
+              {!session.completedAt && (
+                <Menu.Item className={item} onClick={() => void pinSession(session, !session.pinnedAt)}>
+                  {session.pinnedAt ? <PinOff /> : <Pin />} {session.pinnedAt ? "Unpin" : "Pin to top"}
+                </Menu.Item>
+              )}
+              <Menu.Item className={item} onClick={() => void completeSession(session, !session.completedAt)}>
+                {session.completedAt ? <RotateCcw /> : <CircleCheck />} {session.completedAt ? "Reopen" : "Mark complete"}
+              </Menu.Item>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+      <RenameSessionDialog session={session} open={renaming} onOpenChange={setRenaming} />
+    </>
+  );
+}
+
+export function RenameSessionDialog({ session, open, onOpenChange }: { session: Session; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const [title, setTitle] = useState(session.title);
+  useEffect(() => {
+    if (open) setTitle(session.title);
+  }, [open, session.title]);
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Rename session"
+      description="Your name stays: it won't be replaced by the first message or the agent's suggestions."
+      submitLabel="Rename"
+      onSubmit={async () => {
+        if (!title.trim()) throw new Error("Give the session a name.");
+        if (title.trim() !== session.title) await call("sessions.rename", { sessionId: session.id, title: title.trim() });
+      }}
+    >
+      <Input autoFocus value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} onFocus={(e) => e.currentTarget.select()} />
+    </FormDialog>
+  );
+}

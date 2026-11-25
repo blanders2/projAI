@@ -116,6 +116,12 @@
   keeps its own session total across restarts), and `rate_limit_event` mapped to a `rate_limit_update`
   (ok / warning / limited, window, utilization, reset time). ACP agents: their `usage_update` (used, size, running
   cost). Costs are shown as API-equivalent ("≈"); subscription plans aren't charged per token.
+- **Organizing sessions.** A session belongs to one project (through its repo), and every list shows a project's
+  sessions only. `groupSessions` (contracts) orders them: pinned first in the order they were pinned (`pinnedAt`),
+  then open ones newest first, then completed ones (`completedAt`) in a collapsed "Completed" group. Renaming sets
+  `renamed`, after which neither the first message nor the agent's `session_info_update` changes the title.
+  Completing a session ends its idle agent (it stays resumable) and unpins it, and is refused mid-turn. Sending a
+  message reopens it. `pinnedAt` is per session, so a later global pinned section can reuse it.
 - **Typing ahead.** Sending while the agent is busy queues the message on the session (`queue`, persisted). After
   a turn that ends normally the hub sends the next one; a stopped or failed turn (or an agent exit) pauses the
   queue (`queuePaused`) so nothing runs unexpectedly. Each queued message can be removed or sent now, and sending

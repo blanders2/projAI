@@ -77,6 +77,9 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["sessions", "queue", "TEXT NOT NULL DEFAULT '[]'"],
   ["sessions", "queue_paused", "INTEGER NOT NULL DEFAULT 0"],
   ["sessions", "accepts_images", "INTEGER NOT NULL DEFAULT 0"],
+  ["sessions", "renamed", "INTEGER NOT NULL DEFAULT 0"],
+  ["sessions", "pinned_at", "TEXT"],
+  ["sessions", "completed_at", "TEXT"],
 ];
 
 type Row = Record<string, unknown>;
@@ -115,12 +118,15 @@ const toSession = (r: Row): Session => ({
   usage: r.usage ? (JSON.parse(String(r.usage)) as Session["usage"]) : null,
   queue: r.queue ? (JSON.parse(String(r.queue)) as Session["queue"]) : [],
   queuePaused: Number(r.queue_paused) === 1,
+  renamed: Number(r.renamed) === 1,
+  pinnedAt: s(r.pinned_at),
+  completedAt: s(r.completed_at),
   createdAt: String(r.created_at),
   updatedAt: String(r.updated_at),
 });
 
 export type SessionPatch = Partial<
-  Pick<Session, "title" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "acceptsImages" | "error" | "controls" | "usage" | "queue" | "queuePaused">
+  Pick<Session, "title" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "acceptsImages" | "error" | "controls" | "usage" | "queue" | "queuePaused" | "renamed" | "pinnedAt" | "completedAt">
 >;
 
 const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
@@ -135,6 +141,9 @@ const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
   usage: "usage",
   queue: "queue",
   queuePaused: "queue_paused",
+  renamed: "renamed",
+  pinnedAt: "pinned_at",
+  completedAt: "completed_at",
 };
 
 export class Store {

@@ -276,6 +276,14 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       sessions.rename(sessionId, title);
       return { ok: true as const };
     },
+    "sessions.setPinned": ({ sessionId, pinned }) => {
+      sessions.setPinned(sessionId, pinned);
+      return { ok: true as const };
+    },
+    "sessions.setCompleted": async ({ sessionId, completed }) => {
+      await sessions.setCompleted(sessionId, completed);
+      return { ok: true as const };
+    },
     "sessions.transcript": ({ sessionId }) => ({ events: sessions.transcript(sessionId) }),
     "actions.openInEditor": async ({ repoId }) => {
       const { repo, host } = repoAndHost(repoId);

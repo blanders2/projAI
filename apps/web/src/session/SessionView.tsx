@@ -1,6 +1,6 @@
 import { activeMention, IMAGE_TYPES, mentionText, reduceTranscript, type Attachment } from "@projai/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowUp, ImageIcon, ListPlus, Loader2, Paperclip, Send, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, CircleCheck, ImageIcon, Pin, ListPlus, Loader2, Paperclip, Send, Square, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { attachmentUrl, call, useHub, useTranscript } from "../hub.ts";
 import { clearSessionNotifications } from "../notifications.ts";
@@ -12,6 +12,7 @@ import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
 import type { QueuedMessage, SessionControls, SessionUsage } from "@projai/contracts";
 import { ControlsBar, cycleModes, setMode } from "./ControlsBar.tsx";
 import { RewindDialog } from "./RewindDialog.tsx";
+import { RenameSessionDialog, SessionMenu } from "./SessionMenu.tsx";
 import { isImageFile, uploadImage } from "./images.ts";
 import { TranscriptView, type Rewound } from "./Transcript.tsx";
 
@@ -47,6 +48,7 @@ export function SessionView() {
   }, [transcript]);
 
   const [rewindOpen, setRewindOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   if (!snapshot) return null;
   if (!session) return <div className="p-6 text-muted">Session not found.</div>;
 
@@ -68,15 +70,30 @@ export function SessionView() {
       <header className="titlebar titlebar-trailing flex h-11 shrink-0 items-center gap-2.5 border-b border-line px-5">
         <MenuButton />
         <AgentBadge agent={session.agent} />
-        <h1 className="min-w-0 truncate text-[14px] font-semibold" title={session.title}>
+        <h1
+          className="min-w-0 truncate text-[14px] font-semibold"
+          title={`${session.title} (double-click to rename)`}
+          onDoubleClick={() => setRenaming(true)}
+        >
           {session.title}
         </h1>
+        {session.pinnedAt && <Pin aria-label="Pinned" className="size-3 shrink-0 text-faint" />}
         <span className="hidden sm:inline-flex">
-          <SessionStatusPill status={session.status} />
+          {session.completedAt ? (
+            <span
+              className="inline-flex h-5 items-center gap-1 rounded-full bg-raised px-2 text-[11px] font-medium text-muted"
+              title="Marked complete. Sending a message reopens it."
+            >
+              <CircleCheck className="size-3" /> Completed
+            </span>
+          ) : (
+            <SessionStatusPill status={session.status} />
+          )}
         </span>
         <span className="ml-auto hidden truncate text-[11.5px] text-faint md:block">
           {repo?.name} · {hostLabel(host)}
         </span>
+        <SessionMenu session={session} className="ml-auto md:ml-0" />
         {stoppable && (
           <Button variant="ghost" title="End the agent process (the transcript is kept)" onClick={() => void attempt(() => call("sessions.stop", { sessionId }))}>
             End
@@ -93,6 +110,7 @@ export function SessionView() {
         >
           <Trash2 className="size-3.5" />
         </Button>
+        <RenameSessionDialog session={session} open={renaming} onOpenChange={setRenaming} />
       </header>
 
       <AgentWorkbench scope={{ project, repo, session }}>

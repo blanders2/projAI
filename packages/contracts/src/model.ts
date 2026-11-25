@@ -205,6 +205,12 @@ export const Session = z.object({
   queue: z.array(QueuedMessage),
   /** The queue stopped auto-sending (after you stopped a turn or it failed); send or clear it yourself. */
   queuePaused: z.boolean(),
+  /** You named it: automatic titles (first message, the agent's suggestion) no longer replace it. */
+  renamed: z.boolean(),
+  /** Pinned to the top of its project's session list; pinned sessions keep the order they were pinned in. */
+  pinnedAt: z.string().nullable(),
+  /** Marked complete: listed under "Completed". Sending a message reopens it. */
+  completedAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

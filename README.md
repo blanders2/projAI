@@ -13,7 +13,9 @@ agent works: messages queue and go out when the current turn ends. Paste, drop o
 mention files from the repo. With Claude selected, the New session dialog also lists the Claude Code conversations
 you had in that folder (e.g. in the terminal) so you can continue them in projAI. Subagents show their steps and
 progress inside their tool card, background commands show when they finish, and compactions are noted. There is
-an effort (thinking level) picker where the model or agent offers one, and an MCP panel for Claude sessions. Hosts, projects, repositories with live git status, open in VS Code / shell, desktop app,
+an effort (thinking level) picker where the model or agent offers one, and an MCP panel for Claude sessions.
+Each project's sessions can be renamed, pinned to the top, and marked complete (the ⋯ menu on a session, or
+double-click its title to rename). Hosts, projects, repositories with live git status, open in VS Code / shell, desktop app,
 agent sessions (streaming chat, tool calls with diffs, permission prompts, cancel, resume), and use from your phone
 over Tailscale with an optional background service. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#roadmap). UI plugins go in [plugins/](plugins/README.md) (slots exist,

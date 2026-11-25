@@ -131,7 +131,14 @@ export const HubMethods = {
   /** Ends the agent process. The transcript is kept; the session can be resumed if the agent supports it. */
   "sessions.stop": { params: z.object({ sessionId: z.string() }), result: Ok },
   "sessions.remove": { params: z.object({ sessionId: z.string() }), result: Ok },
-  "sessions.rename": { params: z.object({ sessionId: z.string(), title: z.string().min(1) }), result: Ok },
+  "sessions.rename": { params: z.object({ sessionId: z.string(), title: z.string().trim().min(1).max(200) }), result: Ok },
+  /** Pins the session to the top of its project's list (or unpins it). */
+  "sessions.setPinned": { params: z.object({ sessionId: z.string(), pinned: z.boolean() }), result: Ok },
+  /**
+   * Marks the session complete (or reopens it). Completing ends its agent process if it's idle (the session stays
+   * resumable) and unpins it; it is refused while the agent is working.
+   */
+  "sessions.setCompleted": { params: z.object({ sessionId: z.string(), completed: z.boolean() }), result: Ok },
   /** Switch model / mode. Applied now if the agent runs, and remembered for when it resumes. */
   "sessions.setModel": { params: z.object({ sessionId: z.string(), model: z.string() }), result: Ok },
   "sessions.setMode": { params: z.object({ sessionId: z.string(), mode: z.string() }), result: Ok },

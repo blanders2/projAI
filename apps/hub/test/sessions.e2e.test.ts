@@ -253,6 +253,43 @@ describe("agent sessions", () => {
     await client.call("sessions.remove", { sessionId: s.id });
   });
 
+  it("renames, pins and completes sessions; a message reopens a completed one", async () => {
+    const a = await client.call("sessions.create", { repoId, agent: "gemini" });
+    const b = await client.call("sessions.create", { repoId, agent: "gemini" });
+    expect(a).toMatchObject({ renamed: false, pinnedAt: null, completedAt: null, projectId: snap!.projects[0]!.id });
+
+    // A name you give sticks: the first message no longer titles the session.
+    await client.call("sessions.rename", { sessionId: a.id, title: "  Fix the login bug  " });
+    await client.call("sessions.prompt", { sessionId: a.id, text: "hello there" });
+    await waitTurns(a.id, 1);
+    expect(session(a.id)).toMatchObject({ title: "Fix the login bug", renamed: true });
+    await expect(client.call("sessions.rename", { sessionId: a.id, title: "   " })).rejects.toThrow();
+
+    await client.call("sessions.setPinned", { sessionId: b.id, pinned: true });
+    await client.call("sessions.setPinned", { sessionId: a.id, pinned: true });
+    await until("pinned", () => session(a.id)?.pinnedAt && session(b.id)?.pinnedAt);
+    expect(session(b.id)!.pinnedAt! < session(a.id)!.pinnedAt!).toBe(true);
+
+    // Completing ends the idle agent and unpins; the session can still be resumed.
+    await client.call("sessions.setCompleted", { sessionId: a.id, completed: true });
+    await until("completed", () => session(a.id)?.completedAt);
+    expect(session(a.id)).toMatchObject({ status: "stopped", pinnedAt: null });
+    await expect(client.call("sessions.setPinned", { sessionId: a.id, pinned: true })).rejects.toThrow(/Reopen/);
+
+    // Writing to it picks it back up.
+    await client.call("sessions.prompt", { sessionId: a.id, text: "one more thing" });
+    await waitTurns(a.id, 2);
+    expect(session(a.id)).toMatchObject({ completedAt: null, status: "idle" });
+
+    // Not while the agent is working.
+    await client.call("sessions.prompt", { sessionId: b.id, text: "wait" });
+    await waitStatus(b.id, "running");
+    await expect(client.call("sessions.setCompleted", { sessionId: b.id, completed: true })).rejects.toThrow(/still working/);
+    await client.call("sessions.cancel", { sessionId: b.id });
+    await waitTurns(b.id, 1);
+    for (const id of [a.id, b.id]) await client.call("sessions.remove", { sessionId: id });
+  });
+
   it("keeps subagent steps, task progress and compaction in the transcript", async () => {
     const s = await client.call("sessions.create", { repoId, agent: "gemini" });
     await client.call("sessions.prompt", { sessionId: s.id, text: "subagent" });

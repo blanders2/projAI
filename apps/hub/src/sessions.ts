@@ -177,9 +177,11 @@ export class SessionManager {
       if (session.status !== "idle") throw new Error(session.error ?? "Could not resume the session");
     }
 
-    if (this.store.listEvents(sessionId).every((e) => e.event.kind !== "user")) {
+    if (!session.renamed && this.store.listEvents(sessionId).every((e) => e.event.kind !== "user")) {
       this.update(sessionId, { title: titleFrom(text) });
     }
+    // Writing to a completed session picks it back up.
+    if (session.completedAt) this.update(sessionId, { completedAt: null });
     // The message id lets Claude sessions rewind to just before this message later.
     const messageId = randomUUID();
     this.record(sessionId, { kind: "user", text, messageId, ...(attachments.length ? { attachments } : {}) });
@@ -333,7 +335,29 @@ export class SessionManager {
 
   rename(sessionId: string, title: string) {
     this.require(sessionId);
-    this.update(sessionId, { title: title.trim() });
+    this.update(sessionId, { title: title.trim(), renamed: true });
+  }
+
+  setPinned(sessionId: string, pinned: boolean) {
+    const s = this.require(sessionId);
+    if (pinned && s.completedAt) throw new Error("Reopen this session before pinning it");
+    if (pinned === (s.pinnedAt !== null)) return;
+    this.update(sessionId, { pinnedAt: pinned ? new Date().toISOString() : null });
+  }
+
+  /** Complete: done with it. Its idle agent is ended (it stays resumable) and it leaves the pinned list. */
+  async setCompleted(sessionId: string, completed: boolean) {
+    const s = this.require(sessionId);
+    if (!completed) {
+      if (s.completedAt) this.update(sessionId, { completedAt: null });
+      return;
+    }
+    if (s.completedAt) return;
+    if (s.status === "running" || s.status === "awaiting-approval" || s.status === "starting") {
+      throw new Error("The agent is still working. Wait for it to finish, or stop it, before marking the session complete.");
+    }
+    if (this.live.has(sessionId)) await this.stop(sessionId);
+    this.update(sessionId, { completedAt: new Date().toISOString(), pinnedAt: null });
   }
 
   transcript(sessionId: string): StoredEvent[] {
@@ -356,7 +380,12 @@ export class SessionManager {
       if (!p.success || p.data.replay) return;
       if ((this.live.get(p.data.key) ?? this.starting.get(p.data.key)) !== hostId) return;
       const { key, update } = p.data;
-      if (update.sessionUpdate === "session_info_update" && typeof update.title === "string" && update.title.trim()) {
+      if (
+        update.sessionUpdate === "session_info_update" &&
+        typeof update.title === "string" &&
+        update.title.trim() &&
+        !this.store.getSession(key)?.renamed
+      ) {
         this.update(key, { title: update.title.trim() });
       }
       // Context / cost / rate limits go on the session, not in the transcript.

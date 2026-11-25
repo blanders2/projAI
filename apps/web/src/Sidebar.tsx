@@ -1,11 +1,12 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { ChevronRight, FolderGit2, Plus, Server, Smartphone } from "lucide-react";
+import { ChevronRight, FolderGit2, Pin, Plus, Server, Smartphone } from "lucide-react";
 import { useState } from "react";
-import type { Project, Snapshot } from "@projai/contracts";
+import { groupSessions, type Project, type Session, type Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
 import { NotificationsControl } from "./NotificationsControl.tsx";
 import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
+import { SessionMenu } from "./session/SessionMenu.tsx";
 import { SidebarPluginSections } from "./plugins.tsx";
 import { useHub } from "./hub.ts";
 import { RepoActions, repoSync, SyncCounts, SyncDot } from "./repo.tsx";
@@ -84,8 +85,11 @@ function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snaps
   const [newSession, setNewSession] = useState(false);
   const params = useParams({ strict: false });
   const repos = snapshot.repos.filter((r) => r.projectId === project.id);
-  const sessions = snapshot.sessions.filter((s) => s.projectId === project.id);
+  // Sessions belong to their project: each list only ever shows that project's sessions.
+  const { pinned, open: openSessions, completed } = groupSessions(snapshot.sessions.filter((s) => s.projectId === project.id));
+  const [showCompleted, setShowCompleted] = useState(false);
   const active = params.projectId === project.id;
+  const row = (s: Session) => <SessionRow key={s.id} session={s} repoName={snapshot.repos.find((r) => r.id === s.repoId)?.name ?? ""} />;
 
   return (
     <div className="mt-1">
@@ -144,22 +148,47 @@ function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snaps
             );
           })}
 
-          {sessions.length > 0 && <div className="mx-2 my-1 border-t border-line" />}
-          {sessions.map((s) => (
-            <Link
-              key={s.id}
-              to="/sessions/$sessionId"
-              params={{ sessionId: s.id }}
-              title={`${s.title} — ${snapshot.repos.find((r) => r.id === s.repoId)?.name ?? ""}`}
-              className="flex h-7 items-center gap-2 rounded-md px-2 text-[12.5px] text-muted hover:bg-raised hover:text-fg [&.active]:bg-raised [&.active]:text-fg"
+          {pinned.length + openSessions.length + completed.length > 0 && <div className="mx-2 my-1 border-t border-line" />}
+          {pinned.map(row)}
+          {openSessions.map(row)}
+          {completed.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowCompleted(!showCompleted)}
+              className="flex h-7 w-full items-center gap-1 rounded-md px-2 text-[11.5px] text-faint hover:bg-raised hover:text-muted"
             >
-              <AgentBadge agent={s.agent} />
-              <span className="min-w-0 flex-1 truncate">{s.title}</span>
-              <SessionStatusIcon status={s.status} />
-            </Link>
-          ))}
+              <ChevronRight className={cx("size-3 transition-transform", showCompleted && "rotate-90")} />
+              Completed · {completed.length}
+            </button>
+          )}
+          {showCompleted && completed.map(row)}
         </div>
       )}
+    </div>
+  );
+}
+
+function SessionRow({ session: s, repoName }: { session: Session; repoName: string }) {
+  return (
+    <div className="group/session relative">
+      <Link
+        to="/sessions/$sessionId"
+        params={{ sessionId: s.id }}
+        title={`${s.title} — ${repoName}`}
+        className={cx(
+          "flex h-7 items-center gap-2 rounded-md pr-1.5 pl-2 text-[12.5px] hover:bg-raised hover:text-fg [&.active]:bg-raised [&.active]:text-fg",
+          s.completedAt ? "text-faint" : "text-muted",
+        )}
+      >
+        <AgentBadge agent={s.agent} className={s.completedAt ? "opacity-60" : undefined} />
+        <span className={cx("min-w-0 flex-1 truncate", s.completedAt && "line-through decoration-faint/60")}>{s.title}</span>
+        {s.pinnedAt && <Pin aria-label="Pinned" className="size-3 shrink-0 text-faint group-hover/session:invisible" />}
+        <span className="flex w-6 shrink-0 justify-center group-hover/session:invisible">
+          <SessionStatusIcon status={s.status} />
+        </span>
+      </Link>
+      {/* Outside the link, so the menu and its rename dialog don't navigate. */}
+      <SessionMenu session={s} className="invisible absolute top-0.5 right-1 group-hover/session:visible data-[popup-open]:visible" />
     </div>
   );
 }

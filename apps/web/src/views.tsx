@@ -1,11 +1,13 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { Bot, FolderGit2, Plus, RotateCw, Trash2 } from "lucide-react";
+import { groupSessions, type Session } from "@projai/contracts";
+import { Bot, ChevronRight, FolderGit2, Pin, Plus, RotateCw, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AddHostDialog, AddRepoDialog } from "./dialogs.tsx";
 import { call, useHub } from "./hub.ts";
 import { AgentWorkbench } from "./plugins.tsx";
 import { AgentBadge, SessionStatusPill } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
+import { SessionMenu } from "./session/SessionMenu.tsx";
 import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "./repo.tsx";
 import { attempt, Button, cx, IconButton, MenuButton } from "./ui.tsx";
 
@@ -57,6 +59,25 @@ export function ProjectView() {
 
   const repos = snapshot.repos.filter((r) => r.projectId === projectId);
   const sessions = snapshot.sessions.filter((s) => s.projectId === projectId);
+  const grouped = groupSessions(sessions);
+  const sessionRow = (s: Session) => (
+    <div key={s.id} className="group/session flex items-center border-b border-line bg-panel last:border-b-0 hover:bg-raised">
+      <Link to="/sessions/$sessionId" params={{ sessionId: s.id }} className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pl-3">
+        <AgentBadge agent={s.agent} className={s.completedAt ? "opacity-60" : undefined} />
+        <span className={cx("min-w-0 flex-1 truncate font-medium", s.completedAt && "text-muted")}>{s.title}</span>
+        {s.pinnedAt && <Pin aria-label="Pinned" className="size-3 shrink-0 text-faint" />}
+        <span className="hidden truncate text-[11.5px] text-faint sm:block">
+          {repos.find((r) => r.id === s.repoId)?.name} · {timeAgo(s.completedAt ?? s.updatedAt)}
+        </span>
+        {s.completedAt ? (
+          <span className="inline-flex h-5 items-center rounded-full bg-raised px-2 text-[11px] font-medium text-muted">Completed</span>
+        ) : (
+          <SessionStatusPill status={s.status} />
+        )}
+      </Link>
+      <SessionMenu session={s} className="mx-2" />
+    </div>
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -144,7 +165,7 @@ export function ProjectView() {
         </Section>
 
         <Section
-          title={`Sessions · ${sessions.length}`}
+          title={`Sessions · ${grouped.pinned.length + grouped.open.length}`}
           action={
             <Button disabled={repos.length === 0} onClick={() => setNewSession(true)}>
               <Plus className="size-3.5" /> New session
@@ -159,22 +180,22 @@ export function ProjectView() {
                 : "Start an agent session in one of this project's repositories."}
             </Empty>
           ) : (
-            <div className="overflow-hidden rounded-lg border border-line">
-              {sessions.map((s) => (
-                <Link
-                  key={s.id}
-                  to="/sessions/$sessionId"
-                  params={{ sessionId: s.id }}
-                  className="flex items-center gap-3 border-b border-line bg-panel px-3 py-2.5 last:border-b-0 hover:bg-raised"
-                >
-                  <AgentBadge agent={s.agent} />
-                  <span className="min-w-0 flex-1 truncate font-medium">{s.title}</span>
-                  <span className="hidden truncate text-[11.5px] text-faint sm:block">
-                    {repos.find((r) => r.id === s.repoId)?.name} · {timeAgo(s.updatedAt)}
-                  </span>
-                  <SessionStatusPill status={s.status} />
-                </Link>
-              ))}
+            <div className="flex flex-col gap-3">
+              {grouped.pinned.length + grouped.open.length > 0 && (
+                <div className="overflow-hidden rounded-lg border border-line">
+                  {grouped.pinned.map(sessionRow)}
+                  {grouped.open.map(sessionRow)}
+                </div>
+              )}
+              {grouped.completed.length > 0 && (
+                <details className="group/completed">
+                  <summary className="flex cursor-default list-none items-center gap-1 text-[12px] text-faint hover:text-muted">
+                    <ChevronRight className="size-3 transition-transform group-open/completed:rotate-90" />
+                    Completed · {grouped.completed.length}
+                  </summary>
+                  <div className="mt-2 overflow-hidden rounded-lg border border-line">{grouped.completed.map(sessionRow)}</div>
+                </details>
+              )}
             </div>
           )}
         </Section>
