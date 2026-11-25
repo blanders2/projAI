@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ProjectTracker, TrackerAccount, WorkItem, WorkItemLink } from "./trackers.ts";
 
 /** A machine that repositories live on. "local" is the machine running the hub. */
 export const HostKind = z.enum(["local", "ssh"]);
@@ -33,6 +34,11 @@ export type HostState = z.infer<typeof HostState>;
 export const Project = z.object({
   id: z.string(),
   name: z.string(),
+  /**
+   * Tracker projects: the attached tracker whose name this project follows (it can't be renamed in projAI).
+   * Null for custom projects, which you name yourself.
+   */
+  nameTrackerId: z.string().nullable(),
   createdAt: z.string(),
 });
 export type Project = z.infer<typeof Project>;
@@ -363,6 +369,12 @@ export const Snapshot = z.object({
   repoStatuses: z.array(RepoStatus),
   sessions: z.array(Session),
   settings: HubSettings,
+  /** Connected tracker accounts (no secrets), trackers attached to projects, the projects' own work items, and
+   * associations of sessions and instances with work items. Tracker items themselves are listed on demand. */
+  trackerAccounts: z.array(TrackerAccount),
+  projectTrackers: z.array(ProjectTracker),
+  localWorkItems: z.array(WorkItem),
+  workItemLinks: z.array(WorkItemLink),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 

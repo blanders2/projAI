@@ -9,7 +9,8 @@ import { hostLabel } from "../repo.tsx";
 import { attempt, Button, cx, MenuButton, toast } from "../ui.tsx";
 import { create } from "zustand";
 import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
-import type { QueuedMessage, SessionControls, SessionUsage } from "@projai/contracts";
+import type { QueuedMessage, Session, SessionControls, SessionUsage } from "@projai/contracts";
+import { LinkChips, useSessionLinks } from "../trackers.tsx";
 import { ControlsBar, cycleModes, setMode } from "./ControlsBar.tsx";
 import { RewindDialog } from "./RewindDialog.tsx";
 import { RenameSessionDialog, SessionMenu } from "./SessionMenu.tsx";
@@ -113,6 +114,7 @@ export function SessionView() {
         <RenameSessionDialog session={session} open={renaming} onOpenChange={setRenaming} />
       </header>
 
+      <SessionItemsBar session={session} />
       <AgentWorkbench scope={{ project, repo, session }}>
         <div className="flex h-full flex-col">
           <div
@@ -159,6 +161,19 @@ export function SessionView() {
           <RewindDialog open={rewindOpen} onOpenChange={setRewindOpen} sessionId={sessionId} messages={rewindable} onRewound={onRewound} />
         </div>
       </AgentWorkbench>
+    </div>
+  );
+}
+
+/** The work items this session is associated with (main one starred), under the header. */
+function SessionItemsBar({ session }: { session: Session }) {
+  const links = useSessionLinks(session.id);
+  const snapshot = useHub((s) => s.snapshot);
+  if (!links.length || !snapshot) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-line px-5 pb-1.5 pt-1">
+      <span className="text-[11px] text-faint">Work items</span>
+      <LinkChips links={links} snapshot={snapshot} show="items" />
     </div>
   );
 }

@@ -58,6 +58,54 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   auth        TEXT NOT NULL,
   created_at  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tracker_accounts (
+  id          TEXT PRIMARY KEY,
+  kind        TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  base_url    TEXT NOT NULL,
+  login       TEXT,
+  secret      TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_trackers (
+  id           TEXT PRIMARY KEY,
+  project_id   TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  account_id   TEXT NOT NULL REFERENCES tracker_accounts(id) ON DELETE CASCADE,
+  kind         TEXT NOT NULL,
+  ref          TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  parent_name  TEXT,
+  identifier   TEXT NOT NULL,
+  url          TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  UNIQUE (project_id, account_id, kind, ref)
+);
+CREATE TABLE IF NOT EXISTS work_items (
+  id           TEXT PRIMARY KEY,
+  project_id   TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title        TEXT NOT NULL,
+  description  TEXT,
+  kind         TEXT NOT NULL,
+  open         INTEGER NOT NULL DEFAULT 1,
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS work_item_links (
+  id              TEXT PRIMARY KEY,
+  project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  item_key        TEXT NOT NULL,
+  item_ref        TEXT NOT NULL,
+  item_title      TEXT NOT NULL,
+  item_status     TEXT NOT NULL,
+  item_open       INTEGER NOT NULL,
+  item_url        TEXT,
+  session_id      TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+  repo_id         TEXT REFERENCES repos(id) ON DELETE CASCADE,
+  main            INTEGER NOT NULL DEFAULT 0,
+  note            TEXT,
+  branch_at_link  TEXT,
+  created_at      TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS session_events (
   session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   seq         INTEGER NOT NULL,
@@ -83,6 +131,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["sessions", "completed_at", "TEXT"],
   ["repos", "remote_url", "TEXT"],
   ["repos", "kind", "TEXT NOT NULL DEFAULT 'git'"],
+  ["projects", "name_tracker_id", "TEXT"],
 ];
 
 type Row = Record<string, unknown>;
@@ -96,7 +145,12 @@ const toHost = (r: Row): Host => ({
   platform: s(r.platform) as Platform | null,
   createdAt: String(r.created_at),
 });
-const toProject = (r: Row): Project => ({ id: String(r.id), name: String(r.name), createdAt: String(r.created_at) });
+const toProject = (r: Row): Project => ({
+  id: String(r.id),
+  name: String(r.name),
+  nameTrackerId: s(r.name_tracker_id),
+  createdAt: String(r.created_at),
+});
 const toRepo = (r: Row): Repo => ({
   id: String(r.id),
   projectId: String(r.project_id),
@@ -157,6 +211,14 @@ export class Store {
   constructor(dbPath: string) {
     if (dbPath !== ":memory:") fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
+    // The database holds tracker credentials: readable by you only (best effort; no-op on Windows).
+    if (dbPath !== ":memory:") {
+      try {
+        fs.chmodSync(dbPath, 0o600);
+      } catch {
+        /* ignore */
+      }
+    }
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
     this.migrate();
@@ -219,7 +281,7 @@ export class Store {
     return (this.db.prepare("SELECT * FROM projects ORDER BY created_at").all() as Row[]).map(toProject);
   }
   createProject(name: string): Project {
-    const p: Project = { id: randomUUID(), name, createdAt: new Date().toISOString() };
+    const p: Project = { id: randomUUID(), name, nameTrackerId: null, createdAt: new Date().toISOString() };
     this.db.prepare("INSERT INTO projects (id, name, created_at) VALUES (?, ?, ?)").run(p.id, p.name, p.createdAt);
     return p;
   }
@@ -227,6 +289,19 @@ export class Store {
     const res = this.db.prepare("UPDATE projects SET name = ? WHERE id = ?").run(name, id);
     if (res.changes === 0) throw new Error("No such project");
     return toProject(this.db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as Row);
+  }
+  /** Tracker projects follow the name of the tracker they were named after (null: a custom project). */
+  setProjectNameTracker(id: string, trackerId: string | null, name?: string) {
+    if (name !== undefined) this.db.prepare("UPDATE projects SET name = ?, name_tracker_id = ? WHERE id = ?").run(name, trackerId, id);
+    else this.db.prepare("UPDATE projects SET name_tracker_id = ? WHERE id = ?").run(trackerId, id);
+  }
+  getProject(id: string): Project | undefined {
+    const r = this.db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as Row | undefined;
+    return r ? toProject(r) : undefined;
+  }
+  /** The underlying database, for stores of other features (trackers) that keep their own tables here. */
+  get database(): DatabaseSync {
+    return this.db;
   }
   removeProject(id: string) {
     this.db.prepare("DELETE FROM projects WHERE id = ?").run(id);

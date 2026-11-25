@@ -1,35 +1,74 @@
-import type { Host } from "@projai/contracts";
-import { useState } from "react";
+import type { Host, TrackerAccount, TrackerSource } from "@projai/contracts";
+import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { FolderPicker } from "./FolderPicker.tsx";
 import { call, useHub } from "./hub.ts";
 import { hostLabel } from "./repo.tsx";
-import { Field, FormDialog, Input } from "./ui.tsx";
+import { SourcePicker } from "./trackers.tsx";
+import { cx, Field, FormDialog, Input } from "./ui.tsx";
 
 /** Stable empty list: a new [] on every render would make the hub store re-render forever. */
 const NO_HOSTS: Host[] = [];
+const NO_ACCOUNTS: TrackerAccount[] = [];
 
+/**
+ * A custom project (you name it), or a tracker project: created from a GitHub repository / Projects board or a
+ * Plan.io project, named after it and following its renames.
+ */
 export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const [name, setName] = useState("");
+  const [mode, setMode] = useState<"custom" | "tracker">("custom");
+  const accounts = useHub((s) => s.snapshot?.trackerAccounts ?? NO_ACCOUNTS);
+  const [accountId, setAccountId] = useState("");
+  const [source, setSource] = useState<TrackerSource | null>(null);
   const navigate = useNavigate();
+  useEffect(() => {
+    if (open) setAccountId((a) => a || accounts[0]?.id || "");
+  }, [open, accounts.length]);
   return (
     <FormDialog
       open={open}
       onOpenChange={(o) => {
-        if (!o) setName("");
+        if (!o) {
+          setName("");
+          setSource(null);
+        }
         onOpenChange(o);
       }}
+      wide={mode === "tracker"}
       title="New project"
-      description="A project groups repository instances on any of your computers, and the agent sessions that work in them."
+      description="A project groups repository instances and folders on any of your computers, and the agent sessions that work in them."
       submitLabel="Create project"
       onSubmit={async () => {
-        const p = await call("projects.create", { name });
+        if (mode === "tracker" && !source) throw new Error("Pick a repository, board or project.");
+        const p = mode === "custom" ? await call("projects.create", { name }) : await call("projects.createFromTracker", { accountId, source: source! });
         await navigate({ to: "/projects/$projectId", params: { projectId: p.id } });
       }}
     >
-      <Field label="Name">
-        <Input autoFocus required value={name} onChange={(e) => setName(e.target.value)} placeholder="projAI" />
-      </Field>
+      <div className="flex gap-2">
+        {(["custom", "tracker"] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => setMode(m)}
+            className={cx("rounded-md border px-3 py-1.5 text-[12.5px]", mode === m ? "border-accent bg-accent/10" : "border-line hover:border-faint")}
+          >
+            {m === "custom" ? "Custom" : "From GitHub / Plan.io"}
+          </button>
+        ))}
+      </div>
+      {mode === "custom" ? (
+        <Field label="Name">
+          <Input autoFocus required value={name} onChange={(e) => setName(e.target.value)} placeholder="projAI" />
+        </Field>
+      ) : (
+        <>
+          <SourcePicker accountId={accountId} onAccount={setAccountId} value={source} onChange={setSource} />
+          <p className="text-[11.5px] text-faint">
+            The project is named after it{source ? ` ("${source.name}")` : ""} and follows renames on the tracker. Only the ones you pick appear in projAI.
+          </p>
+        </>
+      )}
     </FormDialog>
   );
 }

@@ -30,9 +30,9 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Folder** | A directory on a computer that belongs to the project but is not a git repository (docs, data, configs, deploy directories). | Built (roadmap 10) |
 | **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Built: `Repo` with `kind` "git" or "folder" |
 | **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) running in a main location, on that location's computer, and optionally working in other locations too, on the same or other computers (roadmap 14). It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
-| **Tracker** | An external project management source attached to a project (repository instances and sessions can then be associated with its work items, but don't have to be): a GitHub repository's issues, a GitHub Projects board (items from one or more repositories), or a Plan.io project (each subproject on its own). | Planned |
+| **Tracker** | An external project management source attached to a project (repository instances and sessions can then be associated with its work items, but don't have to be): a GitHub repository's issues, a GitHub Projects board (items from one or more repositories), or a Plan.io project (each subproject on its own). | Built, read-only (roadmap 11) |
 | **Artifact** | A file of a known kind found in a location, such as a schematic, with ways to open or preview it (roadmap 13). The kinds are defined by detection rules. | Planned |
-| **Work item** | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session, and any repository instance, can be associated with work items, and sessions can be started from one; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Planned |
+| **Work item** | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session, and any repository instance, can be associated with work items, and sessions can be started from one; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Built: list, own items, associations (roadmap 11); sessions from items, time, skill planned (12) |
 
 Relationships:
 
@@ -300,7 +300,23 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
     the terminal. What differs: no git status or sync dot on the folder, and no branch or worktree per session
     (stage 5); diffs come from the agent's edits, not from git. The New session dialog offers folders next to
     repository instances, and session rows show the folder in place of the repository.
-11. **Trackers (read-only).** Link a project to GitHub (issues of a repository, through the GitHub API or `gh`) and
+11. **Trackers (read-only) (done, first cut).** What's built: tracker accounts in Settings → Trackers (GitHub token,
+    with GitHub Enterprise via its address; Plan.io site + API key), stored in the hub's database (made readable by
+    you only) and never sent to clients; adding and removing them is local-only. A picker lists an account's
+    repositories and Projects boards (GraphQL; skipped if the token can't read projects) or Plan.io projects with
+    their parents. "New project → From GitHub / Plan.io" creates a tracker project (`Project.nameTrackerId`) that
+    follows renames (checked when its items are listed and every 15 minutes) and can't be renamed in projAI;
+    "Link tracker" attaches one to any project, optionally adopting its name; unlinking leaves a custom project. The
+    project page lists work items (`workItems.list`: fetched from the trackers, cached a minute, per-tracker errors
+    shown without hiding the rest; pull requests and Plan.io subprojects' issues left out) with search, source
+    filter and closed items on request; the project's own items (bug / feature / task, open or closed) live in the
+    `work_items` table. Associations (`work_item_links`) tie a work item to a session (first = main, ★; can be
+    changed) or to a repository instance or folder (with a note and the branch at that moment, shown against the
+    current branch); they keep a copy of the item's ref, title and status, refreshed whenever items are listed, so
+    chips work offline. Entry points: the session's ⋯ menu ("Associate with work item…" with search or a pasted
+    issue address / #number, and "This is a bug…"), the link button on instances and folders, and each work
+    item's ⋯ menu. Not yet: filing a project's own item on a tracker, and capturing from a single message.
+    Original plan: Link a project to GitHub (issues of a repository, through the GitHub API or `gh`) and
     Plan.io (Redmine-based: its REST API with a per-user API key, kept on the hub, never sent to the UI). Show each
     project's open bugs and feature requests as work items, with filters and links back.
     - *Tracker projects and custom projects.* A project created from a tracker ("New project from GitHub /

@@ -21,8 +21,13 @@ planned), **Work item** (a bug/feature request from a tracker) and **Artifact** 
 e.g. a schematic, with open/preview links). Built: the vocabulary in the UI ("Computers") and repositories, which
 are derived (not stored) by grouping a project's instances on their normalized git remote (`groupRepositories`,
 `compareInstances` in contracts), and folders: a `Repo` with `kind: "folder"` (no git status; sessions, actions and
-@-mentions work the same). Trackers, work items, artifacts, sessions across several locations and diff-tool compare
-are planned (roadmap 11-15); don't build them unless asked. Decided: projAI
+@-mentions work the same), and read-only trackers (roadmap 11): accounts in Settings → Trackers (secrets stay in the
+hub DB, `TrackerStore` in `trackerStore.ts`, clients in `trackerClients.ts`, logic in `trackerService.ts`), tracker
+projects that follow their tracker's name (`Project.nameTrackerId`), work items (`workItems.*`; tracker items are
+fetched on demand, the project's own are in the snapshot) and associations (`workItemLinks` in the snapshot).
+Tests use fake GitHub / Plan.io servers (`apps/hub/test/trackers.e2e.test.ts`). Writing to trackers, sessions from
+work items, time tracking, artifacts, sessions across several locations and diff-tool compare are planned (roadmap
+12-15); don't build them unless asked. Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
 instances and sessions can (optionally) be associated with their work items.
 

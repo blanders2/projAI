@@ -6,6 +6,7 @@ import { NewProjectDialog } from "./dialogs.tsx";
 import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { SessionMenu } from "./session/SessionMenu.tsx";
+import { TrackerIcon } from "./trackers.tsx";
 import { SidebarPluginSections } from "./plugins.tsx";
 import { useHub } from "./hub.ts";
 import { RepoActions, repoSync, SyncCounts, SyncDot } from "./repo.tsx";
@@ -93,6 +94,8 @@ function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snaps
   const { pinned, open: openSessions, completed } = groupSessions(snapshot.sessions.filter((s) => s.projectId === project.id));
   const [showCompleted, setShowCompleted] = useState(false);
   const active = params.projectId === project.id;
+  // Tracker projects carry their tracker's icon.
+  const tracker = snapshot.projectTrackers.find((t) => t.id === project.nameTrackerId);
   const row = (s: Session) => <SessionRow key={s.id} session={s} repoName={snapshot.repos.find((r) => r.id === s.repoId)?.name ?? ""} />;
 
   return (
@@ -111,6 +114,7 @@ function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snaps
           params={{ projectId: project.id }}
           className="flex min-w-0 flex-1 items-center gap-2 font-medium"
         >
+          {tracker && <TrackerIcon kind={tracker.kind} className="text-faint" />}
           <span className="truncate">{project.name}</span>
         </Link>
         <IconButton

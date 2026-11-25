@@ -1,6 +1,15 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { compareInstances, groupRepositories, groupSessions, type Repo, type RepositoryGroup, type Session, type Snapshot } from "@projai/contracts";
-import { Bot, ChevronRight, Folder, FolderGit2, Monitor, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
+import {
+  compareInstances,
+  groupRepositories,
+  groupSessions,
+  type Repo,
+  type RepositoryGroup,
+  type Session,
+  type Snapshot,
+  type WorkItemLink,
+} from "@projai/contracts";
+import { Bot, ChevronRight, Folder, FolderGit2, Link2, Monitor, Star, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AddHostDialog, AddRepoDialog } from "./dialogs.tsx";
 import { call, useHub } from "./hub.ts";
@@ -8,6 +17,7 @@ import { AgentWorkbench } from "./plugins.tsx";
 import { AgentBadge, SessionStatusPill } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { SessionMenu } from "./session/SessionMenu.tsx";
+import { AssociateItemDialog, LinkChips, TrackerIcon, WorkItemsSection } from "./trackers.tsx";
 import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "./repo.tsx";
 import { attempt, Button, cx, IconButton, MenuButton } from "./ui.tsx";
 
@@ -60,6 +70,7 @@ export function ProjectView() {
 
   const repos = snapshot.repos.filter((r) => r.projectId === projectId);
   const groups = groupRepositories(repos);
+  const nameTracker = snapshot.projectTrackers.find((t) => t.id === project.nameTrackerId) ?? null;
   const folders = repos.filter((r) => r.kind === "folder");
   const sessions = snapshot.sessions.filter((s) => s.projectId === projectId);
   const grouped = groupSessions(sessions);
@@ -91,6 +102,7 @@ export function ProjectView() {
                 · {repo?.name ?? "removed repository"} · {timeAgo(s.completedAt ?? s.updatedAt)}
               </span>
             </span>
+            <SessionItemTags links={snapshot.workItemLinks.filter((l) => l.sessionId === s.id)} />
           </span>
           {s.completedAt ? (
             <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-raised px-2 text-[11px] font-medium text-muted">Completed</span>
@@ -105,9 +117,24 @@ export function ProjectView() {
 
   return (
     <div className="flex h-full flex-col">
-      <Header title={project.name}>
+      <Header
+        title={
+          <span className="flex min-w-0 items-center gap-2">
+            {nameTracker && <TrackerIcon kind={nameTracker.kind} className="text-muted" />}
+            <span className="truncate">{project.name}</span>
+            {nameTracker && (
+              <span className="hidden truncate font-mono text-[11.5px] font-normal text-faint sm:inline" title="Named after this tracker project">
+                {nameTracker.parentName && nameTracker.kind === "planio-project" ? `${nameTracker.parentName} · ` : ""}
+                {nameTracker.identifier}
+              </span>
+            )}
+          </span>
+        }
+      >
         <Button
           variant="ghost"
+          disabled={!!nameTracker}
+          title={nameTracker ? "Named after its tracker: rename it there, and projAI follows" : undefined}
           onClick={async () => {
             const name = prompt("Rename project", project.name)?.trim();
             if (name && name !== project.name) await attempt(() => call("projects.rename", { projectId, name }));
@@ -167,6 +194,8 @@ export function ProjectView() {
             </div>
           )}
         </Section>
+
+        <WorkItemsSection projectId={projectId} snapshot={snapshot} />
 
         <Section
           title={`Sessions · ${grouped.pinned.length + grouped.open.length}`}
@@ -241,6 +270,40 @@ function RepositoryCard({ group, snapshot }: { group: RepositoryGroup; snapshot:
   );
 }
 
+/** Work items a repository instance or folder is associated with. */
+function LocationItems({ repo, snapshot }: { repo: Repo; snapshot: Snapshot }) {
+  const links = snapshot.workItemLinks.filter((l) => l.repoId === repo.id);
+  return links.length ? <LinkChips links={links} snapshot={snapshot} show="items" /> : null;
+}
+
+function AssociateButton({ repo }: { repo: Repo }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <IconButton label="Associate with a work item" onClick={() => setOpen(true)}>
+        <Link2 />
+      </IconButton>
+      {open && <AssociateItemDialog projectId={repo.projectId} target={{ repoId: repo.id }} open onOpenChange={setOpen} />}
+    </>
+  );
+}
+
+/** A session's work items on its row (plain text: the row itself is a link). */
+function SessionItemTags({ links }: { links: WorkItemLink[] }) {
+  if (!links.length) return null;
+  const main = links.find((l) => l.main) ?? links[0]!;
+  return (
+    <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-faint">
+      <Star className="size-3 shrink-0 fill-current text-warn" />
+      <span className="truncate">
+        {main.itemRef === "local" ? "" : `${main.itemRef} `}
+        {main.itemTitle}
+      </span>
+      {links.length > 1 && <span className="shrink-0">+{links.length - 1}</span>}
+    </span>
+  );
+}
+
 /** A folder in the project: its name, computer and path, with open and remove. */
 function FolderRow({ folder: f, snapshot }: { folder: Repo; snapshot: Snapshot }) {
   const host = snapshot.hosts.find((h) => h.id === f.hostId);
@@ -260,7 +323,9 @@ function FolderRow({ folder: f, snapshot }: { folder: Repo; snapshot: Snapshot }
           </span>
         </div>
         <div className="mt-0.5 truncate font-mono text-[11.5px] text-faint">{f.path}</div>
+        <LocationItems repo={f} snapshot={snapshot} />
       </div>
+      <AssociateButton repo={f} />
       <RepoActions repo={f} />
       <IconButton
         label="Remove from project"
@@ -303,10 +368,12 @@ function InstanceRow({ repo: r, groupName, snapshot }: { repo: Repo; groupName: 
         </div>
         <div className="mt-0.5 truncate font-mono text-[11.5px] text-faint">{r.path}</div>
         {sync.detail && <div className={cx("mt-0.5 text-[11.5px]", sync.state === "error" ? "text-bad" : "text-warn")}>{sync.detail}</div>}
+        <LocationItems repo={r} snapshot={snapshot} />
       </div>
       <span className="hidden text-[11px] text-faint sm:block" title="Last successful fetch">
         fetched {timeAgo(g?.fetchedAt)}
       </span>
+      <AssociateButton repo={r} />
       <RepoActions repo={r} />
       <IconButton
         label="Remove from project"

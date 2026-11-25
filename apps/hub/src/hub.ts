@@ -11,6 +11,7 @@ import {
   RpcPeer,
   type Handlers,
   type HubSettings,
+  type TrackerKind,
   type Snapshot,
   type WireMessage,
 } from "@projai/contracts";
@@ -24,6 +25,8 @@ import { besideThisFile } from "./hostConnection.ts";
 import { HostManager } from "./hostManager.ts";
 import { RepoStatusTracker, type PollIntervals } from "./repoStatus.ts";
 import { SessionManager } from "./sessions.ts";
+import type { TrackerClient } from "./trackerClients.ts";
+import { TrackerService } from "./trackerService.ts";
 import { Store } from "./store.ts";
 
 export interface HubOptions {
@@ -39,6 +42,8 @@ export interface HubOptions {
   remotePort?: number;
   /** Tests only: HTTPS agent for push delivery (e.g. trusting a local fake push service). */
   pushAgent?: https.Agent;
+  /** Tests only: tracker clients (e.g. pointed at fake GitHub / Plan.io servers). */
+  trackerClient?: (kind: TrackerKind, baseUrl: string, secret: string) => TrackerClient;
 }
 
 export interface RunningHub {
@@ -72,6 +77,10 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     repoStatuses: statuses.list(),
     sessions: store.listSessions(),
     settings: store.getHubSettings(),
+    trackerAccounts: trackers.data.listAccounts(),
+    projectTrackers: trackers.data.listTrackers(),
+    localWorkItems: trackers.data.listLocalItems(),
+    workItemLinks: trackers.data.listLinks(),
   });
 
   // Coalesce bursts of changes (e.g. 20 repos refreshing) into one push.
@@ -99,6 +108,13 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
   const intervalsFrom = (s: HubSettings): PollIntervals => ({ statusMs: s.statusIntervalSec * 1000, fetchMs: s.fetchIntervalMin * 60_000 });
   const statuses: RepoStatusTracker = new RepoStatusTracker(store, hosts, changed, opts.intervals ?? intervalsFrom(store.getHubSettings()));
   const push = new PushNotifier(store, log, opts.pushAgent);
+  const trackers: TrackerService = new TrackerService(
+    store,
+    changed,
+    log,
+    (repoId) => statuses.list().find((s) => s.repoId === repoId)?.git?.branch ?? null,
+    opts.trackerClient,
+  );
   const sessions: SessionManager = new SessionManager(
     store,
     hosts,
@@ -216,6 +232,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       return p;
     },
     "projects.rename": ({ projectId, name }) => {
+      if (store.getProject(projectId)?.nameTrackerId) throw new Error("This project is named after its tracker: rename it on the tracker, and projAI follows.");
       const p = store.renameProject(projectId, name.trim());
       changed();
       return p;
@@ -227,6 +244,36 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       changed();
       return { ok: true as const };
     },
+    "trackers.addAccount": ({ kind, baseUrl, token }) => trackers.addAccount(kind, baseUrl, token),
+    "trackers.removeAccount": ({ accountId }) => {
+      trackers.removeAccount(accountId);
+      return { ok: true as const };
+    },
+    "trackers.catalog": async ({ accountId, query }) => ({ sources: await trackers.catalog(accountId, query) }),
+    "projects.createFromTracker": ({ accountId, source }) => trackers.createProjectFromTracker(accountId, source),
+    "trackers.link": ({ projectId, accountId, source, adoptName }) => trackers.link(projectId, accountId, source, adoptName),
+    "trackers.unlink": ({ trackerId }) => {
+      trackers.unlink(trackerId);
+      return { ok: true as const };
+    },
+    "workItems.list": ({ projectId, includeClosed, refresh }) => trackers.list(projectId, includeClosed ?? false, refresh ?? false),
+    "workItems.resolve": ({ projectId, text }) => trackers.resolve(projectId, text),
+    "workItems.create": ({ projectId, title, description, kind }) => trackers.createLocal(projectId, title, description, kind),
+    "workItems.update": ({ key, ...patch }) => trackers.updateLocal(key, patch),
+    "workItems.remove": ({ key }) => {
+      trackers.removeLocal(key);
+      return { ok: true as const };
+    },
+    "workItems.associate": ({ item, sessionId, repoId, note }) => trackers.associate(item, { sessionId, repoId }, note),
+    "workItems.dissociate": ({ linkId }) => {
+      trackers.dissociate(linkId);
+      return { ok: true as const };
+    },
+    "workItems.setMain": ({ linkId }) => {
+      trackers.setMain(linkId);
+      return { ok: true as const };
+    },
+    "workItems.captureFromSession": ({ sessionId, title, description, kind }) => trackers.captureFromSession(sessionId, title, description, kind),
     "repos.add": async ({ projectId, hostId, path: repoPath, name, kind }) => {
       const trimmed = repoPath.trim().replace(/[\\/]+$/, "") || repoPath.trim();
       const peer = await hosts.peer(hostId);
@@ -398,6 +445,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
 
   hosts.connectAll();
   statuses.start();
+  trackers.start();
   void remote.start();
   const url = `http://${bindHost}:${port}`;
   log(`projAI hub listening on ${url}${webDist ? "" : " (API only)"} — data in ${dataDir}`);
@@ -410,6 +458,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       if (pushTimer) clearTimeout(pushTimer);
       sessions.shutdown();
       statuses.stop();
+      trackers.stop();
       hosts.closeAll();
       await remote.close();
       await closeServer(local.server, local.wss);

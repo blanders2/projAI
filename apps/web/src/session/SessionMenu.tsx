@@ -1,6 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import type { Session } from "@projai/contracts";
-import { CircleCheck, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw } from "lucide-react";
+import { Bug, CircleCheck, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw } from "lucide-react";
+import { AssociateItemDialog, CaptureBugDialog } from "../trackers.tsx";
 import { useEffect, useState } from "react";
 import { call } from "../hub.ts";
 import { attempt, cx, FormDialog, Input } from "../ui.tsx";
@@ -11,6 +12,8 @@ export const completeSession = (s: Session, completed: boolean) => attempt(() =>
 /** Rename, pin and complete: the same menu on every session row and in the session's header. */
 export function SessionMenu({ session, className }: { session: Session; className?: string }) {
   const [renaming, setRenaming] = useState(false);
+  const [associating, setAssociating] = useState(false);
+  const [capturing, setCapturing] = useState(false);
   const item = "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised [&_svg]:size-3.5 [&_svg]:text-muted";
   return (
     <>
@@ -32,7 +35,7 @@ export function SessionMenu({ session, className }: { session: Session; classNam
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Positioner align="end" sideOffset={4} className="no-drag z-50">
-            <Menu.Popup className="no-drag w-[200px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
+            <Menu.Popup className="no-drag w-[230px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
               <Menu.Item className={item} onClick={() => setRenaming(true)}>
                 <Pencil /> Rename…
               </Menu.Item>
@@ -44,11 +47,20 @@ export function SessionMenu({ session, className }: { session: Session; classNam
               <Menu.Item className={item} onClick={() => void completeSession(session, !session.completedAt)}>
                 {session.completedAt ? <RotateCcw /> : <CircleCheck />} {session.completedAt ? "Reopen" : "Mark complete"}
               </Menu.Item>
+              <Menu.Separator className="my-1 h-px bg-line" />
+              <Menu.Item className={item} onClick={() => setAssociating(true)}>
+                <Link2 /> Associate with work item…
+              </Menu.Item>
+              <Menu.Item className={item} onClick={() => setCapturing(true)}>
+                <Bug /> This is a bug…
+              </Menu.Item>
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>
       </Menu.Root>
       <RenameSessionDialog session={session} open={renaming} onOpenChange={setRenaming} />
+      {associating && <AssociateItemDialog projectId={session.projectId} target={{ sessionId: session.id }} open onOpenChange={setAssociating} />}
+      <CaptureBugDialog session={session} open={capturing} onOpenChange={setCapturing} />
     </>
   );
 }

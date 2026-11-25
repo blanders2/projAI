@@ -27,6 +27,7 @@ import {
   SessionEvent,
   StoredEvent,
 } from "./model.ts";
+import { LocalItemKind, ProjectTracker, TrackerAccount, TrackerKind, TrackerSource, WorkItem, WorkItemLink } from "./trackers.ts";
 
 /**
  * Method tables. Each entry is { params, result } as zod schemas. The server
@@ -74,6 +75,82 @@ export const HubMethods = {
   "projects.remove": { params: z.object({ projectId: z.string() }), result: Ok },
 
   /** Adds a location: a repository instance (default; must be a git checkout) or a folder (must not be one). */
+  // ---- trackers (read-only for now) -----------------------------------------
+  /**
+   * Connects a tracker account after checking the credentials. GitHub: a token (`baseUrl` defaults to
+   * https://api.github.com). Plan.io: the site URL and your API key. The secret stays on the hub.
+   */
+  "trackers.addAccount": {
+    params: z.object({ kind: TrackerKind, baseUrl: z.string().nullable(), token: z.string().min(1) }),
+    result: TrackerAccount,
+  },
+  /** Disconnects an account; projects keep their names but lose the trackers that used it. */
+  "trackers.removeAccount": { params: z.object({ accountId: z.string() }), result: Ok },
+  /** What an account can attach: GitHub repositories and Projects boards, or Plan.io projects (with parents). */
+  "trackers.catalog": {
+    params: z.object({ accountId: z.string(), query: z.string().optional() }),
+    result: z.object({ sources: z.array(TrackerSource) }),
+  },
+  /** Creates a tracker project: named after the tracker project, and following its name. */
+  "projects.createFromTracker": { params: z.object({ accountId: z.string(), source: TrackerSource }), result: Project },
+  /** Attaches a tracker to a project; `adoptName` makes it a tracker project named after it. */
+  "trackers.link": {
+    params: z.object({ projectId: z.string(), accountId: z.string(), source: TrackerSource, adoptName: z.boolean() }),
+    result: ProjectTracker,
+  },
+  /** Detaches a tracker (a project named after it becomes a custom project, keeping its name). Nothing changes on the tracker. */
+  "trackers.unlink": { params: z.object({ trackerId: z.string() }), result: Ok },
+
+  // ---- work items ---------------------------------------------------------------
+  /**
+   * A project's work items: its trackers' (fetched now, briefly cached) and its own. Trackers that can't be
+   * reached are reported in `errors` while the others still list.
+   */
+  "workItems.list": {
+    params: z.object({ projectId: z.string(), includeClosed: z.boolean().optional(), refresh: z.boolean().optional() }),
+    result: z.object({ items: z.array(WorkItem), errors: z.array(z.object({ trackerId: z.string(), message: z.string() })) }),
+  },
+  /** Finds one work item from a pasted issue URL, `#123` or `owner/repo#123`. */
+  "workItems.resolve": { params: z.object({ projectId: z.string(), text: z.string().min(1) }), result: WorkItem },
+  /** Adds one of the project's own work items. */
+  "workItems.create": {
+    params: z.object({ projectId: z.string(), title: z.string().trim().min(1).max(300), description: z.string().nullable(), kind: LocalItemKind }),
+    result: WorkItem,
+  },
+  /** Changes one of the project's own work items (tracker items are changed on the tracker). */
+  "workItems.update": {
+    params: z.object({
+      key: z.string(),
+      title: z.string().trim().min(1).max(300).optional(),
+      description: z.string().nullable().optional(),
+      kind: LocalItemKind.optional(),
+      open: z.boolean().optional(),
+    }),
+    result: WorkItem,
+  },
+  "workItems.remove": { params: z.object({ key: z.string() }), result: Ok },
+  /**
+   * Associates a session or a repository instance (exactly one) with a work item. The item comes as listed;
+   * the hub checks it belongs to the project. A session's first association is its main one.
+   */
+  "workItems.associate": {
+    params: z.object({
+      item: WorkItem,
+      sessionId: z.string().nullable(),
+      repoId: z.string().nullable(),
+      note: z.string().trim().max(200).nullable(),
+    }),
+    result: WorkItemLink,
+  },
+  "workItems.dissociate": { params: z.object({ linkId: z.string() }), result: Ok },
+  /** Makes this the session's main work item. */
+  "workItems.setMain": { params: z.object({ linkId: z.string() }), result: Ok },
+  /** "This is a bug": a new project work item from a session (prefilled from it), associated with it. */
+  "workItems.captureFromSession": {
+    params: z.object({ sessionId: z.string(), title: z.string().trim().min(1).max(300), description: z.string().nullable(), kind: LocalItemKind }),
+    result: z.object({ item: WorkItem, link: WorkItemLink }),
+  },
+
   "repos.add": {
     params: z.object({
       projectId: z.string(),
@@ -189,6 +266,9 @@ export const HubMethods = {
  * and launching programs on this computer's desktop.
  */
 export const LOCAL_ONLY_METHODS: readonly (keyof typeof HubMethods)[] = [
+  // Tracker credentials are entered and removed on this computer only.
+  "trackers.addAccount",
+  "trackers.removeAccount",
   "remote.status",
   "remote.configure",
   "remote.createPairing",
