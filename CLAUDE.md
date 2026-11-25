@@ -21,7 +21,7 @@ planned), **Work item** (a bug/feature request from a tracker) and **Artifact** 
 e.g. a schematic, with open/preview links). Repositories, folders, trackers, work items, artifacts, sessions across
 several locations and diff-tool compare are planned (roadmap 8-15); don't build them unless asked. Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
-instances and sessions are associated with their work items.
+instances and sessions can (optionally) be associated with their work items.
 
 ## Layout
 

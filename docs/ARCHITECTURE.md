@@ -30,7 +30,7 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Folder** | A directory on a computer that belongs to the project but is not a git repository (docs, data, configs, deploy directories). | Planned |
 | **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Implicit today (instances only) |
 | **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) running in a main location, on that location's computer, and optionally working in other locations too, on the same or other computers (roadmap 14). It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
-| **Tracker** | An external project management source attached to a project (repository instances and sessions are then associated with its work items): a GitHub repository's issues, a GitHub Projects board (items from one or more repositories), or a Plan.io project (each subproject on its own). | Planned |
+| **Tracker** | An external project management source attached to a project (repository instances and sessions can then be associated with its work items, but don't have to be): a GitHub repository's issues, a GitHub Projects board (items from one or more repositories), or a Plan.io project (each subproject on its own). | Planned |
 | **Artifact** | A file of a known kind found in a location, such as a schematic, with ways to open or preview it (roadmap 13). The kinds are defined by detection rules. | Planned |
 | **Work item** | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session, and any repository instance, can be associated with work items, and sessions can be started from one; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Planned |
 
@@ -60,8 +60,8 @@ Decided:
 - **No editing inside projAI.** Files change through agent sessions, or you open them in VS Code (Remote - SSH for
   other computers) or compare them in your diff tool, such as Beyond Compare (roadmap 15). projAI has no file
   editor.
-- **Trackers attach to projects.** Repository instances and sessions are associated with the work items of the
-  project's trackers (roadmap 11).
+- **Trackers attach to projects.** Repository instances and sessions *can* be associated with the work items of
+  the project's trackers (roadmap 11); it's optional, and most may have none.
 - **Plan.io:** every project, subprojects included, is its own projAI project, and you pick which appear.
   **GitHub:** a tracker project is either a repository or a Projects board.
 
