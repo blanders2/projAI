@@ -31,8 +31,18 @@ const peer: RpcPeer<Record<never, never>, typeof HostdMethods> = new RpcPeer({
 
     "agent.detect": () => ({ agents: detectAgents() }),
     // Claude goes through the Agent SDK driver; every other agent through ACP.
-    "agent.start": ({ key, agent, cwd, loadSessionId }) =>
-      agent === "claude" ? claude.start(key, cwd, loadSessionId) : agents.start(key, agent, cwd, loadSessionId),
+    "agent.start": ({ key, agent, cwd, loadSessionId, model, mode }) => {
+      const prefs = { model: model ?? null, mode: mode ?? null };
+      return agent === "claude" ? claude.start(key, cwd, loadSessionId, prefs) : agents.start(key, agent, cwd, loadSessionId, prefs);
+    },
+    "agent.setModel": async ({ key, model }) => {
+      await (claude.owns(key) ? claude.setModel(key, model) : agents.setModel(key, model));
+      return ok;
+    },
+    "agent.setMode": async ({ key, mode }) => {
+      await (claude.owns(key) ? claude.setMode(key, mode) : agents.setMode(key, mode));
+      return ok;
+    },
     "agent.prompt": ({ key, text, messageId }) => (claude.owns(key) ? claude.prompt(key, text, messageId) : agents.prompt(key, text)),
     "agent.answer": ({ key, requestId, answers }) => {
       if (!claude.owns(key)) throw new Error("Only Claude sessions ask questions this way");

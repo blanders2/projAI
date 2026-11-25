@@ -5,7 +5,9 @@ projects and machines. Projects group repositories that can live on any computer
 SSH — and show whether each checkout is up to date. Layout and stack follow [T3 Code](https://github.com/pingdotgg/t3code).
 
 **Status: milestone 2+.** Claude sessions also support answering Claude's questions, info commands like
-`/context`, and rewinding the conversation and/or code (the ↺ button on your messages). Hosts, projects, repositories with live git status, open in VS Code / shell, desktop app,
+`/context`, rewinding the conversation and/or code (`/rewind`, or ↺ on your messages), and model and mode pickers
+above the message box (Shift+Tab cycles modes; Plan mode ends with a plan for you to approve). Gemini, OpenCode
+and Grok get the same pickers when they report models or modes. Hosts, projects, repositories with live git status, open in VS Code / shell, desktop app,
 agent sessions (streaming chat, tool calls with diffs, permission prompts, cancel, resume), and use from your phone
 over Tailscale with an optional background service. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#roadmap). UI plugins go in [plugins/](plugins/README.md) (slots exist,

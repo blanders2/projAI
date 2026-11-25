@@ -9,6 +9,8 @@ import { hostLabel } from "../repo.tsx";
 import { attempt, Button, cx, MenuButton, toast } from "../ui.tsx";
 import { create } from "zustand";
 import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
+import type { SessionControls } from "@projai/contracts";
+import { ControlsBar, cycleModes, setMode } from "./ControlsBar.tsx";
 import { RewindDialog } from "./RewindDialog.tsx";
 import { TranscriptView } from "./Transcript.tsx";
 
@@ -115,6 +117,7 @@ export function SessionView() {
             canResume={session.canResume}
             commands={transcript.meta.commands}
             agent={agentLabel(session.agent)}
+            controls={session.controls}
             localCommands={session.agent === "claude" ? [{ name: "rewind", description: "Go back to an earlier message (conversation and/or code)" }] : []}
             onLocalCommand={(name) => {
               if (name !== "rewind") return;
@@ -147,6 +150,7 @@ function Composer({
   agent,
   localCommands,
   onLocalCommand,
+  controls,
 }: {
   sessionId: string;
   status: string;
@@ -156,6 +160,7 @@ function Composer({
   /** projAI's own slash commands (handled here, never sent to the agent). */
   localCommands: { name: string; description: string }[];
   onLocalCommand: (name: string) => void;
+  controls: SessionControls | null;
 }) {
   // The draft lives in a small store so "rewind" can put the rewound message back here for editing.
   const text = useDrafts((d) => d[sessionId] ?? "");
@@ -234,6 +239,9 @@ function Composer({
             ))}
           </div>
         )}
+        {controls && (controls.models.length > 0 || controls.modes.length > 0) && (
+          <ControlsBar sessionId={sessionId} controls={controls} disabled={status === "starting" || status === "error"} />
+        )}
         <div className={cx("flex items-end gap-2 rounded-xl border bg-panel p-2 focus-within:border-faint", blocked ? "border-line opacity-60" : "border-line")}>
           <textarea
             ref={box}
@@ -246,6 +254,14 @@ function Composer({
               setHighlight(0);
             }}
             onKeyDown={(e) => {
+              // Shift+Tab cycles modes, like Claude Code.
+              if (e.key === "Tab" && e.shiftKey && controls && controls.modes.length > 1) {
+                e.preventDefault();
+                const order = cycleModes(controls);
+                const next = order[(order.indexOf(controls.mode ?? "") + 1) % order.length];
+                if (next) void setMode(sessionId, next);
+                return;
+              }
               if (slash.length > 0) {
                 if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                   e.preventDefault();

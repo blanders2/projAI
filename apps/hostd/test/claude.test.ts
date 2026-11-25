@@ -18,6 +18,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-claude-"));
 let lastOptions: Obj = {};
 let interrupted = 0;
 const rewound: string[] = [];
+const controlCalls: string[] = [];
 
 /** Script: what "Claude" does for each prompt text. */
 type Ctx = { emit: (m: Obj) => void; canUseTool: (n: string, i: Obj, o: Obj) => Promise<Obj>; waitInterrupt: () => Promise<void> };
@@ -34,6 +35,13 @@ const scripts: Record<string, (c: Ctx) => Promise<void>> = {
     const d = await canUseTool("AskUserQuestion", { questions }, { signal: new AbortController().signal, toolUseID: "q1" });
     const answer = d.behavior === "allow" ? ((d.updatedInput as Obj).answers as Obj)["Tea or coffee?"] : `dismissed: ${String(d.message)}`;
     emit({ type: "assistant", uuid: "entry-ask", parent_tool_use_id: null, message: { id: "m6", content: [{ type: "text", text: `You said ${String(answer)}` }] } });
+    emit({ type: "result", subtype: "success", is_error: false });
+  },
+  plan: async ({ emit, canUseTool }) => {
+    emit({ type: "system", subtype: "status", status: null, permissionMode: "plan" }); // Claude entered plan mode itself
+    emit({ type: "assistant", uuid: "entry-plan", parent_tool_use_id: null, message: { id: "m7", content: [{ type: "tool_use", id: "p1", name: "ExitPlanMode", input: { plan: "1. Do it" } }] } });
+    const d = await canUseTool("ExitPlanMode", { plan: "1. Do it" }, { signal: new AbortController().signal, toolUseID: "p1" });
+    emit({ type: "assistant", uuid: "entry-plan2", parent_tool_use_id: null, message: { id: "m8", content: [{ type: "text", text: d.behavior === "allow" ? "Coding now" : String(d.message) }] } });
     emit({ type: "result", subtype: "success", is_error: false });
   },
   ctx: async ({ emit }) => {
@@ -100,6 +108,12 @@ const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content:
   })();
   return {
     supportedCommands: async () => [{ name: "review", description: "Review changes", argumentHint: "" }],
+    supportedModels: async () => [
+      { value: "default", displayName: "Default (recommended)", description: "Opus" },
+      { value: "sonnet", displayName: "Sonnet", description: "Fast" },
+    ],
+    setModel: async (m?: string) => void controlCalls.push(`model:${m ?? "(default)"}`),
+    setPermissionMode: async (m: string) => void controlCalls.push(`mode:${m}`),
     rewindFiles: async (id: string, o?: { dryRun?: boolean }) => {
       if (o?.dryRun) return id === "no-backup" ? { canRewind: false } : { canRewind: true, filesChanged: ["a.ts"] };
       rewound.push(id);
@@ -155,6 +169,15 @@ describe("Claude driver (Agent SDK)", () => {
 
   it("starts your claude like the terminal does and reports its commands", async () => {
     const r = await driver.start("k1", tmp, null);
+    expect(r.controls).toEqual({
+      models: [
+        { id: "default", name: "Default (recommended)", description: "Opus" },
+        { id: "sonnet", name: "Sonnet", description: "Fast" },
+      ],
+      model: "default",
+      modes: expect.arrayContaining([expect.objectContaining({ id: "plan", name: "Plan" })]),
+      mode: "default",
+    });
     sessionId = r.acpSessionId;
     expect(sessionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(r.canResume).toBe(true);
@@ -276,11 +299,46 @@ describe("Claude driver (Agent SDK)", () => {
     expect(lastOptions.sessionId).toBe(fresh.acpSessionId);
   });
 
+  it("switches model and mode, and follows mode changes Claude makes itself", async () => {
+    updates.length = 0;
+    await driver.setModel("k1", "sonnet");
+    await driver.setMode("k1", "acceptEdits");
+    await driver.setModel("k1", "default");
+    expect(controlCalls).toEqual(["model:sonnet", "mode:acceptEdits", "model:(default)"]);
+    const last = updates.filter((u) => u.sessionUpdate === "controls_update").at(-1)!.controls as Obj;
+    expect(last).toMatchObject({ model: "default", mode: "acceptEdits" });
+    await expect(driver.setMode("k1", "nonsense")).rejects.toThrow(/Unknown mode/);
+  });
+
+  it("plan mode: shows the plan for approval, and approving switches to the chosen mode", async () => {
+    updates.length = 0;
+    controlCalls.length = 0;
+    perms.length = 0;
+    const turn = driver.prompt("k1", "plan");
+    await vitestUntil(() => perms.length === 1);
+    expect(updates.find((u) => u.sessionUpdate === "controls_update")).toMatchObject({ controls: { mode: "plan" } });
+    expect(updates.some((u) => u.sessionUpdate === "tool_call")).toBe(false); // the plan card replaces the tool card
+    expect(perms[0]!.toolCall).toMatchObject({ kind: "switch_mode", plan: "1. Do it" });
+    expect(perms[0]!.options.map((o) => o.name)).toEqual(["Yes, auto-accept edits", "Yes, ask before edits", "No, keep planning"]);
+    driver.answerPermission("k1", perms[0]!.requestId, "plan-accept");
+    await turn;
+    expect(controlCalls).toEqual(["mode:acceptEdits"]);
+    expect(text()).toBe("Coding now");
+  });
+
+  it("reapplies the remembered model and mode when starting", async () => {
+    await driver.start("k9", tmp, null, { model: "sonnet", mode: "plan" });
+    expect(lastOptions).toMatchObject({ model: "sonnet", permissionMode: "plan" });
+    driver.stop("k9");
+  });
+
   it("turns Claude's errors into a failed turn with its message", async () => {
     await expect(driver.prompt("k1", "fail")).rejects.toThrow("Not logged in · Please run /login");
   });
 
   it("reports a crash, and resumes by session id", async () => {
+    await new Promise((r) => setTimeout(r, 50));
+    exits.length = 0;
     await expect(driver.prompt("k1", "crash")).rejects.toThrow(/exited with code 1/);
     await vitestUntil(() => exits.length === 1);
     expect(exits[0]).toMatch(/Claude Code stopped: Claude Code process exited with code 1/);

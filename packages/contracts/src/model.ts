@@ -98,6 +98,23 @@ export type DirListing = z.infer<typeof DirListing>;
 export const AgentKind = z.enum(["claude", "opencode", "gemini", "grok"]);
 export type AgentKind = z.infer<typeof AgentKind>;
 
+/** One choice in a session's model or mode picker. */
+export const ControlChoice = z.object({ id: z.string(), name: z.string(), description: z.string().nullable() });
+export type ControlChoice = z.infer<typeof ControlChoice>;
+
+/**
+ * What the agent lets you switch mid-session, and what's selected. Claude: its models and permission modes
+ * (Ask / Accept edits / Plan / Bypass). ACP agents: their session modes and "model" config option, if any.
+ * `model`/`mode` are also remembered and reapplied when a stopped session resumes.
+ */
+export const SessionControls = z.object({
+  models: z.array(ControlChoice),
+  model: z.string().nullable(),
+  modes: z.array(ControlChoice),
+  mode: z.string().nullable(),
+});
+export type SessionControls = z.infer<typeof SessionControls>;
+
 /**
  * starting           agent process launching / session being created or resumed
  * idle               ready for a prompt
@@ -124,6 +141,8 @@ export const Session = z.object({
   /** The agent supports session/load, so a stopped session can be continued. */
   canResume: z.boolean(),
   error: z.string().nullable(),
+  /** Model and mode pickers; null until the agent has started once. */
+  controls: SessionControls.nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

@@ -72,6 +72,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["sessions", "agent_info", "TEXT"],
   ["sessions", "can_resume", "INTEGER NOT NULL DEFAULT 0"],
   ["sessions", "error", "TEXT"],
+  ["sessions", "controls", "TEXT"],
 ];
 
 type Row = Record<string, unknown>;
@@ -105,11 +106,12 @@ const toSession = (r: Row): Session => ({
   agentInfo: s(r.agent_info),
   canResume: Number(r.can_resume) === 1,
   error: s(r.error),
+  controls: r.controls ? (JSON.parse(String(r.controls)) as Session["controls"]) : null,
   createdAt: String(r.created_at),
   updatedAt: String(r.updated_at),
 });
 
-export type SessionPatch = Partial<Pick<Session, "title" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "error">>;
+export type SessionPatch = Partial<Pick<Session, "title" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "error" | "controls">>;
 
 const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
   title: "title",
@@ -118,6 +120,7 @@ const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
   agentInfo: "agent_info",
   canResume: "can_resume",
   error: "error",
+  controls: "controls",
 };
 
 export class Store {
@@ -251,7 +254,7 @@ export class Store {
     for (const [k, v] of Object.entries(patch) as [keyof SessionPatch, unknown][]) {
       if (v === undefined) continue;
       sets.push(`${SESSION_COLUMNS[k]} = ?`);
-      values.push(typeof v === "boolean" ? (v ? 1 : 0) : (v as string | null));
+      values.push(typeof v === "boolean" ? (v ? 1 : 0) : v !== null && typeof v === "object" ? JSON.stringify(v) : (v as string | null));
     }
     if (sets.length) {
       sets.push("updated_at = ?");

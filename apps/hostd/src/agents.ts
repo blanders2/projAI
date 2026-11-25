@@ -13,6 +13,7 @@ import type {
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { AGENTS, parseCommandOverride, type AgentAvailability, type AgentKind, type AgentQuestion, type PermissionOption } from "@projai/contracts";
+import { acpControls, configOption, readState, type AcpControlState } from "./acpControls.ts";
 import { JsonRpcConnection, JsonRpcError } from "./jsonrpc.ts";
 
 const ACP_PROTOCOL_VERSION = 1;
@@ -64,6 +65,8 @@ class AgentProcess {
   readonly conn: JsonRpcConnection;
   acpSessionId: string | null = null;
   replaying = false;
+  /** What the agent reported about its modes and config options (model picker). */
+  controlState: AcpControlState = { modes: null, configOptions: null };
   private permissions = new Map<string, (optionId: string | null) => void>();
   private nextPermission = 1;
   private stderrTail = "";
@@ -81,7 +84,16 @@ class AgentProcess {
       if (method !== "session/update") return;
       const n = params as SessionNotification;
       if (n?.update && typeof n.update === "object") {
-        this.events.update(key, n.update as unknown as Record<string, unknown>, this.replaying);
+        const u = n.update as unknown as Record<string, unknown>;
+        this.events.update(key, u, this.replaying);
+        // Keep the model/mode pickers in sync when the agent changes them itself.
+        if (u.sessionUpdate === "current_mode_update" && typeof u.currentModeId === "string" && this.controlState.modes) {
+          this.controlState = { ...this.controlState, modes: { ...this.controlState.modes, currentModeId: u.currentModeId } };
+          this.emitControls();
+        } else if (u.sessionUpdate === "config_option_update") {
+          this.controlState = readState(this.controlState, u);
+          this.emitControls();
+        }
       }
     };
     this.conn.onRequest = (method, params) => {
@@ -103,6 +115,12 @@ class AgentProcess {
     };
     child.on("error", (err) => onExit(`could not start ${kind}: ${err.message}`));
     child.on("exit", (code, signal) => onExit(`${AGENTS[kind].label} exited (${signal ?? `code ${code}`})${this.lastStderr()}`));
+  }
+
+  emitControls() {
+    if (this.replaying) return;
+    const controls = acpControls(this.controlState);
+    if (controls) this.events.update(this.key, { sessionUpdate: "controls_update", controls }, false);
   }
 
   lastStderr(): string {
@@ -157,7 +175,13 @@ export class AgentManager {
     return a;
   }
 
-  async start(key: string, kind: AgentKind, cwd: string, loadSessionId: string | null) {
+  async start(
+    key: string,
+    kind: AgentKind,
+    cwd: string,
+    loadSessionId: string | null,
+    prefs: { model: string | null; mode: string | null } = { model: null, mode: null },
+  ) {
     if (this.agents.has(key)) throw new Error("This session's agent is already running");
     if (!existsSync(cwd)) throw new Error(`Repository folder not found: ${cwd}`);
     const resolved = resolveAgentCommand(kind);
@@ -191,7 +215,8 @@ export class AgentManager {
         if (!canResume) throw new Error(`${spec.label} cannot resume earlier sessions (no session/load support)`);
         agent.replaying = true;
         try {
-          await agent.conn.request("session/load", { sessionId: loadSessionId, cwd, mcpServers: [] } satisfies LoadSessionRequest);
+          const res = await agent.conn.request("session/load", { sessionId: loadSessionId, cwd, mcpServers: [] } satisfies LoadSessionRequest);
+          agent.controlState = readState(agent.controlState, res);
         } finally {
           agent.replaying = false;
         }
@@ -199,9 +224,20 @@ export class AgentManager {
       } else {
         const res = await agent.conn.request<NewSessionResponse>("session/new", { cwd, mcpServers: [] } satisfies NewSessionRequest);
         acpSessionId = res.sessionId;
+        agent.controlState = readState(agent.controlState, res);
       }
       agent.acpSessionId = acpSessionId;
-      return { acpSessionId, agentInfo: info, canResume };
+      // Reapply the model and mode chosen earlier, where the agent still offers them.
+      const offered = acpControls(agent.controlState);
+      for (const [which, want] of [["mode", prefs.mode], ["model", prefs.model]] as const) {
+        if (!want || !offered || offered[which] === want) continue;
+        const list = which === "mode" ? offered.modes : offered.models;
+        if (!list.some((c) => c.id === want)) continue;
+        await (which === "mode" ? this.setMode(key, want) : this.setModel(key, want)).catch((e: unknown) =>
+          this.log(`[${kind}] could not restore ${which} ${want}: ${String(e)}`),
+        );
+      }
+      return { acpSessionId, agentInfo: info, canResume, controls: acpControls(agent.controlState) };
     } catch (err) {
       agent.kill();
       this.agents.delete(key);
@@ -216,6 +252,35 @@ export class AgentManager {
       prompt: [{ type: "text", text }],
     } satisfies PromptRequest);
     return { stopReason: String(res?.stopReason ?? "end_turn") };
+  }
+
+  async setMode(key: string, mode: string) {
+    const a = this.get(key);
+    if (a.controlState.modes) {
+      await a.conn.request("session/set_mode", { sessionId: a.acpSessionId, modeId: mode });
+      a.controlState = { ...a.controlState, modes: { ...a.controlState.modes, currentModeId: mode } };
+    } else {
+      const opt = configOption(a.controlState, "mode");
+      if (!opt) throw new Error(`${AGENTS[a.kind].label} has no modes to switch`);
+      const res = await a.conn.request("session/set_config_option", { sessionId: a.acpSessionId, configId: opt.id, value: mode });
+      a.controlState = readState(a.controlState, res);
+    }
+    a.emitControls();
+  }
+
+  async setModel(key: string, model: string) {
+    const a = this.get(key);
+    const opt = configOption(a.controlState, "model");
+    if (!opt) throw new Error(`${AGENTS[a.kind].label} doesn't offer a model choice`);
+    const res = await a.conn.request("session/set_config_option", { sessionId: a.acpSessionId, configId: opt.id, value: model });
+    a.controlState = readState(a.controlState, res);
+    if (!Array.isArray((res as { configOptions?: unknown } | null)?.configOptions)) {
+      a.controlState = {
+        ...a.controlState,
+        configOptions: (a.controlState.configOptions ?? []).map((o) => (o === opt ? { ...o, currentValue: model } : o)),
+      };
+    }
+    a.emitControls();
   }
 
   cancel(key: string) {

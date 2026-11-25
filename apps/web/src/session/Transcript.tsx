@@ -203,6 +203,11 @@ function Permission({ item, sessionId }: { item: Extract<TranscriptItem, { type:
           </span>
         )}
       </div>
+      {item.plan && (
+        <div className="mt-2 max-h-96 overflow-y-auto rounded-md border border-line bg-bg px-3 py-2 text-[12.5px]">
+          <RichText text={item.plan} />
+        </div>
+      )}
       {pending && (
         <div className="mt-2 flex flex-wrap gap-2">
           {item.options.map((o) => (

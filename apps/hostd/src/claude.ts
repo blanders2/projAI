@@ -2,8 +2,16 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { query, type PermissionResult, type PermissionUpdate, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentQuestion, PermissionOption, QuestionAnswers } from "@projai/contracts";
+import {
+  query,
+  type PermissionMode,
+  type PermissionResult,
+  type PermissionUpdate,
+  type Query,
+  type SDKMessage,
+  type SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import type { AgentQuestion, ControlChoice, PermissionOption, QuestionAnswers, SessionControls } from "@projai/contracts";
 import type { AgentEvents } from "./agents.ts";
 import { resolveAgentCommand } from "./agents.ts";
 import { commandsUpdate, describeTool, todosToPlan, toolCallUpdate, toolResultUpdate, turnOutcome, type Update } from "./claudeMap.ts";
@@ -81,6 +89,20 @@ const PERMISSION_OPTIONS = (canRemember: boolean): PermissionOption[] => [
   { optionId: "reject", name: "Reject", kind: "reject_once" },
 ];
 
+/** Claude Code's permission modes, as its terminal names them (Shift+Tab cycles the first three). */
+export const CLAUDE_MODES: ControlChoice[] = [
+  { id: "default", name: "Ask before edits", description: "Asks before editing files or running commands" },
+  { id: "acceptEdits", name: "Accept edits", description: "Edits files without asking; still asks before commands" },
+  { id: "plan", name: "Plan", description: "Read-only: explores, then proposes a plan for you to approve" },
+  { id: "bypassPermissions", name: "Bypass permissions", description: "Runs everything without asking. Use with care" },
+];
+
+const PLAN_OPTIONS: PermissionOption[] = [
+  { optionId: "plan-accept", name: "Yes, auto-accept edits", kind: "allow_always" },
+  { optionId: "plan-ask", name: "Yes, ask before edits", kind: "allow_once" },
+  { optionId: "reject", name: "No, keep planning", kind: "reject_once" },
+];
+
 /** How a Claude session process starts: a new conversation, a resumed one, or a fork ending at an earlier point. */
 export type ClaudeStart =
   | { kind: "new"; sessionId: string }
@@ -99,6 +121,8 @@ class ClaudeSession {
   private questions = new Map<string, (answers: QuestionAnswers | null) => void>();
   /** Set when this process is replaced (rewind): end quietly, without reporting an exit. */
   private silent = false;
+  /** Model and mode pickers; models are filled in once Claude Code is up. */
+  controls: SessionControls;
   private cancelled = false;
   private permissions = new Map<string, (optionId: string | null) => void>();
   private nextPermission = 1;
@@ -119,8 +143,11 @@ class ClaudeSession {
     private log: (m: string) => void,
     private onEnd: (s: ClaudeSession) => void,
     queryImpl: QueryFn,
+    prefs: { model: string | null; mode: string | null } = { model: null, mode: null },
   ) {
     this.sessionId = start.sessionId;
+    const mode = prefs.mode && CLAUDE_MODES.some((m) => m.id === prefs.mode) ? prefs.mode : "default";
+    this.controls = { models: [], model: prefs.model ?? "default", modes: CLAUDE_MODES, mode };
     const startOptions =
       start.kind === "new"
         ? { sessionId: start.sessionId }
@@ -135,7 +162,8 @@ class ClaudeSession {
         // Behave like the `claude` you run: its system prompt, your settings, CLAUDE.md, skills, MCP servers.
         systemPrompt: { type: "preset", preset: "claude_code" },
         settingSources: ["user", "project", "local"],
-        permissionMode: "default",
+        permissionMode: mode as PermissionMode,
+        ...(prefs.model && prefs.model !== "default" ? { model: prefs.model } : {}),
         includePartialMessages: true,
         // Back up files before Claude edits them, so "rewind code" can restore them.
         enableFileCheckpointing: true,
@@ -155,6 +183,11 @@ class ClaudeSession {
   async ready(): Promise<void> {
     const commands = await withTimeout(this.q.supportedCommands(), 90_000, "Claude Code did not start within 90 seconds");
     this.emit(commandsUpdate(commands));
+    const models = await this.q.supportedModels().catch(() => []);
+    this.controls = {
+      ...this.controls,
+      models: models.map((m) => ({ id: m.value, name: m.displayName || m.value, description: m.description || null })),
+    };
     void this.pump();
   }
 
@@ -178,6 +211,24 @@ class ClaudeSession {
 
   rewindFiles(messageId: string, dryRun = false) {
     return this.q.rewindFiles(messageId, { dryRun });
+  }
+
+  async setModel(id: string) {
+    await this.q.setModel(id === "default" ? undefined : id);
+    this.setControls({ model: id });
+  }
+
+  async setMode(id: string) {
+    if (!CLAUDE_MODES.some((m) => m.id === id)) throw new Error(`Unknown mode: ${id}`);
+    await this.q.setPermissionMode(id as PermissionMode);
+    this.setControls({ mode: id });
+  }
+
+  private setControls(patch: Partial<SessionControls>) {
+    const next = { ...this.controls, ...patch };
+    if (next.model === this.controls.model && next.mode === this.controls.mode) return;
+    this.controls = next;
+    this.emit({ sessionUpdate: "controls_update", controls: next });
   }
 
   answerQuestion(requestId: string, answers: QuestionAnswers | null) {
@@ -221,6 +272,7 @@ class ClaudeSession {
   ): Promise<PermissionResult> {
     const requestId = String(this.nextPermission++);
     if (name === "AskUserQuestion") return this.askQuestions(requestId, input, opts.signal);
+    if (name === "ExitPlanMode") return this.approvePlan(requestId, input, opts);
     const view = describeTool(name, input, this.cwd);
     const canRemember = (opts.suggestions?.length ?? 0) > 0;
     return new Promise((resolve) => {
@@ -238,6 +290,34 @@ class ClaudeSession {
         requestId,
         { toolCallId: opts.toolUseID ?? "", title: opts.title ?? view.title, kind: view.kind },
         PERMISSION_OPTIONS(canRemember),
+      );
+    });
+  }
+
+  /**
+   * Leaving plan mode: Claude presents its plan and waits. Like Claude Code, approving picks how to continue
+   * (auto-accept edits, or ask for each); rejecting keeps Claude planning.
+   */
+  private approvePlan(requestId: string, input: Obj, opts: { signal: AbortSignal; toolUseID?: string }): Promise<PermissionResult> {
+    return new Promise((resolve) => {
+      const finish = (optionId: string | null) => {
+        this.permissions.delete(requestId);
+        if (optionId === "plan-accept" || optionId === "plan-ask") {
+          const mode = optionId === "plan-accept" ? "acceptEdits" : "default";
+          void this.setMode(mode)
+            .catch((e: unknown) => this.log(`could not switch mode after plan approval: ${String(e)}`))
+            .finally(() => resolve({ behavior: "allow", updatedInput: input }));
+        } else if (optionId === "reject") {
+          resolve({ behavior: "deny", message: "The user wants to keep planning. Revise the plan based on their next message." });
+        } else resolve({ behavior: "deny", message: "The user stopped this turn.", interrupt: true });
+      };
+      this.permissions.set(requestId, finish);
+      opts.signal.addEventListener("abort", () => this.permissions.has(requestId) && finish(null), { once: true });
+      this.events.permissionRequest(
+        this.key,
+        requestId,
+        { toolCallId: opts.toolUseID ?? "", title: "Claude's plan is ready. Start coding?", kind: "switch_mode", plan: typeof input.plan === "string" ? input.plan : "" },
+        PLAN_OPTIONS,
       );
     });
   }
@@ -318,6 +398,11 @@ class ClaudeSession {
             const id = String(b.id);
             const name = String(b.name);
             const input = (b.input ?? {}) as Obj;
+            // The plan approval card shows ExitPlanMode; no separate tool card.
+            if (name === "ExitPlanMode") {
+              this.toolKinds.set(id, "plan");
+              continue;
+            }
             if (name === "TodoWrite") {
               const plan = todosToPlan(input);
               if (plan) this.emit(plan);
@@ -357,6 +442,10 @@ class ClaudeSession {
         const s = m as unknown as Obj;
         if (s.subtype === "commands_changed" && Array.isArray(s.commands)) {
           this.emit(commandsUpdate(s.commands as { name: string; description: string }[]));
+        }
+        // Claude changed its own mode (e.g. it entered plan mode, or a plan was approved).
+        if (s.subtype === "status" && typeof s.permissionMode === "string" && CLAUDE_MODES.some((m) => m.id === s.permissionMode)) {
+          this.setControls({ mode: s.permissionMode });
         }
         // What info commands like /context, /usage, /mcp print.
         if (s.subtype === "local_command_output" && typeof s.content === "string") {
@@ -400,17 +489,31 @@ export class ClaudeDriver {
     return s;
   }
 
-  async start(key: string, cwd: string, loadSessionId: string | null) {
+  async start(key: string, cwd: string, loadSessionId: string | null, prefs: { model: string | null; mode: string | null } = { model: null, mode: null }) {
     if (this.sessions.has(key)) throw new Error("This session's agent is already running");
     if (!existsSync(cwd)) throw new Error(`Repository folder not found: ${cwd}`);
     const exe = resolveClaudeExecutable();
     if (!exe) throw new Error("Claude Code is not installed on this machine. Install it (https://claude.com/claude-code), run `claude` once to log in, then try again.");
     const start: ClaudeStart = loadSessionId ? { kind: "resume", sessionId: loadSessionId } : { kind: "new", sessionId: randomUUID() };
-    const session = await this.launch(key, cwd, exe, start);
-    return { acpSessionId: session.sessionId, agentInfo: claudeVersion(exe), canResume: true };
+    const session = await this.launch(key, cwd, exe, start, prefs);
+    return { acpSessionId: session.sessionId, agentInfo: claudeVersion(exe), canResume: true, controls: session.controls };
   }
 
-  private async launch(key: string, cwd: string, exe: string, start: ClaudeStart): Promise<ClaudeSession> {
+  setModel(key: string, model: string) {
+    return this.get(key).setModel(model);
+  }
+
+  setMode(key: string, mode: string) {
+    return this.get(key).setMode(mode);
+  }
+
+  private async launch(
+    key: string,
+    cwd: string,
+    exe: string,
+    start: ClaudeStart,
+    prefs: { model: string | null; mode: string | null } = { model: null, mode: null },
+  ): Promise<ClaudeSession> {
     const session = new ClaudeSession(
       key,
       start,
@@ -421,6 +524,7 @@ export class ClaudeDriver {
       // Only forget the session if it is still the current one (a rewind replaces it).
       (s) => this.sessions.get(key) === s && this.sessions.delete(key),
       this.queryImpl,
+      prefs,
     );
     this.sessions.set(key, session);
     try {
@@ -463,7 +567,8 @@ export class ClaudeDriver {
     current.stop(true);
     const sessionId = randomUUID();
     const start: ClaudeStart = o.resumeAt ? { kind: "fork", from: current.sessionId, at: o.resumeAt, sessionId } : { kind: "new", sessionId };
-    await this.launch(key, o.cwd, exe, start);
+    // The forked process keeps the model and mode you had.
+    await this.launch(key, o.cwd, exe, start, { model: current.controls.model, mode: current.controls.mode });
     return { acpSessionId: sessionId, filesChanged, codeError };
   }
 

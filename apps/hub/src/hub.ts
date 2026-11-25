@@ -234,6 +234,14 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       await sessions.respondPermission(sessionId, requestId, optionId);
       return { ok: true as const };
     },
+    "sessions.setModel": async ({ sessionId, model }) => {
+      await sessions.setControl(sessionId, "model", model);
+      return { ok: true as const };
+    },
+    "sessions.setMode": async ({ sessionId, mode }) => {
+      await sessions.setControl(sessionId, "mode", mode);
+      return { ok: true as const };
+    },
     "sessions.answerQuestion": async ({ sessionId, requestId, answers }) => {
       await sessions.answerQuestion(sessionId, requestId, answers);
       return { ok: true as const };

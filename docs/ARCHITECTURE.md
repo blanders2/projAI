@@ -89,6 +89,14 @@
     `rewind` event; `reduceTranscript` hides everything from the target message on, and `planRewind` (contracts)
     finds the fork point while honoring earlier rewinds. Verified with real Claude Code 2.1.332. Like Claude Code
     itself, only edits made through Claude's file tools are restored, not changes from shell commands.
+- **Model and mode pickers for every agent.** A session's `controls` (models, modes, current choice) are stored
+  with the session and reapplied when it resumes. Claude: `supportedModels()`, `setModel()`, `setPermissionMode()`
+  over four modes (Ask before edits / Accept edits / Plan / Bypass); `status` messages keep the mode in sync when
+  Claude changes it itself; leaving plan mode (`ExitPlanMode`) shows the plan with Claude Code's three choices,
+  and approving switches to auto-accept or ask-before-edits. ACP agents: session modes (`session/set_mode`) and the
+  config option with category `"model"` (`session/set_config_option`), followed via `current_mode_update` /
+  `config_option_update`. hostd reports changes as a `controls_update`, which the hub stores and does not put in
+  the transcript. Shift+Tab cycles modes, as in Claude Code.
 - **Agents run where the code is.** hostd spawns the agent in the repo folder on the repo's machine. Commands come
   from `packages/contracts/src/agents.ts`; override per machine with `PROJAI_AGENT_<KIND>` (e.g.
   `PROJAI_AGENT_GEMINI="/opt/gemini/bin/gemini --acp"`, or a JSON array).

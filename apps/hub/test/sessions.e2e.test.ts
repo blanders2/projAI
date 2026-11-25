@@ -165,6 +165,39 @@ describe("agent sessions", () => {
     expect(last?.type === "error" && last.message).toMatch(/exited \(code 3\)/);
   });
 
+  it("offers the agent's models and modes, switches them, follows the agent, and remembers them on resume", async () => {
+    await until("controls", () => session(id)?.controls);
+    expect(session(id)!.controls).toEqual({
+      models: [
+        { id: "small", name: "Small", description: null },
+        { id: "large", name: "Large", description: "Slower, smarter" },
+      ],
+      model: "small",
+      modes: [
+        { id: "ask", name: "Ask", description: null },
+        { id: "code", name: "Code", description: "Edits freely" },
+      ],
+      mode: "ask",
+    });
+    await client.call("sessions.setModel", { sessionId: id, model: "large" });
+    await until("model large", () => session(id)?.controls?.model === "large");
+
+    // The agent changes its own mode: the picker follows.
+    await client.call("sessions.prompt", { sessionId: id, text: "switch mode" });
+    await until("mode code", () => session(id)?.controls?.mode === "code");
+    await until("idle", () => session(id)?.status === "idle");
+
+    // Stop and resume: the agent reloads with its defaults; projAI puts the user's choices back.
+    await client.call("sessions.stop", { sessionId: id });
+    await waitStatus(id, "stopped");
+    await client.call("sessions.setMode", { sessionId: id, mode: "ask" }); // chosen while stopped: remembered
+    await until("mode ask", () => session(id)?.controls?.mode === "ask");
+    const turnsBefore = [...(pushed.get(id)?.values() ?? [])].filter((e) => e.event.kind === "turn_end").length;
+    await client.call("sessions.prompt", { sessionId: id, text: "hi" });
+    await waitTurns(id, turnsBefore + 1);
+    expect(session(id)!.controls).toMatchObject({ model: "large", mode: "ask" });
+  });
+
   it("reports a missing agent clearly and removes sessions", async () => {
     process.env.PROJAI_AGENT_OPENCODE = "/definitely/not/here/opencode acp";
     const s = await client.call("sessions.create", { repoId, agent: "opencode" });

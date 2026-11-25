@@ -39,6 +39,8 @@ export type TranscriptItem =
       requestId: string;
       title: string;
       options: PermissionOption[];
+      /** Claude's plan when it asks to leave plan mode (ExitPlanMode). */
+      plan: string | null;
       /** undefined while waiting; null when cancelled. */
       chosen: string | null | undefined;
     }
@@ -159,7 +161,8 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
         const tc = event.toolCall ?? {};
         const id = str(tc.toolCallId);
         const title = str(tc.title) ?? (id ? tools.get(id)?.title : undefined) ?? "The agent wants to run a tool";
-        const item = { type: "permission" as const, key, requestId: event.requestId, title, options: event.options, chosen: undefined };
+        const plan = str(tc.plan);
+        const item = { type: "permission" as const, key, requestId: event.requestId, title, options: event.options, plan, chosen: undefined };
         permissions.set(event.requestId, item);
         items.push(item);
         break;

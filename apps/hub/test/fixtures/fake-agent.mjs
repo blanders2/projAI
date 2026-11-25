@@ -15,6 +15,12 @@ const save = (s) => stateFile && fs.writeFileSync(stateFile, JSON.stringify(s));
 const cancelled = new Map(); // sessionId -> resolve fn
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const text = (t) => ({ type: "text", text: t });
+// Modes and a model option, like agents that support session/set_mode and config options.
+const MODES = { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }, { id: "code", name: "Code", description: "Edits freely" }] };
+const modelOption = (current) => ({
+  id: "model", name: "Model", category: "model", type: "select", currentValue: current,
+  options: [{ value: "small", name: "Small" }, { value: "large", name: "Large", description: "Slower, smarter" }],
+});
 
 const app = agent({ name: "fake-agent" })
   .onRequest(methods.agent.initialize, () => ({
@@ -33,8 +39,10 @@ const app = agent({ name: "fake-agent" })
       sessionId,
       update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "review", description: "Review changes" }] },
     });
-    return { sessionId };
+    return { sessionId, modes: MODES, configOptions: [modelOption("small")] };
   })
+  .onRequest(methods.agent.session.setMode, () => ({}))
+  .onRequest(methods.agent.session.setConfigOption, ({ params }) => ({ configOptions: [modelOption(params.value)] }))
   .onRequest(methods.agent.session.load, async ({ params, client }) => {
     const s = load();
     if (!s[params.sessionId]) throw new Error(`unknown session ${params.sessionId}`);
@@ -44,7 +52,8 @@ const app = agent({ name: "fake-agent" })
         update: { sessionUpdate: "user_message_chunk", content: text(h) },
       });
     }
-    return {};
+    // A reloaded session starts from the defaults again; projAI reapplies the user's choices.
+    return { modes: MODES, configOptions: [modelOption("small")] };
   })
   .onNotification(methods.agent.session.cancel, ({ params }) => {
     cancelled.get(params.sessionId)?.();
@@ -56,6 +65,12 @@ const app = agent({ name: "fake-agent" })
     s[sessionId]?.history.push(prompt);
     save(s);
     const update = (u) => client.notify(methods.client.session.update, { sessionId, update: u });
+
+    if (prompt === "switch mode") {
+      await update({ sessionUpdate: "current_mode_update", currentModeId: "code" });
+      await update({ sessionUpdate: "agent_message_chunk", content: text("Switched to code mode") });
+      return { stopReason: "end_turn" };
+    }
 
     if (prompt === "crash") {
       await update({ sessionUpdate: "agent_message_chunk", content: text("about to crash") });

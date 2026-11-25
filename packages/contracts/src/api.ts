@@ -13,6 +13,7 @@ import {
   PushSubscriptionInfo,
   RemoteMode,
   RemoteStatus,
+  SessionControls,
   Repo,
   Session,
   Snapshot,
@@ -98,6 +99,9 @@ export const HubMethods = {
   "sessions.stop": { params: z.object({ sessionId: z.string() }), result: Ok },
   "sessions.remove": { params: z.object({ sessionId: z.string() }), result: Ok },
   "sessions.rename": { params: z.object({ sessionId: z.string(), title: z.string().min(1) }), result: Ok },
+  /** Switch model / mode. Applied now if the agent runs, and remembered for when it resumes. */
+  "sessions.setModel": { params: z.object({ sessionId: z.string(), model: z.string() }), result: Ok },
+  "sessions.setMode": { params: z.object({ sessionId: z.string(), mode: z.string() }), result: Ok },
   "sessions.transcript": { params: z.object({ sessionId: z.string() }), result: z.object({ events: z.array(StoredEvent) }) },
 
   // Remote access. These are refused for remote clients (see LOCAL_ONLY_METHODS).
@@ -165,9 +169,24 @@ export const HostdMethods = {
    * `key` is the hub's session id; every later call and notification uses it.
    */
   "agent.start": {
-    params: z.object({ key: z.string(), agent: AgentKind, cwd: z.string(), loadSessionId: z.string().nullable() }),
-    result: z.object({ acpSessionId: z.string(), agentInfo: z.string().nullable(), canResume: z.boolean() }),
+    params: z.object({
+      key: z.string(),
+      agent: AgentKind,
+      cwd: z.string(),
+      loadSessionId: z.string().nullable(),
+      /** Model / mode to apply if the agent offers them (remembered from earlier). */
+      model: z.string().nullable().optional(),
+      mode: z.string().nullable().optional(),
+    }),
+    result: z.object({
+      acpSessionId: z.string(),
+      agentInfo: z.string().nullable(),
+      canResume: z.boolean(),
+      controls: SessionControls.nullable().optional(),
+    }),
   },
+  "agent.setModel": { params: z.object({ key: z.string(), model: z.string() }), result: Ok },
+  "agent.setMode": { params: z.object({ key: z.string(), mode: z.string() }), result: Ok },
   /** Runs one turn. Resolves when the turn ends (can take many minutes). `messageId` is a UUID for the prompt. */
   "agent.prompt": {
     params: z.object({ key: z.string(), text: z.string(), messageId: z.string().optional() }),

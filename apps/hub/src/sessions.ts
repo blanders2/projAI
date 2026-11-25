@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   AGENTS,
   HostdNotifications,
+  SessionControls,
   canCoalesce,
   coalesce,
   planRewind,
@@ -187,6 +188,19 @@ export class SessionManager {
     this.changed();
   }
 
+  /** Switches the model (or mode) now if the agent runs; either way it is remembered for the next resume. */
+  async setControl(sessionId: string, which: "model" | "mode", value: string) {
+    const session = this.require(sessionId);
+    const hostId = this.live.get(sessionId);
+    if (hostId) {
+      const peer = await this.hosts.peer(hostId);
+      if (which === "model") await peer.call("agent.setModel", { key: sessionId, model: value });
+      else await peer.call("agent.setMode", { key: sessionId, mode: value });
+    }
+    const current = this.require(sessionId).controls ?? session.controls;
+    if (current) this.update(sessionId, { controls: { ...current, [which]: value } });
+  }
+
   rename(sessionId: string, title: string) {
     this.require(sessionId);
     this.update(sessionId, { title: title.trim() });
@@ -214,6 +228,12 @@ export class SessionManager {
       const { key, update } = p.data;
       if (update.sessionUpdate === "session_info_update" && typeof update.title === "string" && update.title.trim()) {
         this.update(key, { title: update.title.trim() });
+      }
+      // The agent switched model or mode itself (e.g. Claude entering plan mode): keep the pickers in sync.
+      if (update.sessionUpdate === "controls_update") {
+        const c = SessionControls.safeParse(update.controls);
+        if (c.success) this.update(key, { controls: c.data });
+        return;
       }
       this.record(key, { kind: "update", update });
     } else if (method === "agent.permissionRequest") {
@@ -267,11 +287,25 @@ export class SessionManager {
       const peer = await this.hosts.peer(repo.hostId);
       const res = await peer.call(
         "agent.start",
-        { key: session.id, agent: session.agent, cwd: repo.path, loadSessionId },
+        {
+          key: session.id,
+          agent: session.agent,
+          cwd: repo.path,
+          loadSessionId,
+          // Reapply the model and mode chosen earlier in this session.
+          model: session.controls?.model ?? null,
+          mode: session.controls?.mode ?? null,
+        },
         { timeoutMs: START_TIMEOUT_MS },
       );
       this.live.set(session.id, repo.hostId);
-      this.update(session.id, { status: "idle", acpSessionId: res.acpSessionId, agentInfo: res.agentInfo, canResume: res.canResume });
+      this.update(session.id, {
+        status: "idle",
+        acpSessionId: res.acpSessionId,
+        agentInfo: res.agentInfo,
+        canResume: res.canResume,
+        controls: res.controls ?? null,
+      });
       if (loadSessionId) this.record(session.id, { kind: "notice", message: "Resumed the session" });
       this.log(`[session ${session.id.slice(0, 8)}] ${loadSessionId ? "resumed" : "started"} ${res.agentInfo ?? session.agent}`);
     } catch (err) {
