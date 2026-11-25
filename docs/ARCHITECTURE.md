@@ -55,8 +55,8 @@ Open questions (decide before building the stage that needs them):
   in exactly one.
 - Can agents run sessions in folders, or are folders only for browsing and opening?
 - Do trackers attach to the project, to a repository (GitHub issues belong to one), or either?
-- For tracker projects: on GitHub, is "the tracker project" a repository or a GitHub Projects board (which can span
-  repositories)? On Plan.io, does each subproject become its own projAI project, or belong to its parent's?
+- For tracker projects on GitHub: is "the tracker project" a repository or a GitHub Projects board (which can span
+  repositories)? (Decided for Plan.io: each project, subprojects included, is its own projAI project.)
 - Are files changed only through agent sessions, or also through a file browser/editor in projAI?
 
 ## Shape
@@ -278,6 +278,12 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
       tracker project; unlinking the tracker turns it back into a custom project with its last name. If a project
       has several trackers, the one it was created from (or that you choose) provides the name. The sidebar marks
       tracker projects with the tracker's icon.
+    - *You choose which tracker projects appear.* Connecting a tracker account (e.g. a Plan.io API key) does not
+      add every project it can see: a picker lists them (searchable, with their parents) and only the ones you pick
+      become projAI projects. Projects you later gain access to are not added on their own. A tracker project can
+      be removed from projAI (or hidden) without touching the tracker, and picked again later.
+    - *Plan.io subprojects* are projects of their own: each one you pick becomes its own projAI project, shown with
+      its parent's name for context (e.g. "Power board · Hardware"), not merged into the parent.
     - *Associate sessions with work items.* Any session, including ones already running or finished, can be
       associated with a bug or issue: from the session's ⋯ menu ("Associate with work item…": search the project's
       work items, or paste an issue URL or `#123`), or from the work item ("Associate session…"). A session can be
