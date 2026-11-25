@@ -22,6 +22,8 @@ const PUSH_DEBOUNCE_MS = 30;
 export class SessionManager {
   /** sessionId -> hostId, for sessions whose agent process is running. */
   private live = new Map<string, string>();
+  /** sessionId -> hostId while agent.start is in flight; agents may already send updates (e.g. their commands). */
+  private starting = new Map<string, string>();
   /** Sessions being stopped on purpose, so their exit is not reported as a crash. */
   private stopping = new Set<string>();
   private lastEvent = new Map<string, StoredEvent>();
@@ -148,7 +150,8 @@ export class SessionManager {
     if (this.closed) return;
     if (method === "agent.update") {
       const p = HostdNotifications["agent.update"].safeParse(params);
-      if (!p.success || p.data.replay || this.live.get(p.data.key) !== hostId) return;
+      if (!p.success || p.data.replay) return;
+      if ((this.live.get(p.data.key) ?? this.starting.get(p.data.key)) !== hostId) return;
       const { key, update } = p.data;
       if (update.sessionUpdate === "session_info_update" && typeof update.title === "string" && update.title.trim()) {
         this.update(key, { title: update.title.trim() });
@@ -192,6 +195,7 @@ export class SessionManager {
     const repo = this.store.getRepo(session.repoId);
     if (!repo) throw new Error("This session's repo was removed");
     this.update(session.id, { status: "starting", error: null });
+    this.starting.set(session.id, repo.hostId);
     try {
       const peer = await this.hosts.peer(repo.hostId);
       const res = await peer.call(
@@ -207,6 +211,8 @@ export class SessionManager {
       const message = errorText(err);
       this.record(session.id, { kind: "error", message });
       this.update(session.id, { status: loadSessionId ? "stopped" : "error", error: message });
+    } finally {
+      this.starting.delete(session.id);
     }
   }
 

@@ -1,0 +1,141 @@
+/**
+ * Pure helpers that turn Claude Agent SDK data into the transcript's update
+ * shape (the same `session/update` objects every other agent produces), so the
+ * hub and UI treat Claude like any other agent. No SDK runtime imports here.
+ */
+import path from "node:path";
+
+type Obj = Record<string, unknown>;
+export type Update = Record<string, unknown>;
+
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const text = (t: string) => ({ type: "text", text: t });
+
+function rel(cwd: string, p: string | null): string {
+  if (!p) return "";
+  const r = path.relative(cwd, p);
+  return r && !r.startsWith("..") && !path.isAbsolute(r) ? r : p;
+}
+
+function clip(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+}
+
+export interface ToolView {
+  title: string;
+  kind: string; // read | edit | delete | move | search | execute | think | fetch | other
+  content: Obj[];
+  locations: { path: string; line?: number }[];
+}
+
+/** Title, kind, diff content and file locations for one Claude tool call. */
+export function describeTool(name: string, input: Obj, cwd: string): ToolView {
+  const file = str(input.file_path) ?? str(input.notebook_path) ?? str(input.path);
+  const loc = file ? [{ path: file, ...(typeof input.offset === "number" ? { line: input.offset } : {}) }] : [];
+  switch (name) {
+    case "Bash":
+      return { title: clip(str(input.description) ?? str(input.command) ?? "Run command", 120), kind: "execute", content: str(input.command) ? [{ type: "content", content: text(`$ ${input.command}`) }] : [], locations: [] };
+    case "Read":
+      return { title: `Read ${rel(cwd, file)}`, kind: "read", content: [], locations: loc };
+    case "Edit":
+      return {
+        title: `Edit ${rel(cwd, file)}`,
+        kind: "edit",
+        content: [{ type: "diff", path: rel(cwd, file), oldText: str(input.old_string) ?? "", newText: str(input.new_string) ?? "" }],
+        locations: loc,
+      };
+    case "MultiEdit":
+      return {
+        title: `Edit ${rel(cwd, file)}`,
+        kind: "edit",
+        content: (Array.isArray(input.edits) ? (input.edits as Obj[]) : []).map((e) => ({
+          type: "diff",
+          path: rel(cwd, file),
+          oldText: str(e.old_string) ?? "",
+          newText: str(e.new_string) ?? "",
+        })),
+        locations: loc,
+      };
+    case "Write":
+      return { title: `Write ${rel(cwd, file)}`, kind: "edit", content: [{ type: "diff", path: rel(cwd, file), oldText: null, newText: str(input.content) ?? "" }], locations: loc };
+    case "NotebookEdit":
+      return { title: `Edit notebook ${rel(cwd, file)}`, kind: "edit", content: [], locations: loc };
+    case "Glob":
+      return { title: `Find ${str(input.pattern) ?? ""}`, kind: "search", content: [], locations: [] };
+    case "Grep":
+      return { title: `Search for ${clip(str(input.pattern) ?? "", 80)}`, kind: "search", content: [], locations: [] };
+    case "WebFetch":
+      return { title: `Fetch ${str(input.url) ?? ""}`, kind: "fetch", content: [], locations: [] };
+    case "WebSearch":
+      return { title: `Search the web: ${clip(str(input.query) ?? "", 80)}`, kind: "fetch", content: [], locations: [] };
+    case "Task":
+    case "Agent":
+      return { title: `Subagent: ${clip(str(input.description) ?? str(input.subagent_type) ?? "task", 80)}`, kind: "think", content: [], locations: [] };
+    default: {
+      const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+      return { title: mcp ? `${mcp[1]}: ${mcp[2]}` : name, kind: "other", content: [], locations: [] };
+    }
+  }
+}
+
+/** TodoWrite is Claude's plan: show it as the plan, not as a tool card. */
+export function todosToPlan(input: Obj): Update | null {
+  if (!Array.isArray(input.todos)) return null;
+  return {
+    sessionUpdate: "plan",
+    entries: (input.todos as Obj[]).map((t) => ({
+      content: str(t.content) ?? str(t.activeForm) ?? "",
+      status: str(t.status) ?? "pending",
+      priority: str(t.priority) ?? "medium",
+    })),
+  };
+}
+
+export function toolCallUpdate(id: string, name: string, input: Obj, cwd: string): Update {
+  const v = describeTool(name, input, cwd);
+  return { sessionUpdate: "tool_call", toolCallId: id, title: v.title, kind: v.kind, status: "pending", content: v.content, locations: v.locations, rawInput: input };
+}
+
+const RESULT_LIMIT = 2000;
+
+/** The text of a tool_result block's content (string or content blocks). */
+export function toolResultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return (content as Obj[])
+    .map((b) => (b.type === "text" ? (str(b.text) ?? "") : b.type === "image" ? "[image]" : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Update for a finished tool call. Edits keep their diff (already shown);
+ * reads don't repeat file contents; everything else shows a clipped result.
+ */
+export function toolResultUpdate(id: string, toolKind: string | undefined, block: Obj): Update {
+  const failed = block.is_error === true;
+  const out = toolResultText(block.content).trim();
+  const showText = failed || (toolKind !== "edit" && toolKind !== "read");
+  return {
+    sessionUpdate: "tool_call_update",
+    toolCallId: id,
+    status: failed ? "failed" : "completed",
+    ...(showText && out ? { content: [{ type: "content", content: text(clip(out, RESULT_LIMIT)) }] } : {}),
+  };
+}
+
+export function commandsUpdate(commands: { name: string; description: string }[]): Update {
+  return { sessionUpdate: "available_commands_update", availableCommands: commands.map((c) => ({ name: c.name, description: c.description })) };
+}
+
+/** Maps an SDK `result` message to a stop reason, or an error message for failed turns. */
+export function turnOutcome(result: Obj, cancelled: boolean): { stopReason: string } | { error: string } {
+  if (cancelled) return { stopReason: "cancelled" };
+  const subtype = str(result.subtype);
+  if (subtype === "error_max_turns") return { stopReason: "max_turn_requests" };
+  if (result.is_error === true || (subtype && subtype !== "success")) {
+    const errors = Array.isArray(result.errors) ? (result.errors as unknown[]).map(String).join("; ") : "";
+    return { error: str(result.result) || errors || `Claude Code stopped (${subtype ?? "error"})` };
+  }
+  return { stopReason: "end_turn" };
+}

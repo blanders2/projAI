@@ -27,8 +27,9 @@
  │ apps/hostd     │              │ apps/hostd     │   one per machine,
  │ (this machine) │              │ (Linux/Windows)│   single bundled file
  └───────┬────────┘              └───────┬────────┘
-     ACP over stdio (JSON-RPC 2.0), one process per session
-   gemini --acp · opencode acp · claude-agent-acp · grok agent stdio
+   one process per session, in the repo folder:
+   ACP (JSON-RPC over stdio): gemini --acp · opencode acp · grok agent stdio
+   Claude Agent SDK:          your installed `claude`
 ```
 
 ### Packages
@@ -60,12 +61,20 @@
 - **Status polling.** `git status` every 30s per connected repo; `git fetch --prune` every 5 minutes (and on
   connect / manual refresh), with `GIT_TERMINAL_PROMPT=0` so fetches never block on credentials. A failed fetch keeps
   the last counts and shows the error.
-- **Agents speak ACP.** Every supported CLI has an Agent Client Protocol mode (verified: `gemini --acp` and
-  `opencode acp` from their `--help`; the `claude-agent-acp` adapter (`@agentclientprotocol/claude-agent-acp`,
-  formerly Zed's) for Claude Code, which bundles a native Claude Code build that tracks releases; `grok agent stdio` from
-  T3 Code's Grok provider). hostd implements the client side with a ~150-line JSON-RPC layer and takes only *types*
-  from `@agentclientprotocol/sdk`, so the bundle stays small. projAI advertises no fs/terminal client capabilities,
-  so agents use their own file and shell tools.
+- **Agents speak ACP, except Claude.** Gemini, OpenCode and Grok have Agent Client Protocol modes (verified:
+  `gemini --acp` and `opencode acp` from their `--help`; `grok agent stdio` from T3 Code's Grok provider). hostd
+  implements the client side with a ~150-line JSON-RPC layer and takes only *types* from `@agentclientprotocol/sdk`.
+  projAI advertises no fs/terminal client capabilities, so agents use their own file and shell tools.
+- **Claude Code runs through Anthropic's Agent SDK, using the installed `claude`** (user decision; T3 Code and
+  Orca do the same). One long-lived `claude` process per session in streaming-input mode, with the Claude Code
+  system prompt preset and user/project/local settings, so it behaves like the terminal (skills, MCP servers,
+  `CLAUDE.md`, claude.ai connectors). `canUseTool` drives projAI's permission prompts (Allow / Always allow /
+  Reject); `interrupt()` cancels; projAI assigns the session UUID and passes it back as `resume`. Messages are mapped
+  to the same `session/update` shapes as ACP agents: streamed text and thinking deltas (full messages only when no
+  deltas arrived), tool calls with titles, kinds and diffs, `TodoWrite` as the plan, tool results (clipped; reads
+  and edits don't repeat file contents), slash commands; subagent internals stay inside their tool card. The SDK is
+  bundled into hostd (about 2 MB total) without its per-platform Claude Code binaries. Verified against real
+  Claude Code 2.1.332: start, skills, streaming, a Write permission prompt with its diff, and the file written.
 - **Agents run where the code is.** hostd spawns the agent in the repo folder on the repo's machine. Commands come
   from `packages/contracts/src/agents.ts`; override per machine with `PROJAI_AGENT_<KIND>` (e.g.
   `PROJAI_AGENT_GEMINI="/opt/gemini/bin/gemini --acp"`, or a JSON array).
@@ -140,4 +149,4 @@ Session status: `starting → idle ⇄ running ⇄ awaiting-approval`, and `stop
   the generated unit file is unit-tested.
 - Verified against real CLIs in the build container only up to the model call (no credentials or model network
   access there): Gemini CLI 0.70 (handshake, then a clear sign-in error), OpenCode 1.19.6 (session created, prompt
-  sent), claude-agent-acp 0.112.0 / Claude Code 2.1.331 (session created, user and project skills loaded). Grok Build has not been run.
+  sent), Claude Code 2.1.332 via the Agent SDK (full turns incl. permission prompt and edit). Grok Build has not been run.

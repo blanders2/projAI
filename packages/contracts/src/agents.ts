@@ -1,10 +1,11 @@
 import type { AgentKind } from "./model.ts";
 
 /**
- * How each agent CLI is started in ACP (Agent Client Protocol) mode.
- * Verified against the CLIs' own --help (gemini 0.70, opencode 1.19) and
- * T3 Code's Grok provider; Claude Code goes through the ACP project's adapter
- * (claude-agent-acp, originally by Zed), which wraps the Claude Agent SDK.
+ * How each agent CLI is started. Gemini, OpenCode and Grok run in ACP (Agent
+ * Client Protocol) mode, verified against the CLIs' own --help (gemini 0.70,
+ * opencode 1.19) and T3 Code's Grok provider. Claude Code is the exception:
+ * hostd runs the installed `claude` through the Claude Agent SDK, like T3 Code
+ * and Orca do; its candidates here are only used to find that executable.
  *
  * `candidates` are tried in order; the first whose executable is on PATH wins.
  * Override per host with PROJAI_AGENT_<KIND>, e.g.
@@ -21,10 +22,9 @@ export const AGENTS: Record<AgentKind, AgentSpec> = {
   claude: {
     kind: "claude",
     label: "Claude Code",
-    // The adapter bundles its own Claude Code build (Agent SDK). It moved from @zed-industries/claude-agent-acp
-    // (deprecated, stuck on Claude Code 2.1.83) to @agentclientprotocol/claude-agent-acp; the binary name is the same.
-    candidates: [["claude-agent-acp"], ["npx", "-y", "@agentclientprotocol/claude-agent-acp@latest"]],
-    hint: "npm install -g @agentclientprotocol/claude-agent-acp (uses your Claude Code login or ANTHROPIC_API_KEY)",
+    // Not ACP: hostd drives your installed `claude` through Anthropic's Claude Agent SDK (apps/hostd/src/claude.ts).
+    candidates: [["claude"]],
+    hint: "Install Claude Code (https://claude.com/claude-code) and run `claude` once to log in",
   },
   gemini: {
     kind: "gemini",

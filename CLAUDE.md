@@ -16,7 +16,8 @@ push notifications for approvals).
 packages/contracts   zod data model, RPC method tables, RPC peer, pure git/VS Code helpers (TS source, no build)
 packages/plugin-api  types for UI plugins (TS source, no build)
 apps/hostd           per-machine daemon, JSON-RPC over stdio, bundled to one file and copied to remote hosts;
-                     runs agent CLIs as ACP clients (src/agents.ts, src/jsonrpc.ts)
+                     runs agent CLIs as ACP clients (src/agents.ts, src/jsonrpc.ts) and Claude Code via the
+                     Agent SDK (src/claude.ts)
 apps/hub             server: node:sqlite store, host connections, repo status polling, SessionManager, WebSocket API;
                      remote access (frontend.ts listeners, deviceAuth.ts pairing, remoteAccess.ts, tailscale.ts),
                      background service (service.ts), Web Push (push.ts)
@@ -48,9 +49,16 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
   fresh `snapshot` to every client. Transcripts are the one exception: they are too big for the snapshot, so the
   UI loads an open session's events and applies `sessionEvents` pushes (`useTranscript` in `apps/web/src/hub.ts`).
   Don't add other client-side caches of server state.
-- **Agents: ACP only.** New agents are added in `packages/contracts/src/agents.ts` (command candidates plus an
-  install hint), not with bespoke integrations. Keep raw ACP updates in the transcript and teach `reduceTranscript`
-  new update kinds; unknown kinds must be ignored, not errors.
+- **Agents: ACP, except Claude.** Gemini, OpenCode and Grok (and any new agent) run in ACP mode: add them in
+  `packages/contracts/src/agents.ts` (command candidates plus an install hint). **Claude Code does not use ACP**, by
+  the user's decision: hostd drives the user's installed `claude` through `@anthropic-ai/claude-agent-sdk`
+  (`apps/hostd/src/claude.ts`, mapping in `claudeMap.ts`), translating SDK messages into the same `session/update`
+  shapes, so the hub, transcript and UI stay agent-agnostic. Don't reintroduce `claude-agent-acp`. Keep raw updates
+  in the transcript and teach `reduceTranscript` new update kinds; unknown kinds must be ignored, not errors.
+- **The Agent SDK is bundled into hostd** (CJS, with an `import.meta.url` shim in the build script). Its
+  per-platform Claude Code binaries (~380 MB each) are stripped by `.pnpmfile.cjs`; projAI always passes
+  `pathToClaudeCodeExecutable`. Keep `systemPrompt: { type: "preset", preset: "claude_code" }` and
+  `settingSources: ["user", "project", "local"]`, or Claude stops behaving like the user's terminal `claude`.
 - **Remote access is a separate listener.** Never relax the local listener's checks to make remote work. New hub
   methods are available to paired devices by default; add them to `LOCAL_ONLY_METHODS` if they change remote access
   or act on the desktop itself (launching programs). UI for such features is hidden when `client.remote` is true.
@@ -89,8 +97,10 @@ Don't build plugins unless asked.**
 
 - There is no `ssh` client here, so SSH hosts can only be tested with unit tests. Say so when reporting.
 - Real agent CLIs can be installed in a scratch folder (`npm i @google/gemini-cli opencode-ai
-  @agentclientprotocol/claude-agent-acp`; the old `@zed-industries/...` name is deprecated), but there are no model credentials and model hosts are blocked, so they can be
-  tested only up to the first model call.
+  @anthropic-ai/claude-code`). Gemini/OpenCode have no credentials here, so they stop at the first model call.
+  **Claude is different:** this container's environment and network give child processes working Claude access, so
+  a real `claude` started by tests makes real model calls on the user's account. Keep real-Claude runs to a few
+  deliberate, tiny prompts and say so; automated tests use the scripted `query` in `apps/hostd/test/claude.test.ts`.
 - No Tailscale and no systemd here: remote access is tested with `apps/hub/test/fixtures/fake-tailscale.mjs`
   (`PROJAI_TAILSCALE` points at it; it reports node "box.tail123.ts.net" at 127.0.0.1), and phone views with
   Playwright device emulation against the remote listener on 127.0.0.1:4318.

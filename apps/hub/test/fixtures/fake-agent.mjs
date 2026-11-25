@@ -23,11 +23,16 @@ const app = agent({ name: "fake-agent" })
     agentInfo: { name: "fake-agent", version: "1.0.0" },
     authMethods: [],
   }))
-  .onRequest(methods.agent.session.new, () => {
+  .onRequest(methods.agent.session.new, async ({ client }) => {
     const s = load();
     const sessionId = `fake-${Object.keys(s).length + 1}-${process.pid}`;
     s[sessionId] = { history: [] };
     save(s);
+    // Announce commands before answering, as some agents (and projAI's Claude driver) do.
+    await client.notify(methods.client.session.update, {
+      sessionId,
+      update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "review", description: "Review changes" }] },
+    });
     return { sessionId };
   })
   .onRequest(methods.agent.session.load, async ({ params, client }) => {

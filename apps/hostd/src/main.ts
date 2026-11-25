@@ -1,10 +1,11 @@
 import os from "node:os";
 import { HostdMethods, RpcPeer, createLineDecoder, type Platform } from "@projai/contracts";
-import { AgentManager, detectAgents } from "./agents.ts";
+import { AgentManager, detectAgents, type AgentEvents } from "./agents.ts";
+import { ClaudeDriver } from "./claude.ts";
 import { listDir } from "./fs.ts";
 import { gitStatus } from "./git.ts";
 
-export const HOSTD_VERSION = "0.3.0";
+export const HOSTD_VERSION = "0.4.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -29,24 +30,36 @@ const peer: RpcPeer<Record<never, never>, typeof HostdMethods> = new RpcPeer({
     "fs.list": ({ path }) => listDir(path),
 
     "agent.detect": () => ({ agents: detectAgents() }),
-    "agent.start": ({ key, agent, cwd, loadSessionId }) => agents.start(key, agent, cwd, loadSessionId),
-    "agent.prompt": ({ key, text }) => agents.prompt(key, text),
-    "agent.cancel": ({ key }) => (agents.cancel(key), ok),
-    "agent.permission": ({ key, requestId, optionId }) => (agents.answerPermission(key, requestId, optionId), ok),
-    "agent.stop": ({ key }) => (agents.stop(key), ok),
+    // Claude goes through the Agent SDK driver; every other agent through ACP.
+    "agent.start": ({ key, agent, cwd, loadSessionId }) =>
+      agent === "claude" ? claude.start(key, cwd, loadSessionId) : agents.start(key, agent, cwd, loadSessionId),
+    "agent.prompt": ({ key, text }) => (claude.owns(key) ? claude.prompt(key, text) : agents.prompt(key, text)),
+    "agent.cancel": async ({ key }) => {
+      if (claude.owns(key)) await claude.cancel(key);
+      else agents.cancel(key);
+      return ok;
+    },
+    "agent.permission": ({ key, requestId, optionId }) => {
+      if (claude.owns(key)) claude.answerPermission(key, requestId, optionId);
+      else agents.answerPermission(key, requestId, optionId);
+      return ok;
+    },
+    "agent.stop": ({ key }) => {
+      if (claude.owns(key)) claude.stop(key);
+      else agents.stop(key);
+      return ok;
+    },
   },
 });
 
 // Agent activity flows to the hub as notifications (see HostdNotifications).
-const agents = new AgentManager(
-  {
-    update: (key, update, replay) => peer.notify("agent.update", { key, update, replay }),
-    permissionRequest: (key, requestId, toolCall, options) =>
-      peer.notify("agent.permissionRequest", { key, requestId, toolCall, options }),
-    exited: (key, reason) => peer.notify("agent.exited", { key, reason }),
-  },
-  (m) => log(m),
-);
+const events: AgentEvents = {
+  update: (key, update, replay) => peer.notify("agent.update", { key, update, replay }),
+  permissionRequest: (key, requestId, toolCall, options) => peer.notify("agent.permissionRequest", { key, requestId, toolCall, options }),
+  exited: (key, reason) => peer.notify("agent.exited", { key, reason }),
+};
+const agents = new AgentManager(events, (m) => log(m));
+const claude = new ClaudeDriver(events, (m) => log(m));
 
 process.stdin.setEncoding("utf8");
 process.stdin.on(
@@ -59,6 +72,7 @@ process.stdin.on(
 // The hub owns our lifetime: when the pipe (or ssh session) closes, stop the agents and exit.
 process.stdin.on("end", () => {
   agents.stopAll();
+  claude.stopAll();
   process.exit(0);
 });
 log(`ready v${HOSTD_VERSION} on ${os.platform()} node ${process.version}`);

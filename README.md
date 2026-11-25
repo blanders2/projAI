@@ -17,11 +17,11 @@ none built yet).
 - For remote hosts: an OpenSSH client locally, key or agent auth to the host (no password prompts), and Node.js
   on the remote `PATH` for non-interactive sessions (`ssh host node --version` must work)
 - For "Open in VS Code" on remote hosts: the `code` CLI and the Remote - SSH extension
-- Agents, installed and signed in on the machine that holds the repo (projAI runs them in ACP mode):
+- Agents, installed and signed in on the machine that holds the repo:
 
   | Agent | Install | Run as |
   |---|---|---|
-  | Claude Code | `npm i -g @agentclientprotocol/claude-agent-acp` (falls back to `npx` if missing) | `claude-agent-acp` |
+  | Claude Code | [Claude Code](https://claude.com/claude-code); run `claude` once to log in | your `claude`, via Anthropic's Agent SDK |
   | Gemini CLI | `npm i -g @google/gemini-cli`, run `gemini` once to sign in | `gemini --acp` |
   | OpenCode | `npm i -g opencode-ai`, `opencode auth login` | `opencode acp` |
   | Grok Build | xAI's Grok Build CLI | `grok agent stdio` |
@@ -57,15 +57,15 @@ Tests (unit + an end-to-end test that runs a real hub and hostd against throwawa
 pnpm test
 ```
 
-### Which Claude Code runs
+### How Claude Code runs
 
-`claude-agent-acp` includes its own Claude Code build (it tracks Claude Code releases; 0.112.0 ships 2.1.331), so
-keeping the adapter updated keeps Claude current: `npm update -g @agentclientprotocol/claude-agent-acp`. It uses
-the same login, settings, skills, MCP servers and claude.ai connectors as your terminal `claude`. To run your
-installed `claude` instead, set `CLAUDE_CODE_EXECUTABLE=$(which claude)` in the hub's environment (for the
-background service, export it and re-run `pnpm service:install`). Note that the old
-`@zed-industries/claude-agent-acp` package is deprecated and frozen on Claude Code 2.1.83; uninstall it if you
-installed it.
+projAI runs **your installed `claude`** (whatever `which claude` finds on the repo's machine) through Anthropic's
+Claude Agent SDK, the way T3 Code and Orca do. No ACP and no adapter for Claude. It's the same version as your
+terminal, with the same login, settings, `CLAUDE.md`, skills, MCP servers and claude.ai connectors. To use a
+different binary, set `CLAUDE_CODE_EXECUTABLE=/path/to/claude` (for the background service, export it and re-run
+`pnpm service:install`). The other agents run in their ACP mode. If you installed the `claude-agent-acp` adapter
+for an earlier projAI version, you can remove it (`npm uninstall -g @agentclientprotocol/claude-agent-acp
+@zed-industries/claude-agent-acp`).
 
 ## Use it from your phone
 

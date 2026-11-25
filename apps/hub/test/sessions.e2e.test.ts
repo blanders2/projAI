@@ -97,6 +97,8 @@ describe("agent sessions", () => {
     id = s.id;
     expect(s).toMatchObject({ status: "idle", agentInfo: "fake-agent 1.0.0", canResume: true, error: null });
     expect(s.acpSessionId).toMatch(/^fake-/);
+    // Commands announced while the session was still starting are kept.
+    expect((await transcript(id)).meta.commands).toEqual([{ name: "review", description: "Review changes" }]);
   });
 
   it("streams a reply, merges chunks into one stored event, and pushes it live", async () => {
@@ -108,7 +110,7 @@ describe("agent sessions", () => {
     expect(items.map((i) => i.type)).toEqual(["user", "thought", "agent", "turn_end"]);
     expect(items[2]).toMatchObject({ text: "Hello world" });
     const { events } = await client.call("sessions.transcript", { sessionId: id });
-    expect(events.filter((e) => e.event.kind === "update")).toHaveLength(2); // 4 chunks -> 1 event (+1 thought)
+    expect(events.filter((e) => e.event.kind === "update")).toHaveLength(3); // commands + thought + 4 chunks merged into 1
     expect(session(id)?.title).toBe("hi");
   });
 

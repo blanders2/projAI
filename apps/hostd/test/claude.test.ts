@@ -1,0 +1,255 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { PermissionOption } from "@projai/contracts";
+import { ClaudeDriver, type QueryFn } from "../src/claude.ts";
+import { describeTool, turnOutcome } from "../src/claudeMap.ts";
+
+/**
+ * The Claude driver against a scripted stand-in for the Agent SDK's query():
+ * it records the options projAI passes, yields Claude-style messages per
+ * prompt, and calls canUseTool like Claude Code does. (Real Claude runs were
+ * checked by hand; they need a login and cost model calls.)
+ */
+
+type Obj = Record<string, unknown>;
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-claude-"));
+let lastOptions: Obj = {};
+let interrupted = 0;
+
+/** Script: what "Claude" does for each prompt text. */
+type Ctx = { emit: (m: Obj) => void; canUseTool: (n: string, i: Obj, o: Obj) => Promise<Obj>; waitInterrupt: () => Promise<void> };
+const scripts: Record<string, (c: Ctx) => Promise<void>> = {
+  hi: async ({ emit }) => {
+    emit({ type: "stream_event", parent_tool_use_id: null, event: { type: "message_start", message: { id: "m1" } } });
+    for (const t of ["Hel", "lo"]) emit({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text: t } } });
+    // The full message repeats the streamed text; it must not be shown twice.
+    emit({ type: "assistant", parent_tool_use_id: null, message: { id: "m1", content: [{ type: "text", text: "Hello" }] } });
+    emit({ type: "result", subtype: "success", is_error: false, result: "Hello" });
+  },
+  edit: async ({ emit, canUseTool }) => {
+    emit({ type: "assistant", parent_tool_use_id: null, message: { id: "m2", content: [
+      { type: "tool_use", id: "todo1", name: "TodoWrite", input: { todos: [{ content: "Edit file", status: "in_progress" }] } },
+      { type: "tool_use", id: "t1", name: "Edit", input: { file_path: path.join(tmp, "a.ts"), old_string: "x", new_string: "y" } },
+    ] } });
+    const decision = await canUseTool("Edit", { file_path: path.join(tmp, "a.ts") }, { signal: new AbortController().signal, title: "Edit a.ts", toolUseID: "t1", suggestions: [{ type: "addRules" }] });
+    const ok = decision.behavior === "allow";
+    emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: !ok, content: ok ? "done" : "rejected" }] } });
+    emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "todo1", content: "ok" }] } });
+    emit({ type: "assistant", parent_tool_use_id: null, message: { id: "m3", content: [{ type: "text", text: ok ? "Edited." : "Skipped." }] } });
+    emit({ type: "result", subtype: "success", is_error: false });
+  },
+  bash: async ({ emit }) => {
+    emit({ type: "assistant", parent_tool_use_id: null, message: { id: "m4", content: [{ type: "tool_use", id: "b1", name: "Bash", input: { command: "ls", description: "List files" } }] } });
+    emit({ type: "assistant", parent_tool_use_id: "b1", message: { id: "sub", content: [{ type: "text", text: "subagent chatter" }] } });
+    emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "b1", content: [{ type: "text", text: "a.ts\nb.ts" }] }] } });
+    emit({ type: "result", subtype: "success", is_error: false });
+  },
+  wait: async ({ emit, waitInterrupt }) => {
+    emit({ type: "assistant", parent_tool_use_id: null, message: { id: "m5", content: [{ type: "text", text: "working…" }] } });
+    await waitInterrupt();
+    emit({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["interrupted"] });
+  },
+  fail: async ({ emit }) => emit({ type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" }),
+  crash: async () => {
+    throw new Error("Claude Code process exited with code 1");
+  },
+};
+
+/** Minimal stand-in for the SDK Query object. */
+const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content: string } }>; options: Obj }) => {
+  lastOptions = args.options;
+  const queue: Obj[] = [];
+  let wake: (() => void) | null = null;
+  let onInterrupt: (() => void) | null = null;
+  let failure: Error | null = null;
+  let finished = false;
+  const emit = (m: Obj) => {
+    queue.push(m);
+    wake?.();
+  };
+  void (async () => {
+    try {
+      for await (const msg of args.prompt) {
+        const script = scripts[msg.message.content];
+        if (!script) throw new Error(`no script for ${msg.message.content}`);
+        await script({
+          emit,
+          canUseTool: (n, i, o) => (args.options.canUseTool as (n: string, i: Obj, o: Obj) => Promise<Obj>)(n, i, o),
+          waitInterrupt: () => new Promise<void>((r) => (onInterrupt = r)),
+        });
+      }
+    } catch (e) {
+      failure = e as Error;
+    }
+    finished = true;
+    wake?.();
+  })();
+  return {
+    supportedCommands: async () => [{ name: "review", description: "Review changes", argumentHint: "" }],
+    interrupt: async () => {
+      interrupted++;
+      onInterrupt?.();
+    },
+    async *[Symbol.asyncIterator]() {
+      for (;;) {
+        if (queue.length) {
+          yield queue.shift()!;
+          continue;
+        }
+        if (failure) throw failure;
+        if (finished) return;
+        await new Promise<void>((r) => (wake = r));
+        wake = null;
+      }
+    },
+  };
+}) as unknown as QueryFn;
+
+const updates: Obj[] = [];
+const perms: { requestId: string; toolCall: Obj | null; options: PermissionOption[] }[] = [];
+const exits: string[] = [];
+const driver = new ClaudeDriver(
+  {
+    update: (_k, u) => updates.push(u),
+    permissionRequest: (_k, requestId, toolCall, options) => perms.push({ requestId, toolCall, options }),
+    exited: (_k, reason) => exits.push(reason),
+  },
+  () => {},
+  fakeQuery,
+);
+const kinds = () => updates.map((u) => u.sessionUpdate);
+const text = () => updates.filter((u) => u.sessionUpdate === "agent_message_chunk").map((u) => (u.content as Obj).text).join("");
+
+beforeAll(() => {
+  process.env.CLAUDE_CODE_EXECUTABLE = process.execPath; // any existing executable
+});
+afterAll(() => {
+  delete process.env.CLAUDE_CODE_EXECUTABLE;
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+describe("Claude driver (Agent SDK)", () => {
+  let sessionId = "";
+
+  it("starts your claude like the terminal does and reports its commands", async () => {
+    const r = await driver.start("k1", tmp, null);
+    sessionId = r.acpSessionId;
+    expect(sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(r.canResume).toBe(true);
+    expect(lastOptions).toMatchObject({
+      cwd: tmp,
+      pathToClaudeCodeExecutable: process.execPath,
+      systemPrompt: { type: "preset", preset: "claude_code" },
+      settingSources: ["user", "project", "local"],
+      permissionMode: "default",
+      includePartialMessages: true,
+      sessionId,
+    });
+    expect(lastOptions.resume).toBeUndefined();
+    expect(updates[0]).toEqual({ sessionUpdate: "available_commands_update", availableCommands: [{ name: "review", description: "Review changes" }] });
+  });
+
+  it("streams text once, even though the full message repeats it", async () => {
+    updates.length = 0;
+    expect(await driver.prompt("k1", "hi")).toEqual({ stopReason: "end_turn" });
+    expect(text()).toBe("Hello");
+  });
+
+  it("shows TodoWrite as the plan, edits as diffs, and asks permission with the tool's title", async () => {
+    updates.length = 0;
+    const turn = driver.prompt("k1", "edit");
+    await vitestUntil(() => perms.length === 1);
+    expect(perms[0]!.toolCall).toMatchObject({ toolCallId: "t1", title: "Edit a.ts", kind: "edit" });
+    expect(perms[0]!.options.map((o) => o.name)).toEqual(["Allow", "Always allow", "Reject"]);
+    driver.answerPermission("k1", perms[0]!.requestId, "allow");
+    expect(await turn).toEqual({ stopReason: "end_turn" });
+    expect(kinds()).toEqual(["plan", "tool_call", "tool_call_update", "agent_message_chunk"]);
+    expect(updates[1]).toMatchObject({ title: "Edit a.ts", kind: "edit", content: [{ type: "diff", path: "a.ts", oldText: "x", newText: "y" }] });
+    expect(updates[2]).toEqual({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" }); // diff kept, no text dump
+    expect(text()).toBe("Edited.");
+  });
+
+  it("a rejected tool fails and the turn continues", async () => {
+    updates.length = 0;
+    perms.length = 0;
+    const turn = driver.prompt("k1", "edit");
+    await vitestUntil(() => perms.length === 1);
+    driver.answerPermission("k1", perms[0]!.requestId, "reject");
+    await turn;
+    expect(updates.find((u) => u.sessionUpdate === "tool_call_update")).toMatchObject({ status: "failed" });
+    expect(text()).toBe("Skipped.");
+  });
+
+  it("shows command output, and hides subagent internals", async () => {
+    updates.length = 0;
+    await driver.prompt("k1", "bash");
+    expect(updates.find((u) => u.sessionUpdate === "tool_call")).toMatchObject({ title: "List files", kind: "execute" });
+    expect(updates.find((u) => u.sessionUpdate === "tool_call_update")).toMatchObject({
+      status: "completed",
+      content: [{ type: "content", content: { type: "text", text: "a.ts\nb.ts" } }],
+    });
+    expect(text()).not.toContain("subagent chatter");
+  });
+
+  it("refuses a second prompt mid-turn, and cancel interrupts Claude", async () => {
+    const turn = driver.prompt("k1", "wait");
+    await expect(driver.prompt("k1", "hi")).rejects.toThrow(/still working/);
+    await vitestUntil(() => text().includes("working"));
+    await driver.cancel("k1");
+    expect(await turn).toEqual({ stopReason: "cancelled" });
+    expect(interrupted).toBe(1);
+  });
+
+  it("turns Claude's errors into a failed turn with its message", async () => {
+    await expect(driver.prompt("k1", "fail")).rejects.toThrow("Not logged in · Please run /login");
+  });
+
+  it("reports a crash, and resumes by session id", async () => {
+    await expect(driver.prompt("k1", "crash")).rejects.toThrow(/exited with code 1/);
+    await vitestUntil(() => exits.length === 1);
+    expect(exits[0]).toMatch(/Claude Code stopped: Claude Code process exited with code 1/);
+    expect(driver.owns("k1")).toBe(false);
+
+    const r = await driver.start("k1", tmp, sessionId);
+    expect(r.acpSessionId).toBe(sessionId);
+    expect(lastOptions.resume).toBe(sessionId);
+    expect(lastOptions.sessionId).toBeUndefined();
+    driver.stop("k1");
+    await vitestUntil(() => exits.length === 2);
+    expect(exits[1]).toBe("stopped");
+  });
+
+  it("explains when Claude Code is not installed", async () => {
+    process.env.CLAUDE_CODE_EXECUTABLE = "/nope/claude";
+    const saved = process.env.PATH;
+    process.env.PATH = "/nonexistent";
+    await expect(driver.start("k2", tmp, null)).rejects.toThrow(/Claude Code is not installed/);
+    process.env.PATH = saved;
+    process.env.CLAUDE_CODE_EXECUTABLE = process.execPath;
+  });
+});
+
+describe("claudeMap", () => {
+  it("titles tools usefully", () => {
+    expect(describeTool("Read", { file_path: "/r/src/x.ts", offset: 10 }, "/r")).toMatchObject({ title: "Read src/x.ts", kind: "read", locations: [{ path: "/r/src/x.ts", line: 10 }] });
+    expect(describeTool("Write", { file_path: "/elsewhere/y", content: "c" }, "/r")).toMatchObject({ title: "Write /elsewhere/y", content: [{ oldText: null, newText: "c" }] });
+    expect(describeTool("Grep", { pattern: "TODO" }, "/r").title).toBe("Search for TODO");
+    expect(describeTool("mcp__github__create_issue", {}, "/r").title).toBe("github: create_issue");
+  });
+  it("maps turn results", () => {
+    expect(turnOutcome({ subtype: "success", is_error: false }, false)).toEqual({ stopReason: "end_turn" });
+    expect(turnOutcome({ subtype: "error_max_turns", is_error: true }, false)).toEqual({ stopReason: "max_turn_requests" });
+    expect(turnOutcome({ subtype: "error_during_execution", is_error: true }, true)).toEqual({ stopReason: "cancelled" });
+    expect(turnOutcome({ subtype: "error_during_execution", is_error: true, errors: ["boom"] }, false)).toEqual({ error: "boom" });
+  });
+});
+
+async function vitestUntil(fn: () => boolean, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}

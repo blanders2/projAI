@@ -5,10 +5,11 @@
   "type": "module",
   "description": "Per-machine daemon. Speaks newline-delimited JSON-RPC on stdio. Bundled to one file so the hub can copy it to remote hosts.",
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/hostd.cjs",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/hostd.cjs --define:import.meta.url=__hostdImportMetaUrl \"--banner:js=var __hostdImportMetaUrl=require('url').pathToFileURL(__filename).href;\"",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.331",
     "@projai/contracts": "workspace:*"
   },
   "devDependencies": {
