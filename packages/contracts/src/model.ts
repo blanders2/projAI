@@ -112,6 +112,9 @@ export const SessionControls = z.object({
   model: z.string().nullable(),
   modes: z.array(ControlChoice),
   mode: z.string().nullable(),
+  /** Thinking effort (Claude: the model's effort levels; ACP: a "thought_level" config option). Empty: none. */
+  efforts: z.array(ControlChoice).optional(),
+  effort: z.string().nullable().optional(),
 });
 export type SessionControls = z.infer<typeof SessionControls>;
 
@@ -270,6 +273,19 @@ export type SessionEvent = z.infer<typeof SessionEvent>;
 
 export const StoredEvent = z.object({ seq: z.number().int(), ts: z.string(), event: SessionEvent });
 export type StoredEvent = z.infer<typeof StoredEvent>;
+
+/** An MCP server as the agent sees it (Claude Code's mcpServerStatus). */
+export const McpServer = z.object({
+  name: z.string(),
+  /** connected | failed | needs-auth | pending | disabled */
+  status: z.string(),
+  error: z.string().nullable(),
+  /** Where it is configured: user, project, local, plugin, claudeai, ... */
+  scope: z.string().nullable(),
+  version: z.string().nullable(),
+  tools: z.array(z.string()),
+});
+export type McpServer = z.infer<typeof McpServer>;
 
 /** A Claude Code conversation found on the repo's machine (e.g. one you had in the terminal). */
 export const ClaudeHistorySession = z.object({

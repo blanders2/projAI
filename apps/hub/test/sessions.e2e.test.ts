@@ -219,6 +219,11 @@ describe("agent sessions", () => {
         { id: "code", name: "Code", description: "Edits freely" },
       ],
       mode: "ask",
+      efforts: [
+        { id: "light", name: "Light", description: null },
+        { id: "deep", name: "Deep", description: null },
+      ],
+      effort: "light",
     });
     await client.call("sessions.setModel", { sessionId: id, model: "large" });
     await until("model large", () => session(id)?.controls?.model === "large");
@@ -237,6 +242,29 @@ describe("agent sessions", () => {
     await client.call("sessions.prompt", { sessionId: id, text: "hi" });
     await waitTurns(id, turnsBefore + 1);
     expect(session(id)!.controls).toMatchObject({ model: "large", mode: "ask" });
+  });
+
+  it("offers the agent's thinking level as an effort picker; MCP status is for Claude only", async () => {
+    const s = await client.call("sessions.create", { repoId, agent: "gemini" });
+    expect(s.controls).toMatchObject({ effort: "light", efforts: [{ id: "light" }, { id: "deep" }] });
+    await client.call("sessions.setEffort", { sessionId: s.id, effort: "deep" });
+    await until("effort deep", () => session(s.id)?.controls?.effort === "deep");
+    await expect(client.call("sessions.mcpStatus", { sessionId: s.id })).rejects.toThrow(/only available for Claude Code/);
+    await client.call("sessions.remove", { sessionId: s.id });
+  });
+
+  it("keeps subagent steps, task progress and compaction in the transcript", async () => {
+    const s = await client.call("sessions.create", { repoId, agent: "gemini" });
+    await client.call("sessions.prompt", { sessionId: s.id, text: "subagent" });
+    await waitTurns(s.id, 1);
+    const items = (await transcript(s.id)).items;
+    expect(items.find((i) => i.type === "tool")).toMatchObject({
+      steps: [{ type: "text" }, { type: "tool", status: "completed" }, { type: "tool", status: "completed" }],
+      task: { status: "completed", summary: "Found 12 test files across 4 packages" },
+    });
+    expect(items.filter((i) => i.type === "tool")[1]).toMatchObject({ task: { background: true, status: "running" } });
+    expect(items.some((i) => i.type === "notice" && i.message.startsWith("Conversation compacted automatically"))).toBe(true);
+    await client.call("sessions.remove", { sessionId: s.id });
   });
 
   it("sends images and @-mentioned files with a message, and serves the images back", async () => {

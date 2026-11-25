@@ -79,6 +79,10 @@ describe("Claude Code history", () => {
       { kind: "user", text: "Create a.txt", messageId: "u1" },
       { kind: "update", update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "easy" } } },
       expect.objectContaining({ kind: "update", update: expect.objectContaining({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Write a.txt", kind: "edit" }) }),
+      {
+        kind: "update",
+        update: { sessionUpdate: "subagent_update", toolCallId: "t0", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "inside a subagent" } } },
+      },
       { kind: "update", update: { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" } },
       { kind: "update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } },
       { kind: "turn_end", stopReason: "end_turn", checkpoint: "a2" },

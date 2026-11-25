@@ -37,4 +37,12 @@ describe("ACP model and mode pickers", () => {
     expect(acpControls(s)).toMatchObject({ models: [], model: null, mode: "x", modes: [{ id: "x" }] });
     expect(acpControls({ modes: null, configOptions: null })).toBeNull();
   });
+
+  it("offers a thought_level config option as the effort picker", () => {
+    const s = readState(
+      { modes: null, configOptions: null },
+      { configOptions: [{ id: "think", category: "thought_level", type: "select", currentValue: "med", options: [{ value: "low", name: "Low" }, { value: "med", name: "Medium" }] }] },
+    );
+    expect(acpControls(s)).toMatchObject({ models: [], modes: [], effort: "med", efforts: [{ id: "low", name: "Low" }, { id: "med" }] });
+  });
 });

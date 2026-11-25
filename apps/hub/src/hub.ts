@@ -253,6 +253,12 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       await sessions.setControl(sessionId, "mode", mode);
       return { ok: true as const };
     },
+    "sessions.setEffort": async ({ sessionId, effort }) => {
+      await sessions.setControl(sessionId, "effort", effort);
+      return { ok: true as const };
+    },
+    "sessions.mcpStatus": async ({ sessionId }) => ({ servers: await sessions.mcp(sessionId) }),
+    "sessions.mcpAction": async ({ sessionId, server, action }) => ({ servers: await sessions.mcp(sessionId, { server, action }) }),
     "sessions.answerQuestion": async ({ sessionId, requestId, answers }) => {
       await sessions.answerQuestion(sessionId, requestId, answers);
       return { ok: true as const };

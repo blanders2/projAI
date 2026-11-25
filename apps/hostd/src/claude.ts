@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   query,
+  type EffortLevel,
   type PermissionMode,
   type PermissionResult,
   type PermissionUpdate,
@@ -11,11 +12,21 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentQuestion, ControlChoice, PermissionOption, PromptImage, QuestionAnswers, SessionControls, TurnStats } from "@projai/contracts";
+import type { AgentQuestion, ControlChoice, McpServer, PermissionOption, PromptImage, QuestionAnswers, SessionControls, TurnStats } from "@projai/contracts";
 import type { AgentEvents } from "./agents.ts";
 import { mentionAsText, type MentionContent } from "./attachments.ts";
 import { resolveAgentCommand } from "./agents.ts";
-import { commandsUpdate, describeTool, todosToPlan, toolCallUpdate, toolResultUpdate, turnOutcome, type Update } from "./claudeMap.ts";
+import {
+  commandsUpdate,
+  describeTool,
+  subagentUpdates,
+  taskUpdate,
+  todosToPlan,
+  toolCallUpdate,
+  toolResultUpdate,
+  turnOutcome,
+  type Update,
+} from "./claudeMap.ts";
 
 /**
  * Claude Code without ACP: runs the user's installed `claude` through
@@ -98,6 +109,20 @@ export const CLAUDE_MODES: ControlChoice[] = [
   { id: "bypassPermissions", name: "Bypass permissions", description: "Runs everything without asking. Use with care" },
 ];
 
+const EFFORT_NAMES: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+const EFFORT_LEVELS = Object.keys(EFFORT_NAMES);
+
+/** Effort choices for a model: "Default" (the model's own) plus the levels it supports; none if it has no effort. */
+export function effortChoices(levels: readonly string[] | undefined): ControlChoice[] {
+  if (!levels?.length) return [];
+  return [
+    { id: "default", name: "Default effort", description: "The model's default thinking effort" },
+    ...levels.map((l) => ({ id: l, name: `${EFFORT_NAMES[l] ?? l} effort`, description: l === "max" ? "Deepest thinking; this session only" : null })),
+  ];
+}
+
+export type ClaudePrefs = { model: string | null; mode: string | null; effort?: string | null };
+
 const PLAN_OPTIONS: PermissionOption[] = [
   { optionId: "plan-accept", name: "Yes, auto-accept edits", kind: "allow_always" },
   { optionId: "plan-ask", name: "Yes, ask before edits", kind: "allow_once" },
@@ -124,6 +149,8 @@ class ClaudeSession {
   private silent = false;
   /** Model and mode pickers; models are filled in once Claude Code is up. */
   controls: SessionControls;
+  /** Effort levels per model value, from supportedModels(). */
+  private modelEfforts = new Map<string, string[]>();
   /** `total_cost_usd` on results is a running total for this process; turn cost is the difference. */
   private costSoFar = 0;
   private cancelled = false;
@@ -146,11 +173,12 @@ class ClaudeSession {
     private log: (m: string) => void,
     private onEnd: (s: ClaudeSession) => void,
     queryImpl: QueryFn,
-    prefs: { model: string | null; mode: string | null } = { model: null, mode: null },
+    prefs: ClaudePrefs = { model: null, mode: null },
   ) {
     this.sessionId = start.sessionId;
     const mode = prefs.mode && CLAUDE_MODES.some((m) => m.id === prefs.mode) ? prefs.mode : "default";
-    this.controls = { models: [], model: prefs.model ?? "default", modes: CLAUDE_MODES, mode };
+    const effort = prefs.effort && EFFORT_LEVELS.includes(prefs.effort) ? prefs.effort : "default";
+    this.controls = { models: [], model: prefs.model ?? "default", modes: CLAUDE_MODES, mode, efforts: [], effort };
     const startOptions =
       start.kind === "new"
         ? { sessionId: start.sessionId }
@@ -167,6 +195,7 @@ class ClaudeSession {
         settingSources: ["user", "project", "local"],
         permissionMode: mode as PermissionMode,
         ...(prefs.model && prefs.model !== "default" ? { model: prefs.model } : {}),
+        ...(effort !== "default" ? { effort: effort as EffortLevel } : {}),
         includePartialMessages: true,
         // Back up files before Claude edits them, so "rewind code" can restore them.
         enableFileCheckpointing: true,
@@ -187,9 +216,11 @@ class ClaudeSession {
     const commands = await withTimeout(this.q.supportedCommands(), 90_000, "Claude Code did not start within 90 seconds");
     this.emit(commandsUpdate(commands));
     const models = await this.q.supportedModels().catch(() => []);
+    for (const m of models) this.modelEfforts.set(m.value, m.supportsEffort === false ? [] : (m.supportedEffortLevels ?? []));
     this.controls = {
       ...this.controls,
       models: models.map((m) => ({ id: m.value, name: m.displayName || m.value, description: m.description || null })),
+      efforts: this.effortsFor(this.controls.model),
     };
     this.reportContext();
     void this.pump();
@@ -222,7 +253,39 @@ class ClaudeSession {
 
   async setModel(id: string) {
     await this.q.setModel(id === "default" ? undefined : id);
-    this.setControls({ model: id });
+    // A different model can offer different effort levels.
+    const efforts = this.effortsFor(id);
+    const effort = efforts.some((e) => e.id === this.controls.effort) ? this.controls.effort : "default";
+    this.setControls({ model: id, efforts, effort });
+  }
+
+  private effortsFor(model: string | null): ControlChoice[] {
+    return effortChoices(this.modelEfforts.get(model ?? "default") ?? this.modelEfforts.get("default"));
+  }
+
+  async setEffort(id: string) {
+    if (id !== "default" && !EFFORT_LEVELS.includes(id)) throw new Error(`Unknown effort level: ${id}`);
+    // Session-only, like /effort without saving: null goes back to the model's default.
+    await this.q.applyFlagSettings({ effortLevel: id === "default" ? null : (id as EffortLevel) });
+    this.setControls({ effort: id });
+  }
+
+  async mcpStatus(): Promise<McpServer[]> {
+    const list = await this.q.mcpServerStatus();
+    return list.map((s) => ({
+      name: s.name,
+      status: s.status,
+      error: s.error ?? null,
+      scope: s.source ?? s.scope ?? null,
+      version: s.serverInfo ? `${s.serverInfo.name} ${s.serverInfo.version}` : null,
+      tools: (s.tools ?? []).map((t) => t.name),
+    }));
+  }
+
+  async mcpAction(server: string, action: "reconnect" | "enable" | "disable"): Promise<McpServer[]> {
+    if (action === "reconnect") await this.q.reconnectMcpServer(server);
+    else await this.q.toggleMcpServer(server, action === "enable");
+    return this.mcpStatus();
   }
 
   async setMode(id: string) {
@@ -255,7 +318,7 @@ class ClaudeSession {
 
   private setControls(patch: Partial<SessionControls>) {
     const next = { ...this.controls, ...patch };
-    if (next.model === this.controls.model && next.mode === this.controls.mode) return;
+    if (JSON.stringify(next) === JSON.stringify(this.controls)) return;
     this.controls = next;
     this.emit({ sessionUpdate: "controls_update", controls: next });
   }
@@ -399,8 +462,11 @@ class ClaudeSession {
   }
 
   private handle(m: SDKMessage) {
-    // Subagent internals (inside a Task tool call) stay folded into that tool call.
-    if ("parent_tool_use_id" in m && m.parent_tool_use_id) return;
+    // A subagent's own steps go inside its Task/Agent tool card.
+    if ("parent_tool_use_id" in m && m.parent_tool_use_id) {
+      for (const u of subagentUpdates(m as unknown as Obj, this.cwd)) this.emit({ sessionUpdate: "subagent_update", toolCallId: m.parent_tool_use_id, update: u });
+      return;
+    }
     // Conversation entries (assistant and user messages) carry the UUIDs a rewind can fork at.
     if ((m.type === "assistant" || m.type === "user") && "uuid" in m && typeof m.uuid === "string") this.lastEntry = m.uuid;
     switch (m.type) {
@@ -478,6 +544,12 @@ class ClaudeSession {
         if (s.subtype === "status" && typeof s.permissionMode === "string" && CLAUDE_MODES.some((m) => m.id === s.permissionMode)) {
           this.setControls({ mode: s.permissionMode });
         }
+        const task = taskUpdate(s);
+        if (task) this.emit(task);
+        if (s.subtype === "compact_boundary") {
+          const meta = (s.compact_metadata ?? {}) as Obj;
+          this.emit({ sessionUpdate: "compacted", trigger: meta.trigger ?? "auto", preTokens: meta.pre_tokens ?? null, postTokens: meta.post_tokens ?? null });
+        }
         // What info commands like /context, /usage, /mcp print.
         if (s.subtype === "local_command_output" && typeof s.content === "string") {
           this.emit({ sessionUpdate: "command_output", text: s.content });
@@ -544,7 +616,7 @@ export class ClaudeDriver {
     return s;
   }
 
-  async start(key: string, cwd: string, loadSessionId: string | null, prefs: { model: string | null; mode: string | null } = { model: null, mode: null }) {
+  async start(key: string, cwd: string, loadSessionId: string | null, prefs: ClaudePrefs = { model: null, mode: null }) {
     if (this.sessions.has(key)) throw new Error("This session's agent is already running");
     if (!existsSync(cwd)) throw new Error(`Repository folder not found: ${cwd}`);
     const exe = resolveClaudeExecutable();
@@ -562,12 +634,24 @@ export class ClaudeDriver {
     return this.get(key).setMode(mode);
   }
 
+  setEffort(key: string, effort: string) {
+    return this.get(key).setEffort(effort);
+  }
+
+  mcpStatus(key: string) {
+    return this.get(key).mcpStatus();
+  }
+
+  mcpAction(key: string, server: string, action: "reconnect" | "enable" | "disable") {
+    return this.get(key).mcpAction(server, action);
+  }
+
   private async launch(
     key: string,
     cwd: string,
     exe: string,
     start: ClaudeStart,
-    prefs: { model: string | null; mode: string | null } = { model: null, mode: null },
+    prefs: ClaudePrefs = { model: null, mode: null },
   ): Promise<ClaudeSession> {
     const session = new ClaudeSession(
       key,
@@ -623,7 +707,7 @@ export class ClaudeDriver {
     const sessionId = randomUUID();
     const start: ClaudeStart = o.resumeAt ? { kind: "fork", from: current.sessionId, at: o.resumeAt, sessionId } : { kind: "new", sessionId };
     // The forked process keeps the model and mode you had.
-    await this.launch(key, o.cwd, exe, start, { model: current.controls.model, mode: current.controls.mode });
+    await this.launch(key, o.cwd, exe, start, { model: current.controls.model, mode: current.controls.mode, effort: current.controls.effort });
     return { acpSessionId: sessionId, filesChanged, codeError };
   }
 

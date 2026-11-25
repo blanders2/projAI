@@ -192,7 +192,7 @@ export class AgentManager {
     kind: AgentKind,
     cwd: string,
     loadSessionId: string | null,
-    prefs: { model: string | null; mode: string | null } = { model: null, mode: null },
+    prefs: { model: string | null; mode: string | null; effort?: string | null } = { model: null, mode: null },
   ) {
     if (this.agents.has(key)) throw new Error("This session's agent is already running");
     if (!existsSync(cwd)) throw new Error(`Repository folder not found: ${cwd}`);
@@ -243,11 +243,12 @@ export class AgentManager {
       agent.acpSessionId = acpSessionId;
       // Reapply the model and mode chosen earlier, where the agent still offers them.
       const offered = acpControls(agent.controlState);
-      for (const [which, want] of [["mode", prefs.mode], ["model", prefs.model]] as const) {
+      for (const [which, want] of [["mode", prefs.mode], ["model", prefs.model], ["effort", prefs.effort ?? null]] as const) {
         if (!want || !offered || offered[which] === want) continue;
-        const list = which === "mode" ? offered.modes : offered.models;
+        const list = which === "mode" ? offered.modes : which === "model" ? offered.models : (offered.efforts ?? []);
         if (!list.some((c) => c.id === want)) continue;
-        await (which === "mode" ? this.setMode(key, want) : this.setModel(key, want)).catch((e: unknown) =>
+        const apply = which === "mode" ? this.setMode(key, want) : which === "model" ? this.setModel(key, want) : this.setEffort(key, want);
+        await apply.catch((e: unknown) =>
           this.log(`[${kind}] could not restore ${which} ${want}: ${String(e)}`),
         );
       }
@@ -283,16 +284,24 @@ export class AgentManager {
     a.emitControls();
   }
 
-  async setModel(key: string, model: string) {
+  setModel(key: string, model: string) {
+    return this.setConfig(key, "model", model);
+  }
+
+  setEffort(key: string, effort: string) {
+    return this.setConfig(key, "thought_level", effort);
+  }
+
+  private async setConfig(key: string, category: "model" | "thought_level", value: string) {
     const a = this.get(key);
-    const opt = configOption(a.controlState, "model");
-    if (!opt) throw new Error(`${AGENTS[a.kind].label} doesn't offer a model choice`);
-    const res = await a.conn.request("session/set_config_option", { sessionId: a.acpSessionId, configId: opt.id, value: model });
+    const opt = configOption(a.controlState, category);
+    if (!opt) throw new Error(`${AGENTS[a.kind].label} doesn't offer a ${category === "model" ? "model" : "thinking level"} choice`);
+    const res = await a.conn.request("session/set_config_option", { sessionId: a.acpSessionId, configId: opt.id, value });
     a.controlState = readState(a.controlState, res);
     if (!Array.isArray((res as { configOptions?: unknown } | null)?.configOptions)) {
       a.controlState = {
         ...a.controlState,
-        configOptions: (a.controlState.configOptions ?? []).map((o) => (o === opt ? { ...o, currentValue: model } : o)),
+        configOptions: (a.controlState.configOptions ?? []).map((o) => (o === opt ? { ...o, currentValue: value } : o)),
       };
     }
     a.emitControls();

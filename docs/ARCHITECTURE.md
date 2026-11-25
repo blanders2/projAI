@@ -97,6 +97,19 @@
   config option with category `"model"` (`session/set_config_option`), followed via `current_mode_update` /
   `config_option_update`. hostd reports changes as a `controls_update`, which the hub stores and does not put in
   the transcript. Shift+Tab cycles modes, as in Claude Code.
+- **Subagents, background tasks, compaction (Claude).** Messages with a `parent_tool_use_id` (a subagent's own
+  turns) become `subagent_update` updates wrapping the step (text, tool call, tool status; no tool inputs or
+  outputs, to keep transcripts small); `reduceTranscript` adds them to the parent tool card's `steps`. Claude Code's
+  `task_started` / `task_progress` / `task_notification` / `task_updated` messages become one `task_update` shape
+  (status, summary, tokens, tool uses, duration, background flag), shown on the tool card that started the task,
+  or as a task card when there is none; tasks Claude Code marks ambient or `skip_transcript` are skipped, as it
+  asks. `compact_boundary` becomes a `compacted` update, shown as a notice with the token counts.
+- **Effort and MCP.** `SessionControls` has optional `efforts`/`effort`. Claude: the current model's
+  `supportedEffortLevels` from `supportedModels()` plus "Default", set with `applyFlagSettings({ effortLevel })`
+  (session-only, like `/effort` without saving; `null` returns to the model default), passed as the `effort`
+  option when a session resumes, and recomputed when the model changes. ACP agents: a config option with category
+  `thought_level`. MCP (Claude only): `mcpServerStatus()`, `reconnectMcpServer()`, `toggleMcpServer()` behind
+  `sessions.mcpStatus` / `sessions.mcpAction`; the panel needs the agent running.
 - **Usage: context, cost, limits.** Agent-neutral `SessionUsage` on the session (not in the transcript). Claude:
   `getContextUsage()` after each turn (reported as an ACP-shaped `usage_update`), per-turn stats from the result
   message (`total_cost_usd` is a running total per process, measured; the turn cost is the difference, and the hub

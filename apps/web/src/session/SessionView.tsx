@@ -129,6 +129,7 @@ export function SessionView() {
             usage={session.usage}
             queue={session.queue}
             queuePaused={session.queuePaused}
+            isClaude={session.agent === "claude"}
             localCommands={session.agent === "claude" ? [{ name: "rewind", description: "Go back to an earlier message (conversation and/or code)" }] : []}
             onLocalCommand={(name) => {
               if (name !== "rewind") return;
@@ -169,6 +170,7 @@ function Composer({
   usage,
   queue,
   queuePaused,
+  isClaude,
 }: {
   sessionId: string;
   repoId: string;
@@ -184,6 +186,7 @@ function Composer({
   usage: SessionUsage | null;
   queue: QueuedMessage[];
   queuePaused: boolean;
+  isClaude: boolean;
 }) {
   // The draft lives in a small store so "rewind" can put the rewound message back here for editing.
   const text = useDrafts((d) => d[sessionId] ?? "");
@@ -329,7 +332,13 @@ function Composer({
           </div>
         )}
         {queue.length > 0 && <QueueList sessionId={sessionId} queue={queue} paused={queuePaused} busy={working || status === "starting"} agent={agent} />}
-        <ControlsBar sessionId={sessionId} controls={controls} usage={usage} disabled={status === "starting" || status === "error"} />
+        <ControlsBar
+          sessionId={sessionId}
+          controls={controls}
+          usage={usage}
+          disabled={status === "starting" || status === "error"}
+          mcp={isClaude ? { running: status !== "stopped" && status !== "error" && status !== "starting" } : null}
+        />
         <div
           onDragOver={(e) => {
             if (blocked || !e.dataTransfer.types.includes("Files")) return;

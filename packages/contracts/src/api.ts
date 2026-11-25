@@ -3,6 +3,7 @@ import {
   AgentAvailability,
   Attachment,
   ClaudeHistorySession,
+  McpServer,
   PromptImage,
   AgentKind,
   DirListing,
@@ -32,6 +33,7 @@ import {
 export type MethodTable = Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 const Ok = z.object({ ok: z.literal(true) });
+const McpAction = z.enum(["reconnect", "enable", "disable"]);
 
 /** Hub <-> UI (web or desktop), over WebSocket. */
 export const HubMethods = {
@@ -133,6 +135,13 @@ export const HubMethods = {
   /** Switch model / mode. Applied now if the agent runs, and remembered for when it resumes. */
   "sessions.setModel": { params: z.object({ sessionId: z.string(), model: z.string() }), result: Ok },
   "sessions.setMode": { params: z.object({ sessionId: z.string(), mode: z.string() }), result: Ok },
+  "sessions.setEffort": { params: z.object({ sessionId: z.string(), effort: z.string() }), result: Ok },
+  /** Claude sessions: the MCP servers Claude Code loaded, with status and tools. The agent must be running. */
+  "sessions.mcpStatus": { params: z.object({ sessionId: z.string() }), result: z.object({ servers: z.array(McpServer) }) },
+  "sessions.mcpAction": {
+    params: z.object({ sessionId: z.string(), server: z.string(), action: McpAction }),
+    result: z.object({ servers: z.array(McpServer) }),
+  },
   "sessions.transcript": { params: z.object({ sessionId: z.string() }), result: z.object({ events: z.array(StoredEvent) }) },
 
   // Remote access. These are refused for remote clients (see LOCAL_ONLY_METHODS).
@@ -233,6 +242,7 @@ export const HostdMethods = {
       /** Model / mode to apply if the agent offers them (remembered from earlier). */
       model: z.string().nullable().optional(),
       mode: z.string().nullable().optional(),
+      effort: z.string().nullable().optional(),
     }),
     result: z.object({
       acpSessionId: z.string(),
@@ -244,6 +254,12 @@ export const HostdMethods = {
   },
   "agent.setModel": { params: z.object({ key: z.string(), model: z.string() }), result: Ok },
   "agent.setMode": { params: z.object({ key: z.string(), mode: z.string() }), result: Ok },
+  "agent.setEffort": { params: z.object({ key: z.string(), effort: z.string() }), result: Ok },
+  "agent.mcpStatus": { params: z.object({ key: z.string() }), result: z.object({ servers: z.array(McpServer) }) },
+  "agent.mcpAction": {
+    params: z.object({ key: z.string(), server: z.string(), action: McpAction }),
+    result: z.object({ servers: z.array(McpServer) }),
+  },
   /** Runs one turn. Resolves when the turn ends (can take many minutes). `messageId` is a UUID for the prompt. */
   /** `files`: paths @-mentioned in the message (relative to cwd); hostd reads them and sends them along. */
   "agent.prompt": {

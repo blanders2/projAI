@@ -305,16 +305,30 @@ export class SessionManager {
   }
 
   /** Switches the model (or mode) now if the agent runs; either way it is remembered for the next resume. */
-  async setControl(sessionId: string, which: "model" | "mode", value: string) {
+  async setControl(sessionId: string, which: "model" | "mode" | "effort", value: string) {
     const session = this.require(sessionId);
     const hostId = this.live.get(sessionId);
     if (hostId) {
       const peer = await this.hosts.peer(hostId);
       if (which === "model") await peer.call("agent.setModel", { key: sessionId, model: value });
-      else await peer.call("agent.setMode", { key: sessionId, mode: value });
+      else if (which === "mode") await peer.call("agent.setMode", { key: sessionId, mode: value });
+      else await peer.call("agent.setEffort", { key: sessionId, effort: value });
     }
     const current = this.require(sessionId).controls ?? session.controls;
     if (current) this.update(sessionId, { controls: { ...current, [which]: value } });
+  }
+
+  /** Claude sessions: the MCP servers Claude Code has loaded, optionally after reconnecting or toggling one. */
+  async mcp(sessionId: string, action?: { server: string; action: "reconnect" | "enable" | "disable" }) {
+    const session = this.require(sessionId);
+    if (session.agent !== "claude") throw new Error("MCP server status is only available for Claude Code sessions");
+    const hostId = this.live.get(sessionId);
+    if (!hostId) throw new Error("Claude Code isn't running for this session. Send a message to start it, then check again.");
+    const peer = await this.hosts.peer(hostId);
+    const r = action
+      ? await peer.call("agent.mcpAction", { key: sessionId, ...action }, { timeoutMs: 60_000 })
+      : await peer.call("agent.mcpStatus", { key: sessionId });
+    return r.servers;
   }
 
   rename(sessionId: string, title: string) {
@@ -428,6 +442,7 @@ export class SessionManager {
           // Reapply the model and mode chosen earlier in this session.
           model: session.controls?.model ?? null,
           mode: session.controls?.mode ?? null,
+          effort: session.controls?.effort ?? null,
         },
         { timeoutMs: START_TIMEOUT_MS },
       );

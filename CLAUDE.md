@@ -70,6 +70,9 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
   `turn_end` a `checkpoint`; don't drop them. Rewind planning is the pure `planRewind` in contracts.
   Terminal sessions are imported with the SDK's `listSessions`/`getSessionMessages` (local files, no model calls),
   mapped by `historyEvents` in `claudeMap.ts`; keep it in step with the live mapping in `claude.ts`.
+- **Subagents and tasks:** subagent messages arrive as `subagent_update` (wrapping a step) and Claude Code's task
+  messages as `task_update`; the reducer attaches both to the parent tool card (`steps`, `task`). Effort is an
+  optional `efforts`/`effort` pair on `SessionControls` (Claude: `applyFlagSettings`; ACP: `thought_level` option).
 - **Attachments:** images are uploaded to the hub (`attachments.upload`, files in `<dataDir>/attachments`) and
   messages carry only references; the hub reads them at send time. `@path` mentions are parsed from the text
   (`parseMentions` in contracts) and read by hostd on the repo's machine. ACP agents only get image or embedded

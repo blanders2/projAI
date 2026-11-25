@@ -3,7 +3,7 @@ import type { ControlChoice, SessionControls } from "@projai/contracts";
 /**
  * Model and mode pickers for ACP agents, from what they report: session modes
  * (`modes`: currentModeId + availableModes) and config options (a "select"
- * option with category "model", or "mode" when there are no session modes).
+ * option with category "model", "thought_level" for effort, or "mode" when there are no session modes).
  */
 
 type Obj = Record<string, unknown>;
@@ -25,7 +25,7 @@ function selectChoices(opt: Obj): ControlChoice[] {
   return out;
 }
 
-export function configOption(state: AcpControlState, category: "model" | "mode"): Obj | null {
+export function configOption(state: AcpControlState, category: "model" | "mode" | "thought_level"): Obj | null {
   return (state.configOptions ?? []).find((o) => o.category === category && o.type === "select") ?? null;
 }
 
@@ -38,12 +38,15 @@ export function acpControls(state: AcpControlState): SessionControls | null {
       ? selectChoices(modeOpt)
       : [];
   const models = modelOpt ? selectChoices(modelOpt) : [];
-  if (!modes.length && !models.length) return null;
+  const effortOpt = configOption(state, "thought_level");
+  const efforts = effortOpt ? selectChoices(effortOpt) : [];
+  if (!modes.length && !models.length && !efforts.length) return null;
   return {
     models,
     model: modelOpt ? str(modelOpt.currentValue) : null,
     modes,
     mode: state.modes ? state.modes.currentModeId : modeOpt ? str(modeOpt.currentValue) : null,
+    ...(effortOpt ? { efforts, effort: str(effortOpt.currentValue) } : {}),
   };
 }
 

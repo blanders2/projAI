@@ -83,6 +83,19 @@ const scripts: Record<string, (c: Ctx) => Promise<void>> = {
     await waitInterrupt();
     emit({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["interrupted"] });
   },
+  agent: async ({ emit }) => {
+    emit({ type: "assistant", uuid: "e-a", parent_tool_use_id: null, message: { id: "ma", content: [{ type: "tool_use", id: "a1", name: "Agent", input: { description: "Find tests", subagent_type: "Explore" } }] } });
+    emit({ type: "system", subtype: "task_started", task_id: "t1", tool_use_id: "a1", description: "Find tests", subagent_type: "Explore", task_type: "local_agent" });
+    emit({ type: "system", subtype: "task_started", task_id: "hk", description: "housekeeping", ambient: true });
+    emit({ type: "stream_event", parent_tool_use_id: "a1", event: { type: "content_block_delta", delta: { type: "text_delta", text: "streamed" } } });
+    emit({ type: "assistant", parent_tool_use_id: "a1", message: { id: "s1", content: [{ type: "text", text: "Looking around" }, { type: "tool_use", id: "g1", name: "Grep", input: { pattern: "describe(" } }] } });
+    emit({ type: "user", parent_tool_use_id: "a1", message: { content: [{ type: "tool_result", tool_use_id: "g1", content: "lots of output" }] } });
+    emit({ type: "system", subtype: "task_progress", task_id: "t1", tool_use_id: "a1", description: "Find tests", last_tool_name: "Grep", usage: { total_tokens: 1200, tool_uses: 1, duration_ms: 900 } });
+    emit({ type: "system", subtype: "task_notification", task_id: "t1", tool_use_id: "a1", status: "completed", summary: "Found 3 test files", output_file: "", usage: { total_tokens: 1500, tool_uses: 1, duration_ms: 1100 } });
+    emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "a1", content: "3 files" }] } });
+    emit({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", pre_tokens: 150000, post_tokens: 20000 } });
+    emit({ type: "result", subtype: "success", is_error: false });
+  },
   fail: async ({ emit }) => emit({ type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" }),
   crash: async () => {
     throw new Error("Claude Code process exited with code 1");
@@ -91,6 +104,7 @@ const scripts: Record<string, (c: Ctx) => Promise<void>> = {
 
 /** Minimal stand-in for the SDK Query object. */
 let lastContent: unknown = null;
+let mcpEnabled = true;
 const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content: string | Obj[] } }>; options: Obj }) => {
   lastOptions = args.options;
   const queue: Obj[] = [];
@@ -125,9 +139,19 @@ const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content:
   return {
     supportedCommands: async () => [{ name: "review", description: "Review changes", argumentHint: "" }],
     supportedModels: async () => [
-      { value: "default", displayName: "Default (recommended)", description: "Opus" },
-      { value: "sonnet", displayName: "Sonnet", description: "Fast" },
+      { value: "default", displayName: "Default (recommended)", description: "Opus", supportsEffort: true, supportedEffortLevels: ["low", "high", "max"] },
+      { value: "sonnet", displayName: "Sonnet", description: "Fast", supportsEffort: false },
     ],
+    applyFlagSettings: async (o: { effortLevel?: string | null }) => void controlCalls.push(`effort:${o.effortLevel ?? "(default)"}`),
+    mcpServerStatus: async () => [
+      { name: "github", status: mcpEnabled ? "connected" : "disabled", scope: "user", serverInfo: { name: "gh", version: "1.2" }, tools: [{ name: "create_issue" }] },
+      { name: "broken", status: "failed", error: "spawn ENOENT", scope: "project" },
+    ],
+    reconnectMcpServer: async (n: string) => void controlCalls.push(`reconnect:${n}`),
+    toggleMcpServer: async (n: string, on: boolean) => {
+      controlCalls.push(`toggle:${n}:${on}`);
+      mcpEnabled = on;
+    },
     setModel: async (m?: string) => void controlCalls.push(`model:${m ?? "(default)"}`),
     setPermissionMode: async (m: string) => void controlCalls.push(`mode:${m}`),
     getContextUsage: async () => ({ totalTokens: 19667, maxTokens: 1000000, percentage: 2 }),
@@ -196,6 +220,13 @@ describe("Claude driver (Agent SDK)", () => {
       model: "default",
       modes: expect.arrayContaining([expect.objectContaining({ id: "plan", name: "Plan" })]),
       mode: "default",
+      efforts: [
+        expect.objectContaining({ id: "default" }),
+        expect.objectContaining({ id: "low", name: "Low effort" }),
+        expect.objectContaining({ id: "high" }),
+        expect.objectContaining({ id: "max" }),
+      ],
+      effort: "default",
     });
     sessionId = r.acpSessionId;
     expect(sessionId).toMatch(/^[0-9a-f-]{36}$/);
@@ -254,6 +285,49 @@ describe("Claude driver (Agent SDK)", () => {
       content: [{ type: "content", content: { type: "text", text: "a.ts\nb.ts" } }],
     });
     expect(text()).not.toContain("subagent chatter");
+  });
+
+  it("puts a subagent's steps and task progress inside its tool card, and reports compaction", async () => {
+    updates.length = 0;
+    await driver.prompt("k1", "agent");
+    const sub = updates.filter((u) => u.sessionUpdate === "subagent_update");
+    expect(sub.map((u) => [u.toolCallId, (u.update as Obj).sessionUpdate])).toEqual([
+      ["a1", "agent_message_chunk"],
+      ["a1", "tool_call"],
+      ["a1", "tool_call_update"],
+    ]);
+    expect(sub[1]!.update).toEqual({ sessionUpdate: "tool_call", toolCallId: "g1", title: "Search for describe(", kind: "search", status: "pending" });
+    expect(sub[2]!.update).toEqual({ sessionUpdate: "tool_call_update", toolCallId: "g1", status: "completed" }); // no output copied
+    const tasks = updates.filter((u) => u.sessionUpdate === "task_update");
+    expect(tasks).toEqual([
+      expect.objectContaining({ taskId: "t1", toolCallId: "a1", status: "running", description: "Find tests", taskType: "local_agent", background: false }),
+      expect.objectContaining({ taskId: "t1", status: "running", lastTool: "Grep", tokens: 1200, toolUses: 1 }),
+      expect.objectContaining({ taskId: "t1", status: "completed", summary: "Found 3 test files", tokens: 1500 }),
+    ]); // the ambient housekeeping task is left out
+    expect(updates.find((u) => u.sessionUpdate === "compacted")).toEqual({ sessionUpdate: "compacted", trigger: "auto", preTokens: 150000, postTokens: 20000 });
+    expect(text()).not.toContain("streamed");
+  });
+
+  it("sets the effort level, follows the model's levels, and reports MCP servers", async () => {
+    controlCalls.length = 0;
+    updates.length = 0;
+    await driver.setEffort("k1", "high");
+    await driver.setEffort("k1", "default");
+    await expect(driver.setEffort("k1", "extreme")).rejects.toThrow(/Unknown effort/);
+    expect(controlCalls).toEqual(["effort:high", "effort:(default)"]);
+    await driver.setEffort("k1", "max");
+    await driver.setModel("k1", "sonnet"); // no effort levels on this model
+    const last = updates.filter((u) => u.sessionUpdate === "controls_update").at(-1)!.controls as Obj;
+    expect(last).toMatchObject({ model: "sonnet", efforts: [], effort: "default" });
+    await driver.setModel("k1", "default");
+
+    expect(await driver.mcpStatus("k1")).toEqual([
+      { name: "github", status: "connected", error: null, scope: "user", version: "gh 1.2", tools: ["create_issue"] },
+      { name: "broken", status: "failed", error: "spawn ENOENT", scope: "project", version: null, tools: [] },
+    ]);
+    expect((await driver.mcpAction("k1", "github", "disable"))[0]).toMatchObject({ status: "disabled" });
+    await driver.mcpAction("k1", "broken", "reconnect");
+    expect(controlCalls.slice(-2)).toEqual(["toggle:github:false", "reconnect:broken"]);
   });
 
   it("refuses a second prompt mid-turn, and cancel interrupts Claude", async () => {
@@ -332,6 +406,7 @@ describe("Claude driver (Agent SDK)", () => {
 
   it("switches model and mode, and follows mode changes Claude makes itself", async () => {
     updates.length = 0;
+    controlCalls.length = 0;
     await driver.setModel("k1", "sonnet");
     await driver.setMode("k1", "acceptEdits");
     await driver.setModel("k1", "default");

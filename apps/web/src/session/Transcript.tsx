@@ -1,5 +1,14 @@
 import { Menu } from "@base-ui/react/menu";
-import { collapseContext, lineDiff, type Attachment, type QuestionAnswers, type ToolContent, type TranscriptItem } from "@projai/contracts";
+import {
+  collapseContext,
+  lineDiff,
+  type Attachment,
+  type QuestionAnswers,
+  type SubagentStep,
+  type TaskInfo,
+  type ToolContent,
+  type TranscriptItem,
+} from "@projai/contracts";
 import {
   Brain,
   Check,
@@ -85,6 +94,8 @@ function Item({ item, sessionId, rewind }: { item: TranscriptItem; sessionId: st
       return <Thought text={item.text} />;
     case "tool":
       return <ToolCall item={item} />;
+    case "task":
+      return <TaskCard task={item.task} />;
     case "plan":
       return (
         <div className="rounded-lg border border-line bg-panel px-3 py-2">
@@ -145,7 +156,7 @@ function Thought({ text }: { text: string }) {
 }
 
 function ToolCall({ item }: { item: Extract<TranscriptItem, { type: "tool" }> }) {
-  const hasDetail = item.content.length > 0 || item.locations.length > 0;
+  const hasDetail = item.content.length > 0 || item.locations.length > 0 || item.steps.length > 0;
   // Diffs show by default, including ones that arrive after the card first rendered.
   const [openState, setOpen] = useState<boolean | null>(null);
   const open = openState ?? item.content.some((c) => c.type === "diff");
@@ -160,17 +171,90 @@ function ToolCall({ item }: { item: Extract<TranscriptItem, { type: "tool" }> })
       >
         <Icon className="size-3.5 shrink-0 text-muted" />
         <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{item.title || item.kind}</span>
-        <ToolStatus status={item.status} />
+        {item.task?.background && (
+          <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-[10.5px] text-muted" title="Running in the background while Claude carries on">
+            Background
+          </span>
+        )}
+        {/* A backgrounded call returns at once; its task says when the work is really done. */}
+        <ToolStatus status={item.task && item.task.status !== "running" ? taskToolStatus(item.task.status) : item.task?.status === "running" ? "in_progress" : item.status} />
         {hasDetail && <ChevronRight className={cx("size-3.5 shrink-0 text-faint transition-transform", open && "rotate-90")} />}
       </button>
+      {item.task && <TaskLine task={item.task} steps={item.steps} />}
       {open && hasDetail && (
         <div className="flex flex-col gap-2 border-t border-line px-3 py-2">
+          {item.steps.length > 0 && <SubagentSteps steps={item.steps} />}
           {item.locations.length > 0 && <div className="font-mono text-[11px] text-faint">{item.locations.join("  ")}</div>}
           {item.content.map((c, i) => (
             <ToolContentView key={i} c={c} />
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+const taskToolStatus = (s: string) => (s === "completed" ? "completed" : s === "failed" || s === "stopped" ? "failed" : "in_progress");
+
+function taskStats(t: TaskInfo): string {
+  const parts: string[] = [];
+  if (t.toolUses) parts.push(`${t.toolUses} tool${t.toolUses === 1 ? "" : "s"}`);
+  if (t.tokens) parts.push(`${t.tokens >= 1000 ? `${(t.tokens / 1000).toFixed(1)}k` : t.tokens} tokens`);
+  if (t.durationMs) parts.push(t.durationMs >= 60_000 ? `${Math.round(t.durationMs / 60_000)}m` : `${(t.durationMs / 1000).toFixed(1)}s`);
+  return parts.join(" · ");
+}
+
+/** What a subagent or background task is doing (or ended with), under its tool card's title. */
+function TaskLine({ task, steps }: { task: TaskInfo; steps: SubagentStep[] }) {
+  const lastTool = [...steps].reverse().find((s) => s.type === "tool");
+  const doing = task.summary ?? (task.status === "running" ? (lastTool?.type === "tool" ? lastTool.title : task.lastTool) : null);
+  const stats = taskStats(task);
+  if (!doing && !stats && task.status === "running") return null;
+  return (
+    <div className="flex items-center gap-2 border-t border-line px-3 py-1 text-[11.5px] text-faint">
+      <span className={cx("min-w-0 flex-1 truncate", task.status === "failed" && "text-bad")}>
+        {task.status === "stopped" ? "Stopped" : task.status === "failed" && !doing ? "Failed" : doing}
+      </span>
+      {stats && <span className="shrink-0">{stats}</span>}
+    </div>
+  );
+}
+
+function SubagentSteps({ steps }: { steps: SubagentStep[] }) {
+  return (
+    <div className="flex flex-col gap-1 border-l-2 border-line pl-2.5">
+      {steps.map((s, i) =>
+        s.type === "text" ? (
+          <p key={i} className="text-[12px] whitespace-pre-wrap text-muted">
+            {s.text.trim()}
+          </p>
+        ) : (
+          <div key={i} className="flex items-center gap-1.5 text-[11.5px]">
+            {(() => {
+              const Icon = TOOL_ICON[s.kind] ?? Wrench;
+              return <Icon className="size-3 shrink-0 text-faint" />;
+            })()}
+            <span className="min-w-0 flex-1 truncate font-mono text-muted">{s.title}</span>
+            <ToolStatus status={s.status} />
+          </div>
+        ),
+      )}
+    </div>
+  );
+}
+
+/** A task with no tool card in view, e.g. a background command that outlived its turn. */
+function TaskCard({ task }: { task: TaskInfo }) {
+  const Icon = task.taskType === "local_bash" ? SquareTerminal : Brain;
+  return (
+    <div className="overflow-hidden rounded-lg border border-line bg-panel">
+      <div className="flex items-center gap-2 px-3 py-2 text-[12.5px]">
+        <Icon className="size-3.5 shrink-0 text-muted" />
+        <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{task.description || "Task"}</span>
+        {task.background && <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-[10.5px] text-muted">Background</span>}
+        <ToolStatus status={taskToolStatus(task.status)} />
+      </div>
+      <TaskLine task={task} steps={[]} />
     </div>
   );
 }

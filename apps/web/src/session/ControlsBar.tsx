@@ -1,6 +1,8 @@
 import { Menu } from "@base-ui/react/menu";
-import type { ControlChoice, SessionControls, SessionUsage } from "@projai/contracts";
-import { Check, ChevronDown, Cpu, ShieldCheck } from "lucide-react";
+import { Popover } from "@base-ui/react/popover";
+import type { ControlChoice, McpServer, SessionControls, SessionUsage } from "@projai/contracts";
+import { Brain, Check, ChevronDown, Cpu, Loader2, Plug, RefreshCw, ShieldCheck } from "lucide-react";
+import { useState } from "react";
 import { call } from "../hub.ts";
 import { attempt, cx } from "../ui.tsx";
 
@@ -21,16 +23,20 @@ export function ControlsBar({
   controls,
   usage,
   disabled,
+  mcp,
 }: {
   sessionId: string;
   controls: SessionControls | null;
   usage: SessionUsage | null;
   disabled: boolean;
+  /** Claude sessions: the MCP status button (`running`: the agent is up, so status can be read). */
+  mcp: { running: boolean } | null;
 }) {
-  if (!usage && !(controls && (controls.models.length || controls.modes.length))) return null;
+  if (!usage && !mcp && !(controls && (controls.models.length || controls.modes.length || controls.efforts?.length))) return null;
   return (
     <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
       {controls && <Pickers sessionId={sessionId} controls={controls} disabled={disabled} />}
+      {mcp && <McpButton sessionId={sessionId} running={mcp.running} />}
       {usage && <UsageIndicators usage={usage} />}
     </div>
   );
@@ -39,6 +45,8 @@ export function ControlsBar({
 function Pickers({ sessionId, controls, disabled }: { sessionId: string; controls: SessionControls; disabled: boolean }) {
   const model = controls.models.find((m) => m.id === controls.model);
   const mode = controls.modes.find((m) => m.id === controls.mode);
+  const efforts = controls.efforts ?? [];
+  const effort = efforts.find((e) => e.id === controls.effort);
   return (
     <>
       {controls.models.length > 0 && (
@@ -62,6 +70,17 @@ function Pickers({ sessionId, controls, disabled }: { sessionId: string; control
           disabled={disabled}
           tone={controls.mode === "plan" ? "accent" : controls.mode === "bypassPermissions" ? "bad" : controls.mode === "acceptEdits" ? "warn" : undefined}
           onPick={(id) => void setMode(sessionId, id)}
+        />
+      )}
+      {efforts.length > 0 && (
+        <Picker
+          icon={<Brain />}
+          label={effort?.name ?? controls.effort ?? "Effort"}
+          title="Thinking effort"
+          choices={efforts}
+          current={controls.effort ?? null}
+          disabled={disabled}
+          onPick={(id) => void attempt(() => call("sessions.setEffort", { sessionId, effort: id }))}
         />
       )}
     </>
@@ -124,6 +143,105 @@ function Picker({
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
+  );
+}
+
+const MCP_TONE: Record<string, string> = { connected: "bg-ok", failed: "bg-bad", "needs-auth": "bg-warn", pending: "bg-faint", disabled: "bg-faint" };
+const MCP_LABEL: Record<string, string> = { connected: "Connected", failed: "Failed", "needs-auth": "Needs sign-in", pending: "Connecting", disabled: "Disabled" };
+
+/** The MCP servers Claude Code loaded for this session, like /mcp: status, tools, reconnect, enable/disable. */
+function McpButton({ sessionId, running }: { sessionId: string; running: boolean }) {
+  const [servers, setServers] = useState<McpServer[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const load = () => {
+    setError(null);
+    call("sessions.mcpStatus", { sessionId })
+      .then((r) => setServers(r.servers))
+      .catch((e: Error) => setError(e.message));
+  };
+  const act = async (server: string, action: "reconnect" | "enable" | "disable") => {
+    setBusy(server);
+    const r = await attempt(() => call("sessions.mcpAction", { sessionId, server, action }));
+    if (r) setServers(r.servers);
+    setBusy(null);
+  };
+  const problems = servers?.filter((s) => s.status === "failed" || s.status === "needs-auth").length ?? 0;
+  return (
+    <Popover.Root
+      onOpenChange={(open) => {
+        if (open && running) load();
+      }}
+    >
+      <Popover.Trigger
+        title="MCP servers"
+        className={cx(
+          "inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11.5px] [&_svg]:size-3",
+          problems ? "border-warn/40 bg-warn/10 text-warn" : "border-line text-muted hover:text-fg",
+        )}
+      >
+        <Plug />
+        MCP{servers ? ` ${servers.length}` : ""}
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="top" align="start" sideOffset={4} className="no-drag z-50">
+          <Popover.Popup className="no-drag max-h-[60vh] w-[340px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
+            <div className="flex items-center justify-between px-2.5 py-1.5">
+              <span className="text-[11px] font-semibold tracking-wide text-faint uppercase">MCP servers</span>
+              {running && (
+                <button type="button" title="Refresh" onClick={load} className="text-faint hover:text-fg">
+                  <RefreshCw className="size-3" />
+                </button>
+              )}
+            </div>
+            {!running ? (
+              <p className="px-2.5 pb-2 text-[12px] text-faint">Claude Code isn't running for this session. Send a message to start it, then look again.</p>
+            ) : error ? (
+              <p className="px-2.5 pb-2 text-[12px] text-bad">{error}</p>
+            ) : !servers ? (
+              <p className="flex items-center gap-2 px-2.5 pb-2 text-[12px] text-faint">
+                <Loader2 className="size-3 animate-spin" /> Asking Claude Code…
+              </p>
+            ) : servers.length === 0 ? (
+              <p className="px-2.5 pb-2 text-[12px] text-faint">No MCP servers configured for this folder.</p>
+            ) : (
+              servers.map((s) => (
+                <div key={s.name} className="rounded-md px-2.5 py-1.5 hover:bg-raised">
+                  <div className="flex items-center gap-2">
+                    <span className={cx("inline-block size-1.5 shrink-0 rounded-full", MCP_TONE[s.status] ?? "bg-faint")} />
+                    <span className="min-w-0 flex-1 truncate text-[12.5px]">{s.name}</span>
+                    {busy === s.name ? (
+                      <Loader2 className="size-3 animate-spin text-faint" />
+                    ) : (
+                      <>
+                        {s.status !== "disabled" && (
+                          <button type="button" onClick={() => void act(s.name, "reconnect")} className="text-[11px] text-faint hover:text-fg">
+                            Reconnect
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void act(s.name, s.status === "disabled" ? "enable" : "disable")}
+                          className="text-[11px] text-faint hover:text-fg"
+                        >
+                          {s.status === "disabled" ? "Enable" : "Disable"}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <div className="pl-3.5 text-[11px] text-faint">
+                    {MCP_LABEL[s.status] ?? s.status}
+                    {s.scope ? ` · ${s.scope}` : ""}
+                    {s.status === "connected" ? ` · ${s.tools.length} tool${s.tools.length === 1 ? "" : "s"}` : ""}
+                  </div>
+                  {s.error && <div className="pl-3.5 text-[11px] break-words text-bad">{s.error}</div>}
+                </div>
+              ))
+            )}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

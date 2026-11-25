@@ -219,3 +219,38 @@ describe("planRewind", () => {
     expect(planRewind(noCheckpoint, 3, false)).toEqual({ messageId: "m2", text: "b", attachments: [], resumeAt: null }); // code only is fine
   });
 });
+
+describe("subagents, tasks and compaction", () => {
+  it("puts a subagent's steps and task progress in its tool card", () => {
+    const u = (update: Record<string, unknown>) => ev({ kind: "update", update });
+    const t = reduceTranscript([
+      ev({ kind: "user", text: "go" }),
+      u({ sessionUpdate: "tool_call", toolCallId: "a1", title: "Subagent: Find tests", kind: "think", status: "pending" }),
+      u({ sessionUpdate: "task_update", taskId: "t1", toolCallId: "a1", status: "running", description: "Find tests", taskType: "local_agent", background: false }),
+      u({ sessionUpdate: "subagent_update", toolCallId: "a1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Look" } } }),
+      u({ sessionUpdate: "subagent_update", toolCallId: "a1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ing" } } }),
+      u({ sessionUpdate: "subagent_update", toolCallId: "a1", update: { sessionUpdate: "tool_call", toolCallId: "g1", title: "Search", kind: "search", status: "pending" } }),
+      u({ sessionUpdate: "subagent_update", toolCallId: "a1", update: { sessionUpdate: "tool_call_update", toolCallId: "g1", status: "completed" } }),
+      u({ sessionUpdate: "subagent_update", toolCallId: "nope", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "lost" } } }),
+      u({ sessionUpdate: "task_update", taskId: "t1", status: "completed", summary: "Found 3", tokens: 1500, toolUses: 1, durationMs: 1100 }),
+      u({ sessionUpdate: "tool_call", toolCallId: "b1", title: "Run tests", kind: "execute", status: "completed" }),
+      u({ sessionUpdate: "task_update", taskId: "t2", toolCallId: "b1", status: "running", description: "npm test", background: true }),
+      u({ sessionUpdate: "compacted", trigger: "auto", preTokens: 150000, postTokens: 20000 }),
+      ev({ kind: "user", text: "next" }),
+      // A background command finishing after its turn still lands on its card.
+      u({ sessionUpdate: "task_update", taskId: "t2", toolCallId: "b1", status: "completed", summary: "42 passed" }),
+      u({ sessionUpdate: "task_update", taskId: "t3", status: "running", description: "npm run dev", taskType: "local_bash", background: true }),
+    ]);
+    const tool = t.items.find((i) => i.type === "tool")!;
+    expect(tool).toMatchObject({
+      steps: [
+        { type: "text", text: "Looking" },
+        { type: "tool", toolCallId: "g1", title: "Search", status: "completed" },
+      ],
+      task: { taskId: "t1", status: "completed", summary: "Found 3", tokens: 1500, description: "Find tests" },
+    });
+    expect(t.items.filter((i) => i.type === "tool")[1]).toMatchObject({ task: { taskId: "t2", status: "completed", summary: "42 passed", background: true } });
+    expect(t.items.find((i) => i.type === "notice")).toMatchObject({ message: "Conversation compacted automatically (150k → 20k tokens)" });
+    expect(t.items.at(-1)).toMatchObject({ type: "task", task: { taskId: "t3", description: "npm run dev", background: true } });
+  });
+});

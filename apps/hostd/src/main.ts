@@ -38,8 +38,8 @@ const peer: RpcPeer<Record<never, never>, typeof HostdMethods> = new RpcPeer({
 
     "agent.detect": () => ({ agents: detectAgents() }),
     // Claude goes through the Agent SDK driver; every other agent through ACP.
-    "agent.start": ({ key, agent, cwd, loadSessionId, model, mode }) => {
-      const prefs = { model: model ?? null, mode: mode ?? null };
+    "agent.start": ({ key, agent, cwd, loadSessionId, model, mode, effort }) => {
+      const prefs = { model: model ?? null, mode: mode ?? null, effort: effort ?? null };
       cwdOf.set(key, cwd);
       return agent === "claude" ? claude.start(key, cwd, loadSessionId, prefs) : agents.start(key, agent, cwd, loadSessionId, prefs);
     },
@@ -50,6 +50,18 @@ const peer: RpcPeer<Record<never, never>, typeof HostdMethods> = new RpcPeer({
     "agent.setMode": async ({ key, mode }) => {
       await (claude.owns(key) ? claude.setMode(key, mode) : agents.setMode(key, mode));
       return ok;
+    },
+    "agent.setEffort": async ({ key, effort }) => {
+      await (claude.owns(key) ? claude.setEffort(key, effort) : agents.setEffort(key, effort));
+      return ok;
+    },
+    "agent.mcpStatus": async ({ key }) => {
+      if (!claude.owns(key)) throw new Error("MCP server status is only available for Claude sessions");
+      return { servers: await claude.mcpStatus(key) };
+    },
+    "agent.mcpAction": async ({ key, server, action }) => {
+      if (!claude.owns(key)) throw new Error("MCP server status is only available for Claude sessions");
+      return { servers: await claude.mcpAction(key, server, action) };
     },
     "agent.prompt": async ({ key, text, messageId, images, files }) => {
       const mentions = files?.length ? await readMentions(cwdOf.get(key) ?? process.cwd(), files) : [];

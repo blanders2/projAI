@@ -158,7 +158,7 @@ const tagged = (s: string, tag: string) => new RegExp(`<${tag}>([\\s\\S]*?)</${t
 /**
  * A saved Claude Code conversation as transcript events, in the shapes the live driver produces: user messages
  * (with their UUIDs, so rewind works), the agent's text, thinking, tool calls and results, and a turn_end with a
- * checkpoint before each new prompt. Subagent internals are skipped, as they are live.
+ * checkpoint before each new prompt. Subagent steps (if the file has them) go inside their tool card, as live.
  */
 export function historyEvents(messages: readonly HistoryMessage[], cwd: string): HistoryEvent[] {
   const out: HistoryEvent[] = [];
@@ -176,7 +176,10 @@ export function historyEvents(messages: readonly HistoryMessage[], cwd: string):
   };
 
   for (const m of messages) {
-    if (m.parent_tool_use_id) continue;
+    if (m.parent_tool_use_id) {
+      for (const u of subagentUpdates(m as unknown as Obj, cwd)) out.push({ kind: "update", update: { sessionUpdate: "subagent_update", toolCallId: m.parent_tool_use_id, update: u } });
+      continue;
+    }
     const content = (m.message as { content?: unknown } | null)?.content;
     if (m.type === "user") {
       if (typeof content === "string") {
@@ -232,4 +235,84 @@ export function historyEvents(messages: readonly HistoryMessage[], cwd: string):
   }
   endTurn();
   return out;
+}
+
+/**
+ * A subagent's message (one with parent_tool_use_id) as steps for its tool card: what it said, the tools it ran,
+ * and how they ended. Kept small: no tool inputs or outputs, which the subagent's summary covers.
+ */
+export function subagentUpdates(m: Obj, cwd: string): Update[] {
+  const content = (m.message as Obj | undefined)?.content;
+  const blocks = (Array.isArray(content) ? content : []) as Obj[];
+  const out: Update[] = [];
+  if (m.type === "assistant") {
+    for (const b of blocks) {
+      if (b.type === "text" && typeof b.text === "string" && b.text.trim()) out.push({ sessionUpdate: "agent_message_chunk", content: text(b.text) });
+      else if (b.type === "tool_use") {
+        const v = describeTool(String(b.name), (b.input ?? {}) as Obj, cwd);
+        out.push({ sessionUpdate: "tool_call", toolCallId: String(b.id), title: v.title, kind: v.kind, status: "pending" });
+      }
+    }
+  } else if (m.type === "user") {
+    for (const b of blocks) {
+      if (b.type === "tool_result") out.push({ sessionUpdate: "tool_call_update", toolCallId: String(b.tool_use_id), status: b.is_error === true ? "failed" : "completed" });
+    }
+  }
+  return out;
+}
+
+const TASK_STATUS: Record<string, string> = { killed: "stopped", pending: "running", paused: "running" };
+
+/**
+ * Claude Code's task messages (subagents, background commands) as one `task_update` shape. Housekeeping tasks
+ * Claude Code marks as ambient or hidden are skipped, as it asks hosts to.
+ */
+export function taskUpdate(s: Obj): Update | null {
+  const subtype = str(s.subtype);
+  if (!subtype || !["task_started", "task_progress", "task_notification", "task_updated"].includes(subtype)) return null;
+  if (s.skip_transcript === true || s.ambient === true) return null;
+  const taskId = str(s.task_id);
+  if (!taskId) return null;
+  const usage = (s.usage ?? {}) as Obj;
+  const num = (v: unknown) => (typeof v === "number" ? v : undefined);
+  const base: Update = { sessionUpdate: "task_update", taskId, toolCallId: str(s.tool_use_id) ?? undefined };
+  switch (subtype) {
+    case "task_started":
+      return {
+        ...base,
+        status: "running",
+        description: str(s.description) ?? "",
+        taskType: str(s.task_type) ?? (str(s.subagent_type) ? "local_agent" : null),
+        background: s.is_backgrounded === true,
+      };
+    case "task_progress":
+      return {
+        ...base,
+        status: "running",
+        summary: str(s.summary) ?? undefined,
+        lastTool: str(s.last_tool_name) ?? undefined,
+        tokens: num(usage.total_tokens),
+        toolUses: num(usage.tool_uses),
+        durationMs: num(usage.duration_ms),
+      };
+    case "task_notification":
+      return {
+        ...base,
+        status: str(s.status) ?? "completed",
+        summary: str(s.summary) || undefined,
+        tokens: num(usage.total_tokens),
+        toolUses: num(usage.tool_uses),
+        durationMs: num(usage.duration_ms),
+      };
+    default: {
+      const patch = (s.patch ?? {}) as Obj;
+      const status = str(patch.status);
+      return {
+        ...base,
+        ...(status ? { status: TASK_STATUS[status] ?? status } : {}),
+        ...(typeof patch.is_backgrounded === "boolean" ? { background: patch.is_backgrounded } : {}),
+        ...(str(patch.error) ? { summary: str(patch.error) } : {}),
+      };
+    }
+  }
 }

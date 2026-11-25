@@ -4,6 +4,7 @@
 //   "wait"      -> blocks until session/cancel
 //   "crash"     -> exits mid-turn
 //   "describe…" -> lists the prompt's content blocks (images, files)
+//   "subagent"  -> a subagent tool card with steps and task progress, then a compaction notice
 //   anything else -> streams "Hello world"
 // Session ids are persisted in $FAKE_AGENT_STATE so session/load works across restarts.
 import fs from "node:fs";
@@ -23,6 +24,12 @@ const modelOption = (current) => ({
   options: [{ value: "small", name: "Small" }, { value: "large", name: "Large", description: "Slower, smarter" }],
 });
 
+const thoughtOption = (current) => ({
+  id: "thinking", name: "Thinking", category: "thought_level", type: "select", currentValue: current,
+  options: [{ value: "light", name: "Light" }, { value: "deep", name: "Deep" }],
+});
+let thought = "light";
+
 const app = agent({ name: "fake-agent" })
   .onRequest(methods.agent.initialize, () => ({
     protocolVersion: 1,
@@ -40,10 +47,13 @@ const app = agent({ name: "fake-agent" })
       sessionId,
       update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "review", description: "Review changes" }] },
     });
-    return { sessionId, modes: MODES, configOptions: [modelOption("small")] };
+    return { sessionId, modes: MODES, configOptions: [modelOption("small"), thoughtOption(thought)] };
   })
   .onRequest(methods.agent.session.setMode, () => ({}))
-  .onRequest(methods.agent.session.setConfigOption, ({ params }) => ({ configOptions: [modelOption(params.value)] }))
+  .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
+    if (params.configId === "thinking") thought = params.value;
+    return { configOptions: [modelOption(params.configId === "model" ? params.value : "small"), thoughtOption(thought)] };
+  })
   .onRequest(methods.agent.session.load, async ({ params, client }) => {
     const s = load();
     if (!s[params.sessionId]) throw new Error(`unknown session ${params.sessionId}`);
@@ -54,7 +64,8 @@ const app = agent({ name: "fake-agent" })
       });
     }
     // A reloaded session starts from the defaults again; projAI reapplies the user's choices.
-    return { modes: MODES, configOptions: [modelOption("small")] };
+    thought = "light";
+    return { modes: MODES, configOptions: [modelOption("small"), thoughtOption(thought)] };
   })
   .onNotification(methods.agent.session.cancel, ({ params }) => {
     cancelled.get(params.sessionId)?.();
@@ -70,6 +81,24 @@ const app = agent({ name: "fake-agent" })
     if (prompt.startsWith("describe")) {
       const kinds = params.prompt.map((b) => (b.type === "resource" ? `resource:${b.resource.uri.split("/").pop()}:${b.resource.text.trim()}` : b.type === "image" ? `image:${b.mimeType}` : b.type));
       await update({ sessionUpdate: "agent_message_chunk", content: text(kinds.join(",")) });
+      return { stopReason: "end_turn" };
+    }
+
+    if (prompt === "subagent") {
+      const sub = (u) => update({ sessionUpdate: "subagent_update", toolCallId: "a1", update: u });
+      await update({ sessionUpdate: "tool_call", toolCallId: "a1", title: "Subagent: Find the tests", kind: "think", status: "pending" });
+      await update({ sessionUpdate: "task_update", taskId: "t1", toolCallId: "a1", status: "running", description: "Find the tests", taskType: "local_agent", background: false });
+      await sub({ sessionUpdate: "agent_message_chunk", content: text("I'll search for test files.") });
+      await sub({ sessionUpdate: "tool_call", toolCallId: "g1", title: "Find **/*.test.ts", kind: "search", status: "pending" });
+      await sub({ sessionUpdate: "tool_call_update", toolCallId: "g1", status: "completed" });
+      await sub({ sessionUpdate: "tool_call", toolCallId: "r1", title: "Read apps/hub/test/sessions.e2e.test.ts", kind: "read", status: "pending" });
+      await sub({ sessionUpdate: "tool_call_update", toolCallId: "r1", status: "completed" });
+      await update({ sessionUpdate: "task_update", taskId: "t1", status: "completed", summary: "Found 12 test files across 4 packages", tokens: 18400, toolUses: 2, durationMs: 9300 });
+      await update({ sessionUpdate: "tool_call_update", toolCallId: "a1", status: "completed" });
+      await update({ sessionUpdate: "tool_call", toolCallId: "b1", title: "Run the dev server", kind: "execute", status: "completed" });
+      await update({ sessionUpdate: "task_update", taskId: "t2", toolCallId: "b1", status: "running", description: "pnpm dev", taskType: "local_bash", background: true });
+      await update({ sessionUpdate: "compacted", trigger: "auto", preTokens: 151000, postTokens: 21000 });
+      await update({ sessionUpdate: "agent_message_chunk", content: text("There are 12 test files.") });
       return { stopReason: "end_turn" };
     }
 

@@ -11,6 +11,28 @@ export type ToolContent =
   | { type: "diff"; path: string; oldText: string | null; newText: string }
   | { type: "terminal"; terminalId: string };
 
+/** One step inside a subagent's tool card: a tool it ran, or something it said. */
+export type SubagentStep =
+  | { type: "tool"; toolCallId: string; title: string; kind: string; status: string }
+  | { type: "text"; text: string };
+
+/** A background or subagent task Claude Code tracks (task_started / task_progress / task_notification). */
+export interface TaskInfo {
+  taskId: string;
+  description: string;
+  /** running | completed | failed | stopped */
+  status: string;
+  /** e.g. local_agent (subagent), local_bash (background command) */
+  taskType: string | null;
+  background: boolean;
+  /** Latest progress line or final summary. */
+  summary: string | null;
+  lastTool: string | null;
+  tokens: number | null;
+  toolUses: number | null;
+  durationMs: number | null;
+}
+
 export interface PlanEntry {
   content: string;
   status: string; // pending | in_progress | completed
@@ -31,7 +53,13 @@ export type TranscriptItem =
       status: string; // pending | in_progress | completed | failed
       content: ToolContent[];
       locations: string[];
+      /** What a subagent (Task/Agent tool) did inside this call. */
+      steps: SubagentStep[];
+      /** Claude Code's task tracking for this call (subagents, background commands). */
+      task: TaskInfo | null;
     }
+  /** A task with no tool card in view (e.g. it outlived the turn that started it). */
+  | { type: "task"; key: string; task: TaskInfo }
   | { type: "plan"; key: string; entries: PlanEntry[] }
   | {
       type: "permission";
@@ -125,6 +153,9 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
   const items: TranscriptItem[] = [];
   const meta: TranscriptMeta = { commands: [], currentMode: null, title: null };
   const tools = new Map<string, Extract<TranscriptItem, { type: "tool" }>>();
+  /** Every tool card by id, across turns (Claude's ids are unique), for subagent steps and late task updates. */
+  const anyTool = new Map<string, Extract<TranscriptItem, { type: "tool" }>>();
+  const tasks = new Map<string, TaskInfo>();
   const permissions = new Map<string, Extract<TranscriptItem, { type: "permission" }>>();
   let lastUserIndex = -1;
 
@@ -224,6 +255,8 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
               status: "pending",
               content: [],
               locations: [],
+              steps: [],
+              task: null,
             };
             item.title = str(u.title) ?? item.title;
             item.kind = str(u.kind) ?? item.kind;
@@ -232,8 +265,52 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
             if (u.locations !== undefined) item.locations = locations(u.locations);
             if (!existing) {
               tools.set(id, item);
+              anyTool.set(id, item);
               items.push(item);
             }
+            break;
+          }
+          case "subagent_update": {
+            const parent = anyTool.get(str(u.toolCallId) ?? "");
+            if (parent && isObj(u.update)) applySubagentStep(parent.steps, u.update);
+            break;
+          }
+          case "task_update": {
+            const taskId = str(u.taskId);
+            if (!taskId) break;
+            const prev = tasks.get(taskId);
+            const task: TaskInfo = prev ?? {
+              taskId,
+              description: "",
+              status: "running",
+              taskType: null,
+              background: false,
+              summary: null,
+              lastTool: null,
+              tokens: null,
+              toolUses: null,
+              durationMs: null,
+            };
+            task.description = str(u.description) || task.description;
+            task.status = str(u.status) ?? task.status;
+            task.taskType = str(u.taskType) ?? task.taskType;
+            if (typeof u.background === "boolean") task.background = u.background;
+            task.summary = str(u.summary) ?? task.summary;
+            task.lastTool = str(u.lastTool) ?? task.lastTool;
+            for (const k of ["tokens", "toolUses", "durationMs"] as const) if (typeof u[k] === "number") task[k] = u[k] as number;
+            if (prev) break; // already shown (objects are shared)
+            tasks.set(taskId, task);
+            const parent = anyTool.get(str(u.toolCallId) ?? "");
+            if (parent) parent.task = task;
+            else items.push({ type: "task", key, task });
+            break;
+          }
+          case "compacted": {
+            const pre = typeof u.preTokens === "number" ? u.preTokens : null;
+            const post = typeof u.postTokens === "number" ? u.postTokens : null;
+            const k = (n: number) => `${Math.round(n / 1000)}k`;
+            const sizes = pre !== null ? ` (${k(pre)}${post !== null ? ` → ${k(post)}` : ""} tokens)` : "";
+            items.push({ type: "notice", key, message: `${u.trigger === "manual" ? "Conversation compacted" : "Conversation compacted automatically"}${sizes}` });
             break;
           }
           case "tool_call_update": {
@@ -286,6 +363,30 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
     }
   }
   return { items, meta };
+}
+
+function applySubagentStep(steps: SubagentStep[], u: Obj) {
+  switch (u.sessionUpdate) {
+    case "agent_message_chunk": {
+      const text = contentText(u.content);
+      if (!text) return;
+      const l = steps[steps.length - 1];
+      if (l?.type === "text") l.text += text;
+      else steps.push({ type: "text", text });
+      return;
+    }
+    case "tool_call": {
+      const id = str(u.toolCallId);
+      if (!id || steps.some((s) => s.type === "tool" && s.toolCallId === id)) return;
+      steps.push({ type: "tool", toolCallId: id, title: str(u.title) ?? "", kind: str(u.kind) ?? "other", status: str(u.status) ?? "pending" });
+      return;
+    }
+    case "tool_call_update": {
+      const step = steps.find((s): s is Extract<SubagentStep, { type: "tool" }> => s.type === "tool" && s.toolCallId === str(u.toolCallId));
+      if (step && str(u.status)) step.status = str(u.status)!;
+      return;
+    }
+  }
 }
 
 /** True when two stored events can be merged into one (streamed text chunks). */
