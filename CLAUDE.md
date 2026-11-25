@@ -18,8 +18,10 @@ trackers), **Repository** (a codebase, by git remote), **Repository instance** (
 computer at one path), **Folder** (a non-git directory in a project), **Location** (an instance or folder),
 **Session** (an agent conversation in one location, belonging to the project), **Tracker** (GitHub or Plan.io,
 planned), **Work item** (a bug/feature request from a tracker) and **Artifact** (a detected file of a known kind,
-e.g. a schematic, with open/preview links). Repositories, folders, trackers, work items and artifacts are planned
-(roadmap 8-13); don't build them unless asked.
+e.g. a schematic, with open/preview links). Repositories, folders, trackers, work items, artifacts, sessions across
+several locations and diff-tool compare are planned (roadmap 8-15); don't build them unless asked. Decided: projAI
+never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
+instances and sessions are associated with their work items.
 
 ## Layout
 

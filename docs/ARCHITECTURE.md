@@ -29,8 +29,8 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Repository instance** [`Repo`] | A repository checked out on one computer at one path, with its own branch and sync status. One repository can have instances on several computers. | Built, not yet grouped by repository |
 | **Folder** | A directory on a computer that belongs to the project but is not a git repository (docs, data, configs, deploy directories). | Planned |
 | **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Implicit today (instances only) |
-| **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) working in one location, on that location's computer. It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
-| **Tracker** | An external project management source linked to a project: a GitHub repository's issues, a GitHub Projects board (items from one or more repositories), or a Plan.io project (each subproject on its own). | Planned |
+| **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) running in a main location, on that location's computer, and optionally working in other locations too, on the same or other computers (roadmap 14). It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
+| **Tracker** | An external project management source attached to a project (repository instances and sessions are then associated with its work items): a GitHub repository's issues, a GitHub Projects board (items from one or more repositories), or a Plan.io project (each subproject on its own). | Planned |
 | **Artifact** | A file of a known kind found in a location, such as a schematic, with ways to open or preview it (roadmap 13). The kinds are defined by detection rules. | Planned |
 | **Work item** | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session, and any repository instance, can be associated with work items, and sessions can be started from one; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Planned |
 
@@ -40,7 +40,7 @@ Relationships:
 Project
  ├── Repository ──── Repository instance  (computer + path)   ┐
  ├── Folder                               (computer + path)   ├─ Locations
- ├── Session ─────── runs in one Location                     ┘
+ ├── Session ─────── runs in a main Location (+ optional others)┘
  │      └────────── associated with Work items (any number, one main)
  │  (Repository instances, and later folders, can be associated with Work items too)
  ├── Work items      the project's own bugs and tasks
@@ -51,10 +51,19 @@ Computer  ── holds instances and folders of any number of projects
 Open questions (decide before building the stage that needs them):
 
 - Is a repository identified only by its git remote, and is a repository with no remote its own repository?
-- Can a session ever span several locations (e.g. frontend on one computer, backend on another)? Today it runs
-  in exactly one.
-- Do trackers attach to the project, to a repository (GitHub issues belong to one), or either?
-- Are files changed only through agent sessions, or also through a file browser/editor in projAI?
+
+Decided:
+
+- **Sessions can span several locations** (e.g. frontend on one computer, backend on another): a main location
+  where the agent runs, plus others it can work in (roadmap 14).
+- **Sessions can run in folders**, not only repository instances (roadmap 10).
+- **No editing inside projAI.** Files change through agent sessions, or you open them in VS Code (Remote - SSH for
+  other computers) or compare them in your diff tool, such as Beyond Compare (roadmap 15). projAI has no file
+  editor.
+- **Trackers attach to projects.** Repository instances and sessions are associated with the work items of the
+  project's trackers (roadmap 11).
+- **Plan.io:** every project, subprojects included, is its own projAI project, and you pick which appear.
+  **GitHub:** a tracker project is either a repository or a Projects board.
 
 ## Shape
 
@@ -400,6 +409,36 @@ Project console:
     Open questions: which formats and tools you use (KiCad, Altium, Eagle, OrCAD, LTspice, others); whether
     editing a remote schematic through a local copy is wanted, or opening it on the computer that holds it (which
     needs a desktop session there, e.g. remote desktop); and whether artifacts should also appear in the sidebar.
+
+Working across computers:
+
+14. **Sessions across several locations.** A session has a main location, where its agent runs, and can add others
+    from the same project (repository instances or folders), on the same computer or other ones, e.g. frontend on
+    the laptop and backend on the lab server.
+    - *Same computer:* passed to the agent as extra working directories (the Agent SDK's `additionalDirectories`
+      for Claude; ACP's `additionalDirectories` for agents that support it, otherwise listed in the first message).
+    - *Other computers:* the agent gets projAI tools for them (an MCP server, as in stage 12) to read, search,
+      edit files and run commands there. Each call goes from hostd on the agent's computer, through the hub, to
+      hostd on the other computer; nothing new is opened between computers, and the SSH links the hub already has
+      are used. Edits and commands there go through the same permission prompts, labelled with the computer
+      (e.g. "Edit api/routes.ts on lab-server").
+    - The session header lists all its locations with their computers; tool cards and diffs say which computer and
+      location they touched; @-mentions can pick files from any of the session's locations; and the session shows
+      on each location's list. Locations can be added or removed while the session is stopped (or between turns).
+    - Rewind of code covers the main location only (Claude's file checkpoints live there), which the rewind dialog
+      says when a session has others.
+
+15. **Open and compare, don't edit.** projAI never edits files itself: you open them in VS Code (Remote - SSH for
+    other computers, as today) or compare them in a diff tool you choose: Beyond Compare (`bcompare`), Meld,
+    WinMerge, `code --diff`, or any command with `{left}` / `{right}` placeholders, set per computer you run projAI
+    on. Compare actions:
+    - *Two instances of a repository* (stage 9), whole folders or one file, e.g. the laptop's checkout against the
+      lab server's.
+    - *A session's changes:* a file the agent edited against its version before the session (or the last commit).
+    - *An artifact's local copy against the original* before sending changes back (stage 13).
+    Files on other computers are first copied (scp) into a temporary folder, labelled with their computer and path,
+    and changes made in the diff tool to those copies are not sent back automatically. Launching the diff tool is
+    local-only, like opening VS Code.
 
 ## Known limitations
 
