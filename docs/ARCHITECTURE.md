@@ -30,7 +30,7 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Folder** | A directory on a computer that belongs to the project but is not a git repository (docs, data, configs, deploy directories). | Planned |
 | **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Implicit today (instances only) |
 | **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) working in one location, on that location's computer. It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
-| **Tracker** | An external project management source linked to a project: a GitHub repository's issues, or a Plan.io project. | Planned |
+| **Tracker** | An external project management source linked to a project: a GitHub repository's issues, a GitHub Projects board (items from one or more repositories), or a Plan.io project (each subproject on its own). | Planned |
 | **Artifact** | A file of a known kind found in a location, such as a schematic, with ways to open or preview it (roadmap 13). The kinds are defined by detection rules. | Planned |
 | **Work item** | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session, and any repository instance, can be associated with work items, and sessions can be started from one; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Planned |
 
@@ -55,8 +55,6 @@ Open questions (decide before building the stage that needs them):
   in exactly one.
 - Can agents run sessions in folders, or are folders only for browsing and opening?
 - Do trackers attach to the project, to a repository (GitHub issues belong to one), or either?
-- For tracker projects on GitHub: is "the tracker project" a repository or a GitHub Projects board (which can span
-  repositories)? (Decided for Plan.io: each project, subprojects included, is its own projAI project.)
 - Are files changed only through agent sessions, or also through a file browser/editor in projAI?
 
 ## Shape
@@ -282,6 +280,12 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
       add every project it can see: a picker lists them (searchable, with their parents) and only the ones you pick
       become projAI projects. Projects you later gain access to are not added on their own. A tracker project can
       be removed from projAI (or hidden) without touching the tracker, and picked again later.
+    - *GitHub: a repository or a Projects board, your choice per project.* The picker lists both. A repository
+      project is named `owner/repo` (or the repository name) and its work items are that repository's issues. A
+      GitHub Projects board project is named after the board and its work items are the board's items, which can
+      come from several repositories (each shown with its repository), plus the board's draft items; the board's
+      Status field is the item status. Boards need GitHub's GraphQL API and a token with read access to projects
+      (`read:project`); repositories work with the REST API or `gh`.
     - *Plan.io subprojects* are projects of their own: each one you pick becomes its own projAI project, shown with
       its parent's name for context (e.g. "Power board · Hardware"), not merged into the parent.
     - *Associate sessions with work items.* Any session, including ones already running or finished, can be
