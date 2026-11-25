@@ -32,7 +32,7 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) working in one location, on that location's computer. It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
 | **Tracker** | An external project management source linked to a project: a GitHub repository's issues, or a Plan.io project. | Planned |
 | **Artifact** | A file of a known kind found in a location, such as a schematic, with ways to open or preview it (roadmap 13). The kinds are defined by detection rules. | Planned |
-| **Work item** | A bug, feature request or task pulled in from a tracker. Sessions can be started from one and stay linked to it; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Planned |
+| **Work item** | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session can be associated with work items, and sessions can be started from one; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Planned |
 
 Relationships:
 
@@ -41,6 +41,8 @@ Project
  ├── Repository ──── Repository instance  (computer + path)   ┐
  ├── Folder                               (computer + path)   ├─ Locations
  ├── Session ─────── runs in one Location                     ┘
+ │      └────────── associated with Work items (any number, one main)
+ ├── Work items      the project's own bugs and tasks
  └── Tracker ─────── Work items  (GitHub issues, Plan.io issues)
 Computer  ── holds instances and folders of any number of projects
 ```
@@ -264,15 +266,26 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
 11. **Trackers (read-only).** Link a project to GitHub (issues of a repository, through the GitHub API or `gh`) and
     Plan.io (Redmine-based: its REST API with a per-user API key, kept on the hub, never sent to the UI). Show each
     project's open bugs and feature requests as work items, with filters and links back.
+    - *Associate sessions with work items.* Any session, including ones already running or finished, can be
+      associated with a bug or issue: from the session's ⋯ menu ("Associate with work item…": search the project's
+      work items, or paste an issue URL or `#123`), or from the work item ("Associate session…"). A session can be
+      associated with several work items (one fix closing two bugs); the first is its main one, which time and
+      status changes go to later, and you can change which is main. Associations show both ways: work-item chips in
+      the session header and on session rows, and the sessions list on each work item. Removing an association never
+      changes the tracker. This only needs read access, so it comes with this stage, before anything writes back.
+    - *The project's own work items.* For a project without a tracker (or a bug nobody filed yet), add a work item
+      in projAI itself: title, description, kind (bug, feature, task), status. It can be associated with sessions
+      like any other, and later moved to a tracker ("File on GitHub / Plan.io"), keeping its sessions.
+    - *Quick capture from a session.* "This is a bug" on a session (or on a message in it) creates a project work
+      item prefilled from that context and associates the two in one step.
 12. **Work items drive sessions.** The loop from "someone filed a bug" to "it's fixed and the tracker says so",
     without leaving projAI. Built in steps, each useful on its own:
     1. *Start from a work item.* A "Start session" button on any work item opens the New session dialog with the
        location chosen for it (the repository instance its tracker belongs to, on the computer you pick) and the
        first message prefilled from the item: title, description, labels, recent comments and its link. You can
        edit the message before it goes out.
-    2. *Keep the link.* The session records its work item; the session header shows it (number, title, status,
-       link), and the work item lists its sessions with their status. One work item can have several sessions (a
-       first attempt, a follow-up), and a session has at most one work item.
+    2. *Keep the link.* A session started from a work item is associated with it (as in stage 11), with that item
+       as its main one. One work item can have several sessions (a first attempt, a follow-up).
     3. *A branch per work item.* With worktrees (stage 5), a session started from an item gets its own branch and
        worktree, named from the item (e.g. `fix/123-login-timeout`), so parallel work on different items doesn't
        collide.
@@ -310,7 +323,8 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
        - Marking the session complete in projAI offers the same wrap-up (summary, time, status) if the agent
          hasn't done it.
 
-    Open questions for this stage: should a status change ever happen without asking; should comments be posted as
+    Open questions for this stage: when a session has several work items, should time be split between them or go
+    only to the main one; should a status change ever happen without asking; should comments be posted as
     you or marked as written by an agent; should time be logged per session, per day, or only when you ask; and
     should the work-item tools be offered in sessions not started from a work item (picking an item first).
 
