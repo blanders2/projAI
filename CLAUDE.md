@@ -89,7 +89,7 @@ Don't build plugins unless asked.**
 
 - There is no `ssh` client here, so SSH hosts can only be tested with unit tests. Say so when reporting.
 - Real agent CLIs can be installed in a scratch folder (`npm i @google/gemini-cli opencode-ai
-  @zed-industries/claude-agent-acp`), but there are no model credentials and model hosts are blocked, so they can be
+  @agentclientprotocol/claude-agent-acp`; the old `@zed-industries/...` name is deprecated), but there are no model credentials and model hosts are blocked, so they can be
   tested only up to the first model call.
 - No Tailscale and no systemd here: remote access is tested with `apps/hub/test/fixtures/fake-tailscale.mjs`
   (`PROJAI_TAILSCALE` points at it; it reports node "box.tail123.ts.net" at 127.0.0.1), and phone views with

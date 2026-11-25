@@ -29,7 +29,7 @@ export interface UnitInput {
  * ssh agent socket.
  */
 export function serviceUnit({ node, hubScript, env }: UnitInput): string {
-  const keep = ["PATH", "SSH_AUTH_SOCK", "PROJAI_HOME", "PROJAI_PORT", "PROJAI_REMOTE_PORT"];
+  const keep = ["PATH", "SSH_AUTH_SOCK", "PROJAI_HOME", "PROJAI_PORT", "PROJAI_REMOTE_PORT", "CLAUDE_CODE_EXECUTABLE"];
   const lines = keep.filter((k) => env[k]).map((k) => `Environment=${systemdQuote(`${k}=${env[k]}`)}`);
   return `[Unit]
 Description=projAI hub (projects, repos, agent sessions, remote access)

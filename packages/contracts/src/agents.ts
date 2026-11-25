@@ -3,8 +3,8 @@ import type { AgentKind } from "./model.ts";
 /**
  * How each agent CLI is started in ACP (Agent Client Protocol) mode.
  * Verified against the CLIs' own --help (gemini 0.70, opencode 1.19) and
- * T3 Code's Grok provider; Claude Code goes through Zed's ACP adapter, which
- * wraps the Claude Agent SDK.
+ * T3 Code's Grok provider; Claude Code goes through the ACP project's adapter
+ * (claude-agent-acp, originally by Zed), which wraps the Claude Agent SDK.
  *
  * `candidates` are tried in order; the first whose executable is on PATH wins.
  * Override per host with PROJAI_AGENT_<KIND>, e.g.
@@ -21,8 +21,10 @@ export const AGENTS: Record<AgentKind, AgentSpec> = {
   claude: {
     kind: "claude",
     label: "Claude Code",
-    candidates: [["claude-agent-acp"], ["npx", "-y", "@zed-industries/claude-agent-acp@0.23.1"]],
-    hint: "npm install -g @zed-industries/claude-agent-acp (uses your Claude Code login or ANTHROPIC_API_KEY)",
+    // The adapter bundles its own Claude Code build (Agent SDK). It moved from @zed-industries/claude-agent-acp
+    // (deprecated, stuck on Claude Code 2.1.83) to @agentclientprotocol/claude-agent-acp; the binary name is the same.
+    candidates: [["claude-agent-acp"], ["npx", "-y", "@agentclientprotocol/claude-agent-acp@latest"]],
+    hint: "npm install -g @agentclientprotocol/claude-agent-acp (uses your Claude Code login or ANTHROPIC_API_KEY)",
   },
   gemini: {
     kind: "gemini",

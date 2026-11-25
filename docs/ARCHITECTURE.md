@@ -61,7 +61,8 @@
   connect / manual refresh), with `GIT_TERMINAL_PROMPT=0` so fetches never block on credentials. A failed fetch keeps
   the last counts and shows the error.
 - **Agents speak ACP.** Every supported CLI has an Agent Client Protocol mode (verified: `gemini --acp` and
-  `opencode acp` from their `--help`; Zed's `claude-agent-acp` adapter for Claude Code; `grok agent stdio` from
+  `opencode acp` from their `--help`; the `claude-agent-acp` adapter (`@agentclientprotocol/claude-agent-acp`,
+  formerly Zed's) for Claude Code, which bundles a native Claude Code build that tracks releases; `grok agent stdio` from
   T3 Code's Grok provider). hostd implements the client side with a ~150-line JSON-RPC layer and takes only *types*
   from `@agentclientprotocol/sdk`, so the bundle stays small. projAI advertises no fs/terminal client capabilities,
   so agents use their own file and shell tools.
@@ -139,4 +140,4 @@ Session status: `starting → idle ⇄ running ⇄ awaiting-approval`, and `stop
   the generated unit file is unit-tested.
 - Verified against real CLIs in the build container only up to the model call (no credentials or model network
   access there): Gemini CLI 0.70 (handshake, then a clear sign-in error), OpenCode 1.19.6 (session created, prompt
-  sent), claude-agent-acp 0.23.1 (session created). Grok Build has not been run.
+  sent), claude-agent-acp 0.112.0 / Claude Code 2.1.331 (session created, user and project skills loaded). Grok Build has not been run.

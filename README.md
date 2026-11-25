@@ -21,7 +21,7 @@ none built yet).
 
   | Agent | Install | Run as |
   |---|---|---|
-  | Claude Code | `npm i -g @zed-industries/claude-agent-acp` (falls back to `npx` if missing) | `claude-agent-acp` |
+  | Claude Code | `npm i -g @agentclientprotocol/claude-agent-acp` (falls back to `npx` if missing) | `claude-agent-acp` |
   | Gemini CLI | `npm i -g @google/gemini-cli`, run `gemini` once to sign in | `gemini --acp` |
   | OpenCode | `npm i -g opencode-ai`, `opencode auth login` | `opencode acp` |
   | Grok Build | xAI's Grok Build CLI | `grok agent stdio` |
@@ -56,6 +56,16 @@ Tests (unit + an end-to-end test that runs a real hub and hostd against throwawa
 ```bash
 pnpm test
 ```
+
+### Which Claude Code runs
+
+`claude-agent-acp` includes its own Claude Code build (it tracks Claude Code releases; 0.112.0 ships 2.1.331), so
+keeping the adapter updated keeps Claude current: `npm update -g @agentclientprotocol/claude-agent-acp`. It uses
+the same login, settings, skills, MCP servers and claude.ai connectors as your terminal `claude`. To run your
+installed `claude` instead, set `CLAUDE_CODE_EXECUTABLE=$(which claude)` in the hub's environment (for the
+background service, export it and re-run `pnpm service:install`). Note that the old
+`@zed-industries/claude-agent-acp` package is deprecated and frozen on Claude Code 2.1.83; uninstall it if you
+installed it.
 
 ## Use it from your phone
 
