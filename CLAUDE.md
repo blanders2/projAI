@@ -10,6 +10,16 @@ projects, repos with live git status, open in VS Code / shell, Electron shell, p
 ACP (Agent Client Protocol), and phone access (paired devices over Tailscale, background service, phone layout,
 push notifications for approvals).
 
+## Vocabulary
+
+Use these terms (full table, relationships and open questions in `docs/ARCHITECTURE.md#vocabulary`):
+**Computer** (code: `Host`), **Project** (repository instances across computers, folders, sessions, later
+trackers), **Repository** (a codebase, by git remote), **Repository instance** (code: `Repo`; a repository on one
+computer at one path), **Folder** (a non-git directory in a project), **Location** (an instance or folder),
+**Session** (an agent conversation in one location, belonging to the project), **Tracker** (GitHub or Plan.io,
+planned) and **Work item** (a bug/feature request from a tracker). Repositories, folders, trackers and work items
+are planned (roadmap 8-12); don't build them unless asked.
+
 ## Layout
 
 ```

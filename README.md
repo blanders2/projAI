@@ -1,8 +1,10 @@
 # projAI
 
-One place to manage coding-agent sessions (Claude Code, OpenCode, Gemini CLI, Grok Build) across all your
-projects and machines. Projects group repositories that can live on any computer — local, or Linux/Windows over
-SSH — and show whether each checkout is up to date. Layout and stack follow [T3 Code](https://github.com/pingdotgg/t3code).
+One place to manage coding-agent sessions (Claude Code, OpenCode, Gemini CLI, Grok Build) and files across all
+the computers on your network, from a single one. A **project** is a set of repository instances spread across
+local and remote computers (Linux/Windows over SSH), defined folders, the sessions working in them, and later
+GitHub / Plan.io trackers for bugs and feature requests (see the [vocabulary](docs/ARCHITECTURE.md#vocabulary)).
+Each repository instance shows whether it is up to date. Layout and stack follow [T3 Code](https://github.com/pingdotgg/t3code).
 
 **Status: milestone 2+.** Claude sessions also support answering Claude's questions, info commands like
 `/context`, rewinding the conversation and/or code (`/rewind`, or ↺ on your messages), and model and mode pickers

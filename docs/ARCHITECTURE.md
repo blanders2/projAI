@@ -2,7 +2,10 @@
 
 ## Goals
 
-- **Projects first.** A project is a named group of repositories plus the agent sessions working in them.
+- **One computer runs everything.** projAI organizes and changes files and agent sessions on many computers on
+  your network from a single one, reaching the others over SSH (and remote sessions).
+- **Projects first.** A project is a set of repository instances spread across local and remote computers, plus
+  folders, the agent sessions working in them, and (later) trackers. See [Vocabulary](#vocabulary).
 - **Repos anywhere.** A repository is a checkout on a *host*: this computer, or any Linux/Windows machine over SSH.
   One project can mix hosts.
 - **Know what's stale.** Every repo shows branch, upstream, ahead/behind and uncommitted changes, refreshed
@@ -10,6 +13,43 @@
 - **Jump in.** Open any repo in VS Code (Remote - SSH for remote hosts) or a shell.
 - **Own the sessions.** Start, watch, and resume Claude Code, OpenCode, Gemini CLI and Grok Build sessions from
   one sidebar.
+
+## Vocabulary
+
+The words projAI uses, in the UI, docs and code reviews. Where the code still uses an older name, it is given in
+brackets; renaming code to match is part of the roadmap, not a requirement for new work.
+
+| Term | Meaning | Status |
+|---|---|---|
+| **Computer** [`Host`] | A machine projAI can reach: this one (local), or another Linux/Windows machine over SSH. | Built (named "Host" in code and UI) |
+| **Project** | The top-level container: a set of repository instances spread across local and remote computers, defined folders, sessions, and (later) trackers. Everything below belongs to exactly one project. | Built |
+| **Repository** | One codebase as a concept, identified by its git remote (e.g. `github.com/blanders2/projAI`). A project can hold several. | Planned (stage 2 below) |
+| **Repository instance** [`Repo`] | A repository checked out on one computer at one path, with its own branch and sync status. One repository can have instances on several computers. | Built, not yet grouped by repository |
+| **Folder** | A directory on a computer that belongs to the project but is not a git repository (docs, data, configs, deploy directories). | Planned |
+| **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Implicit today (instances only) |
+| **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) working in one location, on that location's computer. It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
+| **Tracker** | An external project management source linked to a project: a GitHub repository's issues, or a Plan.io project. | Planned |
+| **Work item** | A bug, feature request or task pulled in from a tracker. | Planned |
+
+Relationships:
+
+```
+Project
+ ├── Repository ──── Repository instance  (computer + path)   ┐
+ ├── Folder                               (computer + path)   ├─ Locations
+ ├── Session ─────── runs in one Location                     ┘
+ └── Tracker ─────── Work items  (GitHub issues, Plan.io issues)
+Computer  ── holds instances and folders of any number of projects
+```
+
+Open questions (decide before building the stage that needs them):
+
+- Is a repository identified only by its git remote, and is a repository with no remote its own repository?
+- Can a session ever span several locations (e.g. frontend on one computer, backend on another)? Today it runs
+  in exactly one.
+- Can agents run sessions in folders, or are folders only for browsing and opening?
+- Do trackers attach to the project, to a repository (GitHub issues belong to one), or either?
+- Are files changed only through agent sessions, or also through a file browser/editor in projAI?
 
 ## Shape
 
@@ -185,6 +225,8 @@
 
 ## Data model
 
+Code names (see [Vocabulary](#vocabulary) for the product terms): `Host` = computer, `Repo` = repository instance.
+
 `Host` (local | ssh target, platform) · `Project` · `Repo` (project, host, native path) ·
 `RepoStatus` (in memory: branch, upstream, ahead, behind, dirty, fetchedAt, fetchError) ·
 `Session` (project, repo, agent, status, ACP session id, canResume) · `session_events` (seq, ts, event JSON).
@@ -207,6 +249,20 @@ Session status: `starting → idle ⇄ running ⇄ awaiting-approval`, and `stop
    services, packaging and auto-update.
 7. Plugins: the slots exist (`sidebar`, `agent.left`, `agent.right`) with no plugins built. Later: settings,
    enable/disable in the UI, hub- and hostd-side hooks.
+
+Organizing projects (see [Vocabulary](#vocabulary)), in stages:
+
+8. **Vocabulary in the product.** Use the terms above in the UI and docs ("Computer" for host, "repository
+   instance" where it matters). No data changes.
+9. **Repositories and their instances.** Group instances by git remote under one repository; show each
+   instance's status side by side and how instances compare with each other (e.g. "the laptop is 3 commits behind
+   the server"). A migration groups existing repos by remote.
+10. **Folders.** Add non-git directories to a project, with open in shell / VS Code (and sessions, if decided).
+11. **Trackers (read-only).** Link a project to GitHub (issues of a repository, through the GitHub API or `gh`) and
+    Plan.io (Redmine-based: its REST API with a per-user API key, kept on the hub, never sent to the UI). Show each
+    project's open bugs and feature requests as work items, with filters and links back.
+12. **Work items drive sessions.** Start a session from a work item with its text as context, keep the link
+    between them, and later post progress or a summary back to the tracker.
 
 ## Known limitations
 
