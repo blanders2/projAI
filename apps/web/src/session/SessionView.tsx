@@ -7,8 +7,12 @@ import { clearSessionNotifications } from "../notifications.ts";
 import { AgentWorkbench } from "../plugins.tsx";
 import { hostLabel } from "../repo.tsx";
 import { attempt, Button, cx, MenuButton } from "../ui.tsx";
+import { create } from "zustand";
 import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
 import { TranscriptView } from "./Transcript.tsx";
+
+/** Unsent message per session (also where a rewound message comes back to). */
+const useDrafts = create<Record<string, string>>(() => ({}));
 
 /** The agent window: transcript + composer, framed by plugin panels. */
 export function SessionView() {
@@ -88,7 +92,14 @@ export function SessionView() {
             ) : transcript.items.length === 0 ? (
               <EmptyState agent={agentLabel(session.agent)} status={session.status} info={session.agentInfo} />
             ) : (
-              <TranscriptView items={transcript.items} sessionId={sessionId} />
+              <TranscriptView
+                items={transcript.items}
+                sessionId={sessionId}
+                rewind={{
+                  enabled: session.agent === "claude" && (session.status === "idle" || session.status === "stopped"),
+                  onRewound: (text) => text !== null && useDrafts.setState((d) => ({ ...d, [sessionId]: text })),
+                }}
+              />
             )}
           </div>
           <Composer
@@ -126,7 +137,9 @@ function Composer({
   commands: { name: string; description: string }[];
   agent: string;
 }) {
-  const [text, setText] = useState("");
+  // The draft lives in a small store so "rewind" can put the rewound message back here for editing.
+  const text = useDrafts((d) => d[sessionId] ?? "");
+  const setText = (t: string) => useDrafts.setState((d) => ({ ...d, [sessionId]: t }));
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const working = status === "running" || status === "awaiting-approval";

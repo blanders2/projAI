@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { query, type PermissionResult, type PermissionUpdate, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { PermissionOption } from "@projai/contracts";
+import type { AgentQuestion, PermissionOption, QuestionAnswers } from "@projai/contracts";
 import type { AgentEvents } from "./agents.ts";
 import { resolveAgentCommand } from "./agents.ts";
 import { commandsUpdate, describeTool, todosToPlan, toolCallUpdate, toolResultUpdate, turnOutcome, type Update } from "./claudeMap.ts";
@@ -81,11 +81,24 @@ const PERMISSION_OPTIONS = (canRemember: boolean): PermissionOption[] => [
   { optionId: "reject", name: "Reject", kind: "reject_once" },
 ];
 
+/** How a Claude session process starts: a new conversation, a resumed one, or a fork ending at an earlier point. */
+export type ClaudeStart =
+  | { kind: "new"; sessionId: string }
+  | { kind: "resume"; sessionId: string }
+  | { kind: "fork"; from: string; at: string; sessionId: string };
+
+type TurnResult = { stopReason: string; checkpoint: string | null };
+
 class ClaudeSession {
   private input = new InputQueue();
   private abort = new AbortController();
   private q: Query;
-  private turn: { resolve: (r: { stopReason: string }) => void; reject: (e: Error) => void } | null = null;
+  private turn: { resolve: (r: TurnResult) => void; reject: (e: Error) => void } | null = null;
+  /** Last conversation entry (message UUID) seen this turn: where a later rewind can fork back to. */
+  private lastEntry: string | null = null;
+  private questions = new Map<string, (answers: QuestionAnswers | null) => void>();
+  /** Set when this process is replaced (rewind): end quietly, without reporting an exit. */
+  private silent = false;
   private cancelled = false;
   private permissions = new Map<string, (optionId: string | null) => void>();
   private nextPermission = 1;
@@ -95,17 +108,25 @@ class ClaudeSession {
   private stderrTail = "";
   private ended = false;
 
+  readonly sessionId: string;
+
   constructor(
     readonly key: string,
-    readonly sessionId: string,
+    start: ClaudeStart,
     private cwd: string,
     exe: string,
-    resume: boolean,
     private events: AgentEvents,
     private log: (m: string) => void,
-    private onEnd: () => void,
+    private onEnd: (s: ClaudeSession) => void,
     queryImpl: QueryFn,
   ) {
+    this.sessionId = start.sessionId;
+    const startOptions =
+      start.kind === "new"
+        ? { sessionId: start.sessionId }
+        : start.kind === "resume"
+          ? { resume: start.sessionId }
+          : { resume: start.from, resumeSessionAt: start.at, forkSession: true, sessionId: start.sessionId };
     this.q = queryImpl({
       prompt: this.input,
       options: {
@@ -116,6 +137,8 @@ class ClaudeSession {
         settingSources: ["user", "project", "local"],
         permissionMode: "default",
         includePartialMessages: true,
+        // Back up files before Claude edits them, so "rewind code" can restore them.
+        enableFileCheckpointing: true,
         canUseTool: (name, input, opts) => this.canUseTool(name, input, opts),
         abortController: this.abort,
         env: { ...process.env },
@@ -123,7 +146,7 @@ class ClaudeSession {
           this.stderrTail = (this.stderrTail + d).slice(-4000);
           for (const line of d.split(/\r?\n/)) if (line.trim()) log(`[claude ${key.slice(0, 8)}] ${line.trim()}`);
         },
-        ...(resume ? { resume: sessionId } : { sessionId }),
+        ...startOptions,
       },
     });
   }
@@ -135,14 +158,32 @@ class ClaudeSession {
     void this.pump();
   }
 
-  prompt(text: string): Promise<{ stopReason: string }> {
+  /** `messageId` becomes the user message's UUID, which `rewindFiles` later refers to. */
+  prompt(text: string, messageId?: string): Promise<TurnResult> {
     if (this.ended) return Promise.reject(new Error("Claude Code is not running"));
     if (this.turn) return Promise.reject(new Error("Claude is still working on the previous message"));
     this.cancelled = false;
+    this.lastEntry = messageId ?? null;
     return new Promise((resolve, reject) => {
       this.turn = { resolve, reject };
-      this.input.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: this.sessionId });
+      this.input.push({
+        type: "user",
+        message: { role: "user", content: text },
+        parent_tool_use_id: null,
+        session_id: this.sessionId,
+        ...(messageId ? { uuid: messageId as `${string}-${string}-${string}-${string}-${string}` } : {}),
+      });
     });
+  }
+
+  rewindFiles(messageId: string, dryRun = false) {
+    return this.q.rewindFiles(messageId, { dryRun });
+  }
+
+  answerQuestion(requestId: string, answers: QuestionAnswers | null) {
+    const done = this.questions.get(requestId);
+    if (!done) throw new Error("That question is no longer waiting for an answer");
+    done(answers);
   }
 
   async cancel() {
@@ -157,7 +198,8 @@ class ClaudeSession {
     done(optionId);
   }
 
-  stop() {
+  stop(silent = false) {
+    this.silent = silent;
     this.cancelPermissions();
     this.input.end();
     this.abort.abort();
@@ -165,6 +207,7 @@ class ClaudeSession {
 
   private cancelPermissions() {
     for (const done of [...this.permissions.values()]) done(null);
+    for (const done of [...this.questions.values()]) done(null);
   }
 
   private emit(update: Update) {
@@ -177,6 +220,7 @@ class ClaudeSession {
     opts: { signal: AbortSignal; suggestions?: PermissionUpdate[]; title?: string; toolUseID?: string },
   ): Promise<PermissionResult> {
     const requestId = String(this.nextPermission++);
+    if (name === "AskUserQuestion") return this.askQuestions(requestId, input, opts.signal);
     const view = describeTool(name, input, this.cwd);
     const canRemember = (opts.suggestions?.length ?? 0) > 0;
     return new Promise((resolve) => {
@@ -198,6 +242,29 @@ class ClaudeSession {
     });
   }
 
+  /**
+   * Claude's AskUserQuestion tool reaches us as a permission check. Answering it means allowing the tool with
+   * the answers filled in (keyed by question text), as the SDK documents for its "permission component".
+   */
+  private askQuestions(requestId: string, input: Obj, signal: AbortSignal): Promise<PermissionResult> {
+    const questions: AgentQuestion[] = (Array.isArray(input.questions) ? (input.questions as Obj[]) : []).map((q) => ({
+      question: String(q.question ?? ""),
+      header: String(q.header ?? ""),
+      multiSelect: q.multiSelect === true,
+      options: (Array.isArray(q.options) ? (q.options as Obj[]) : []).map((o) => ({ label: String(o.label ?? ""), description: String(o.description ?? "") })),
+    }));
+    return new Promise((resolve) => {
+      const finish = (answers: QuestionAnswers | null) => {
+        this.questions.delete(requestId);
+        if (answers) resolve({ behavior: "allow", updatedInput: { ...input, answers } });
+        else resolve({ behavior: "deny", message: "The user dismissed the question without answering." });
+      };
+      this.questions.set(requestId, finish);
+      signal.addEventListener("abort", () => this.questions.has(requestId) && finish(null), { once: true });
+      this.events.questionRequest(this.key, requestId, questions);
+    });
+  }
+
   /** Reads Claude's output for the life of the process and turns it into transcript updates. */
   private async pump() {
     let reason = "Claude Code exited";
@@ -207,18 +274,26 @@ class ClaudeSession {
       reason = `Claude Code stopped: ${err instanceof Error ? err.message : String(err)}`;
     }
     this.ended = true;
+    if (this.silent) {
+      this.turn?.reject(new Error("replaced"));
+      this.turn = null;
+      this.onEnd(this);
+      return;
+    }
     if (!this.abort.signal.aborted) {
       const tail = this.stderrTail.trim().split(/\r?\n/).slice(-2).join(" ");
       this.events.exited(this.key, `${reason}${tail ? `: ${tail.slice(0, 500)}` : ""}`);
     } else this.events.exited(this.key, "stopped");
     this.turn?.reject(new Error(reason));
     this.turn = null;
-    this.onEnd();
+    this.onEnd(this);
   }
 
   private handle(m: SDKMessage) {
     // Subagent internals (inside a Task tool call) stay folded into that tool call.
     if ("parent_tool_use_id" in m && m.parent_tool_use_id) return;
+    // Conversation entries (assistant and user messages) carry the UUIDs a rewind can fork at.
+    if ((m.type === "assistant" || m.type === "user") && "uuid" in m && typeof m.uuid === "string") this.lastEntry = m.uuid;
     switch (m.type) {
       case "stream_event": {
         const e = m.event as unknown as Obj;
@@ -275,13 +350,17 @@ class ClaudeSession {
         this.streamed.clear();
         if (!t) return;
         if ("error" in outcome) t.reject(new Error(outcome.error));
-        else t.resolve(outcome);
+        else t.resolve({ ...outcome, checkpoint: this.lastEntry });
         return;
       }
       case "system": {
         const s = m as unknown as Obj;
         if (s.subtype === "commands_changed" && Array.isArray(s.commands)) {
           this.emit(commandsUpdate(s.commands as { name: string; description: string }[]));
+        }
+        // What info commands like /context, /usage, /mcp print.
+        if (s.subtype === "local_command_output" && typeof s.content === "string") {
+          this.emit({ sessionUpdate: "command_output", text: s.content });
         }
         return;
       }
@@ -326,31 +405,66 @@ export class ClaudeDriver {
     if (!existsSync(cwd)) throw new Error(`Repository folder not found: ${cwd}`);
     const exe = resolveClaudeExecutable();
     if (!exe) throw new Error("Claude Code is not installed on this machine. Install it (https://claude.com/claude-code), run `claude` once to log in, then try again.");
-    const sessionId = loadSessionId ?? randomUUID();
+    const start: ClaudeStart = loadSessionId ? { kind: "resume", sessionId: loadSessionId } : { kind: "new", sessionId: randomUUID() };
+    const session = await this.launch(key, cwd, exe, start);
+    return { acpSessionId: session.sessionId, agentInfo: claudeVersion(exe), canResume: true };
+  }
+
+  private async launch(key: string, cwd: string, exe: string, start: ClaudeStart): Promise<ClaudeSession> {
     const session = new ClaudeSession(
       key,
-      sessionId,
+      start,
       cwd,
       exe,
-      loadSessionId !== null,
       this.events,
       this.log,
-      () => this.sessions.delete(key),
+      // Only forget the session if it is still the current one (a rewind replaces it).
+      (s) => this.sessions.get(key) === s && this.sessions.delete(key),
       this.queryImpl,
     );
     this.sessions.set(key, session);
     try {
       await session.ready();
     } catch (err) {
-      session.stop();
-      this.sessions.delete(key);
+      session.stop(true);
+      if (this.sessions.get(key) === session) this.sessions.delete(key);
       throw new Error(`Claude Code failed to start: ${err instanceof Error ? err.message : String(err)}`);
     }
-    return { acpSessionId: sessionId, agentInfo: claudeVersion(exe), canResume: true };
+    return session;
   }
 
-  prompt(key: string, text: string) {
-    return this.get(key).prompt(text);
+  prompt(key: string, text: string, messageId?: string) {
+    return this.get(key).prompt(text, messageId);
+  }
+
+  answerQuestion(key: string, requestId: string, answers: QuestionAnswers | null) {
+    this.get(key).answerQuestion(requestId, answers);
+  }
+
+  /**
+   * Rewind to just before the prompt `messageId`. Code first (needs the process that recorded the checkpoints),
+   * then the conversation: a new process forked from this session, ending at `resumeAt` (or empty).
+   */
+  async rewind(key: string, o: { cwd: string; messageId: string; resumeAt: string | null; conversation: boolean; code: boolean }) {
+    const current = this.get(key);
+    let filesChanged: string[] = [];
+    let codeError: string | null = null;
+    if (o.code) {
+      // Preview first: the file list is reliably reported for a dry run; then restore for real.
+      const preview = await current.rewindFiles(o.messageId, true).catch(() => null);
+      const r = await current.rewindFiles(o.messageId);
+      if (r.canRewind) filesChanged = r.filesChanged?.length ? r.filesChanged : (preview?.filesChanged ?? []);
+      else codeError = r.error ?? "There are no saved file versions for that message";
+    }
+    if (!o.conversation) return { acpSessionId: current.sessionId, filesChanged, codeError };
+
+    const exe = resolveClaudeExecutable();
+    if (!exe) throw new Error("Claude Code is not installed on this machine");
+    current.stop(true);
+    const sessionId = randomUUID();
+    const start: ClaudeStart = o.resumeAt ? { kind: "fork", from: current.sessionId, at: o.resumeAt, sessionId } : { kind: "new", sessionId };
+    await this.launch(key, o.cwd, exe, start);
+    return { acpSessionId: sessionId, filesChanged, codeError };
   }
 
   async cancel(key: string) {

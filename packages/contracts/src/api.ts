@@ -5,8 +5,10 @@ import {
   DirListing,
   GitStatus,
   Host,
+  AgentQuestion,
   PermissionOption,
   Platform,
+  QuestionAnswers,
   Project,
   PushSubscriptionInfo,
   RemoteMode,
@@ -78,6 +80,19 @@ export const HubMethods = {
   "sessions.respondPermission": {
     params: z.object({ sessionId: z.string(), requestId: z.string(), optionId: z.string().nullable() }),
     result: Ok,
+  },
+  /** Answers an agent's question; `answers: null` dismisses it. */
+  "sessions.answerQuestion": {
+    params: z.object({ sessionId: z.string(), requestId: z.string(), answers: QuestionAnswers.nullable() }),
+    result: Ok,
+  },
+  /**
+   * Claude sessions: go back to just before the user message at `seq`. `conversation` drops it and everything after
+   * (the message text comes back so it can be edited and resent); `code` restores files Claude edited since then.
+   */
+  "sessions.rewind": {
+    params: z.object({ sessionId: z.string(), seq: z.number().int(), conversation: z.boolean(), code: z.boolean() }),
+    result: z.object({ text: z.string().nullable(), filesChanged: z.array(z.string()) }),
   },
   /** Ends the agent process. The transcript is kept; the session can be resumed if the agent supports it. */
   "sessions.stop": { params: z.object({ sessionId: z.string() }), result: Ok },
@@ -153,8 +168,30 @@ export const HostdMethods = {
     params: z.object({ key: z.string(), agent: AgentKind, cwd: z.string(), loadSessionId: z.string().nullable() }),
     result: z.object({ acpSessionId: z.string(), agentInfo: z.string().nullable(), canResume: z.boolean() }),
   },
-  /** Runs one turn. Resolves when the turn ends (can take many minutes). */
-  "agent.prompt": { params: z.object({ key: z.string(), text: z.string() }), result: z.object({ stopReason: z.string() }) },
+  /** Runs one turn. Resolves when the turn ends (can take many minutes). `messageId` is a UUID for the prompt. */
+  "agent.prompt": {
+    params: z.object({ key: z.string(), text: z.string(), messageId: z.string().optional() }),
+    result: z.object({ stopReason: z.string(), checkpoint: z.string().nullable().optional() }),
+  },
+  "agent.answer": {
+    params: z.object({ key: z.string(), requestId: z.string(), answers: QuestionAnswers.nullable() }),
+    result: Ok,
+  },
+  /**
+   * Claude only. `code`: restore files to their state at the prompt `messageId`. `conversation`: fork the session
+   * so it ends at `resumeAt` (the kept turn's checkpoint; null = start over empty). Returns the session id to use now.
+   */
+  "agent.rewind": {
+    params: z.object({
+      key: z.string(),
+      cwd: z.string(),
+      messageId: z.string(),
+      resumeAt: z.string().nullable(),
+      conversation: z.boolean(),
+      code: z.boolean(),
+    }),
+    result: z.object({ acpSessionId: z.string(), filesChanged: z.array(z.string()), codeError: z.string().nullable() }),
+  },
   "agent.cancel": { params: z.object({ key: z.string() }), result: Ok },
   "agent.permission": {
     params: z.object({ key: z.string(), requestId: z.string(), optionId: z.string().nullable() }),
@@ -174,6 +211,7 @@ export const HostdNotifications = {
     toolCall: z.record(z.string(), z.unknown()).nullable(),
     options: z.array(PermissionOption),
   }),
+  "agent.questionRequest": z.object({ key: z.string(), requestId: z.string(), questions: z.array(AgentQuestion) }),
   /** The agent process ended (crash, killed, host shutting down). */
   "agent.exited": z.object({ key: z.string(), reason: z.string() }),
 } as const;

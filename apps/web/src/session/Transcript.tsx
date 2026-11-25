@@ -1,4 +1,5 @@
-import { collapseContext, lineDiff, type ToolContent, type TranscriptItem } from "@projai/contracts";
+import { Menu } from "@base-ui/react/menu";
+import { collapseContext, lineDiff, type QuestionAnswers, type ToolContent, type TranscriptItem } from "@projai/contracts";
 import {
   Brain,
   Check,
@@ -11,6 +12,8 @@ import {
   FolderInput,
   Globe,
   Loader2,
+  MessageCircleQuestion,
+  RotateCcw,
   ShieldAlert,
   SquareTerminal,
   Trash2,
@@ -33,23 +36,39 @@ const TOOL_ICON: Record<string, LucideIcon> = {
   fetch: Globe,
 };
 
-export function TranscriptView({ items, sessionId }: { items: TranscriptItem[]; sessionId: string }) {
+export interface RewindProps {
+  /** Rewind is offered (Claude sessions that aren't busy). */
+  enabled: boolean;
+  /** Called after a conversation rewind with the message text, to put it back in the composer. */
+  onRewound: (text: string | null) => void;
+}
+
+export function TranscriptView({ items, sessionId, rewind }: { items: TranscriptItem[]; sessionId: string; rewind: RewindProps }) {
   return (
     <div className="mx-auto flex w-full max-w-[820px] flex-col gap-3 px-5 py-5">
       {items.map((item) => (
-        <Item key={item.key} item={item} sessionId={sessionId} />
+        <Item key={item.key} item={item} sessionId={sessionId} rewind={rewind} />
       ))}
     </div>
   );
 }
 
-function Item({ item, sessionId }: { item: TranscriptItem; sessionId: string }) {
+function Item({ item, sessionId, rewind }: { item: TranscriptItem; sessionId: string; rewind: RewindProps }) {
   switch (item.type) {
     case "user":
       return (
-        <div className="flex justify-end">
+        <div className="group flex items-start justify-end gap-1">
+          {rewind.enabled && item.messageId && <RewindMenu sessionId={sessionId} seq={item.seq} onRewound={rewind.onRewound} />}
           <div className="max-w-[85%] rounded-xl rounded-br-sm bg-raised px-3.5 py-2 whitespace-pre-wrap">{item.text}</div>
         </div>
+      );
+    case "question":
+      return <Question item={item} sessionId={sessionId} />;
+    case "command_output":
+      return (
+        <pre className="max-h-96 overflow-auto rounded-lg border border-line bg-panel px-3 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-muted">
+          {item.text}
+        </pre>
       );
     case "agent":
       return <RichText text={item.text} />;
@@ -235,5 +254,139 @@ function inlineCode(text: string): ReactNode {
     ) : (
       <Fragment key={i}>{t}</Fragment>
     ),
+  );
+}
+
+const REWIND_CHOICES: { label: string; detail: string; conversation: boolean; code: boolean }[] = [
+  { label: "Rewind conversation and code", detail: "Back to just before this message, files included", conversation: true, code: true },
+  { label: "Rewind conversation only", detail: "Files on disk stay as they are", conversation: true, code: false },
+  { label: "Restore code only", detail: "Undo Claude's file edits since this message; keep the chat", conversation: false, code: true },
+];
+
+/** Like Esc Esc in Claude Code: go back to just before one of your messages. */
+function RewindMenu({ sessionId, seq, onRewound }: { sessionId: string; seq: number; onRewound: (text: string | null) => void }) {
+  const [busy, setBusy] = useState(false);
+  const run = async (c: (typeof REWIND_CHOICES)[number]) => {
+    if (c.code && !confirm("Restore files Claude edited since this message? Changes made after it by Claude's edit tools are undone.")) return;
+    setBusy(true);
+    const r = await attempt(
+      () => call("sessions.rewind", { sessionId, seq, conversation: c.conversation, code: c.code }),
+      (r) => (c.code ? `Rewound: ${r.filesChanged.length} file${r.filesChanged.length === 1 ? "" : "s"} restored` : "Rewound the conversation"),
+    );
+    setBusy(false);
+    if (r) onRewound(r.text);
+  };
+  return (
+    <Menu.Root>
+      <Menu.Trigger
+        disabled={busy}
+        aria-label="Rewind to before this message"
+        title="Rewind to before this message"
+        className="mt-1.5 inline-flex size-6 shrink-0 items-center justify-center rounded text-faint opacity-100 transition-opacity hover:bg-raised hover:text-fg md:opacity-0 md:group-hover:opacity-100 data-[popup-open]:opacity-100"
+      >
+        {busy ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner side="bottom" align="end" sideOffset={4} className="no-drag z-50">
+          <Menu.Popup className="no-drag w-[270px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
+            {REWIND_CHOICES.map((c) => (
+              <Menu.Item
+                key={c.label}
+                onClick={() => void run(c)}
+                className="flex cursor-default flex-col rounded-md px-2.5 py-1.5 outline-none data-[highlighted]:bg-raised"
+              >
+                <span className="text-[12.5px]">{c.label}</span>
+                <span className="text-[11px] text-faint">{c.detail}</span>
+              </Menu.Item>
+            ))}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+/** Claude asking you something (its AskUserQuestion tool): pick options, or type your own answer. */
+function Question({ item, sessionId }: { item: Extract<TranscriptItem, { type: "question" }>; sessionId: string }) {
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [other, setOther] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const pending = item.answers === undefined;
+
+  const answerFor = (q: (typeof item.questions)[number]) => {
+    const parts = [...(picked[q.question] ?? [])];
+    const typed = other[q.question]?.trim();
+    if (typed) parts.push(typed);
+    return parts.join(", ");
+  };
+  const complete = item.questions.every((q) => answerFor(q) !== "");
+  const send = async (answers: QuestionAnswers | null) => {
+    setBusy(true);
+    await attempt(() => call("sessions.answerQuestion", { sessionId, requestId: item.requestId, answers }));
+    setBusy(false);
+  };
+
+  return (
+    <div className={cx("rounded-lg border px-3 py-2.5", pending ? "border-accent/50 bg-accent/5" : "border-line bg-panel")}>
+      {item.questions.map((q) => (
+        <div key={q.question} className="mb-3 last:mb-0">
+          <div className="flex items-start gap-2">
+            <MessageCircleQuestion className={cx("mt-0.5 size-4 shrink-0", pending ? "text-accent" : "text-faint")} />
+            <div className="min-w-0">
+              {q.header && <span className="mr-2 rounded bg-raised px-1.5 py-px text-[10.5px] text-muted">{q.header}</span>}
+              <span className="font-medium">{q.question}</span>
+            </div>
+          </div>
+          {pending ? (
+            <div className="mt-2 flex flex-col gap-1.5 pl-6">
+              {q.options.map((o) => {
+                const on = picked[q.question]?.includes(o.label) ?? false;
+                return (
+                  <button
+                    key={o.label}
+                    type="button"
+                    onClick={() =>
+                      setPicked((p) => {
+                        const cur = p[q.question] ?? [];
+                        const next = q.multiSelect ? (on ? cur.filter((l) => l !== o.label) : [...cur, o.label]) : on ? [] : [o.label];
+                        return { ...p, [q.question]: next };
+                      })
+                    }
+                    className={cx(
+                      "flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-left",
+                      on ? "border-accent bg-accent/10" : "border-line hover:border-faint",
+                    )}
+                  >
+                    <span className={cx("mt-1 size-3 shrink-0 border-2", q.multiSelect ? "rounded-sm" : "rounded-full", on ? "border-accent bg-accent" : "border-faint")} />
+                    <span>
+                      <span className="block text-[12.5px]">{o.label}</span>
+                      {o.description && <span className="block text-[11.5px] text-faint">{o.description}</span>}
+                    </span>
+                  </button>
+                );
+              })}
+              <input
+                value={other[q.question] ?? ""}
+                onChange={(e) => setOther((p) => ({ ...p, [q.question]: e.target.value }))}
+                placeholder="Other (type your own answer)"
+                className="h-8 rounded-md border border-line bg-bg px-2.5 text-[12.5px] text-fg outline-none placeholder:text-faint focus:border-accent"
+              />
+            </div>
+          ) : (
+            <p className="mt-1 pl-6 text-[12.5px] text-muted">{item.answers ? (item.answers[q.question] ?? "—") : "Dismissed"}</p>
+          )}
+        </div>
+      ))}
+      {pending && (
+        <div className="mt-3 flex gap-2 pl-6">
+          <Button variant="primary" disabled={busy || !complete} onClick={() => void send(Object.fromEntries(item.questions.map((q) => [q.question, answerFor(q)])))}>
+            Answer
+          </Button>
+          <Button variant="ghost" disabled={busy} onClick={() => void send(null)}>
+            Dismiss
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }

@@ -93,10 +93,10 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       for (const c of clients) c.peer.notify("sessionEvents", { sessionId, events });
     },
     log,
-    (session, what) => {
+    (session, what, kind) => {
       const repo = store.getRepo(session.repoId);
       void push.notifyAll({
-        title: `${AGENTS[session.agent].label} needs approval`,
+        title: kind === "question" ? `${AGENTS[session.agent].label} has a question` : `${AGENTS[session.agent].label} needs approval`,
         body: `${what}\n${session.title}${repo ? ` · ${repo.name}` : ""}`,
         tag: `session-${session.id}`,
         url: `/sessions/${session.id}`,
@@ -234,6 +234,11 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       await sessions.respondPermission(sessionId, requestId, optionId);
       return { ok: true as const };
     },
+    "sessions.answerQuestion": async ({ sessionId, requestId, answers }) => {
+      await sessions.answerQuestion(sessionId, requestId, answers);
+      return { ok: true as const };
+    },
+    "sessions.rewind": ({ sessionId, seq, conversation, code }) => sessions.rewind(sessionId, seq, conversation, code),
     "sessions.stop": async ({ sessionId }) => {
       await sessions.stop(sessionId);
       return { ok: true as const };

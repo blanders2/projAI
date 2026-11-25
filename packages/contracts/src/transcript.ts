@@ -1,4 +1,4 @@
-import type { PermissionOption, StoredEvent } from "./model.ts";
+import type { AgentQuestion, PermissionOption, QuestionAnswers, StoredEvent } from "./model.ts";
 
 /**
  * Turns a session's stored events (our own events plus raw ACP
@@ -18,7 +18,8 @@ export interface PlanEntry {
 }
 
 export type TranscriptItem =
-  | { type: "user"; key: string; text: string }
+  /** `seq` and `messageId` let the UI offer "rewind to before this message". */
+  | { type: "user"; key: string; seq: number; text: string; messageId: string | null }
   | { type: "agent"; key: string; text: string }
   | { type: "thought"; key: string; text: string }
   | {
@@ -41,6 +42,16 @@ export type TranscriptItem =
       /** undefined while waiting; null when cancelled. */
       chosen: string | null | undefined;
     }
+  | {
+      type: "question";
+      key: string;
+      requestId: string;
+      questions: AgentQuestion[];
+      /** undefined while waiting; null when dismissed or cancelled. */
+      answers: QuestionAnswers | null | undefined;
+    }
+  /** Output of an agent's built-in info command (e.g. Claude's /context, /usage). */
+  | { type: "command_output"; key: string; text: string }
   | { type: "turn_end"; key: string; stopReason: string }
   | { type: "error"; key: string; message: string }
   | { type: "notice"; key: string; message: string };
@@ -115,11 +126,14 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
   const permissions = new Map<string, Extract<TranscriptItem, { type: "permission" }>>();
   let lastUserIndex = -1;
 
+  const questions = new Map<string, Extract<TranscriptItem, { type: "question" }>>();
+
   const last = () => items[items.length - 1];
   const appendText = (type: "agent" | "thought" | "user", key: string, text: string) => {
     if (!text) return;
     const l = last();
     if (l && l.type === type) l.text += text;
+    else if (type === "user") items.push({ type, key, seq: Number(key), text, messageId: null });
     else items.push({ type, key, text });
   };
 
@@ -127,7 +141,7 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
     const key = String(seq);
     switch (event.kind) {
       case "user":
-        items.push({ type: "user", key, text: event.text });
+        items.push({ type: "user", key, seq, text: event.text, messageId: event.messageId ?? null });
         lastUserIndex = items.length - 1;
         // Tool call ids only need to be unique within a turn; agents may reuse them later.
         tools.clear();
@@ -153,6 +167,34 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
       case "permission_resolved": {
         const p = permissions.get(event.requestId);
         if (p) p.chosen = event.optionId;
+        break;
+      }
+      case "question": {
+        const item = { type: "question" as const, key, requestId: event.requestId, questions: event.questions, answers: undefined };
+        questions.set(event.requestId, item);
+        items.push(item);
+        break;
+      }
+      case "question_resolved": {
+        const q = questions.get(event.requestId);
+        if (q) q.answers = event.answers;
+        break;
+      }
+      case "rewind": {
+        if (event.conversation) {
+          // Hide the rewound message and everything after it (items are keyed by their first event's seq).
+          for (let i = items.length - 1; i >= 0; i--) if (Number(items[i]!.key) >= event.toSeq) items.splice(i, 1);
+          tools.clear();
+          lastUserIndex = items.map((i) => i.type).lastIndexOf("user");
+        }
+        const files = event.filesChanged.length;
+        const restored = `${files} file${files === 1 ? "" : "s"} restored`;
+        const message = event.conversation
+          ? event.code
+            ? `Rewound the conversation and code (${restored})`
+            : "Rewound the conversation"
+          : `Rewound code only (${restored}); the conversation is unchanged`;
+        items.push({ type: "notice", key, message });
         break;
       }
       case "update": {
@@ -227,6 +269,12 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
           case "session_info_update":
             meta.title = str(u.title) ?? meta.title;
             break;
+          case "command_output": {
+            // Strip terminal colour codes some commands include.
+            const out = (str(u.text) ?? "").replace(/\x1b\[[0-9;]*m/g, "").trim();
+            if (out) items.push({ type: "command_output", key, text: out });
+            break;
+          }
           default:
             break;
         }
@@ -253,4 +301,34 @@ export function coalesce(prev: StoredEvent["event"], next: StoredEvent["event"])
   const a = prev.update.content as Obj;
   const b = next.update.content as Obj;
   return { kind: "update", update: { ...prev.update, content: { ...a, text: `${str(a.text) ?? ""}${str(b.text) ?? ""}` } } };
+}
+
+export interface RewindPlan {
+  /** The agent's id for the user message being rewound to (Claude: user message UUID). */
+  messageId: string;
+  text: string;
+  /** Checkpoint of the last turn kept, or null when rewinding to the first message (start over empty). */
+  resumeAt: string | null;
+}
+
+/**
+ * Where a rewind to just before the user message at `seq` lands, using the conversation as currently shown:
+ * earlier conversation rewinds hide everything from their target up to the rewind itself.
+ */
+export function planRewind(events: StoredEvent[], seq: number, conversation = true): RewindPlan {
+  let visible = events;
+  for (const e of events) {
+    if (e.event.kind === "rewind" && e.event.conversation) {
+      const to = e.event.toSeq;
+      visible = visible.filter((x) => x.seq < to || x.seq >= e.seq);
+    }
+  }
+  const target = visible.find((e) => e.seq === seq);
+  if (!target || target.event.kind !== "user") throw new Error("That message is no longer in the conversation");
+  if (!target.event.messageId) throw new Error("This message was sent before rewind support and can't be rewound to");
+  const previousTurn = [...visible].reverse().find((e) => e.seq < seq && e.event.kind === "turn_end");
+  const resumeAt = previousTurn?.event.kind === "turn_end" ? (previousTurn.event.checkpoint ?? null) : null;
+  // Only a conversation rewind needs a fork point; restoring code uses the message id alone.
+  if (conversation && previousTurn && !resumeAt) throw new Error("The turn before this message has no checkpoint to rewind to");
+  return { messageId: target.event.messageId, text: target.event.text, resumeAt };
 }

@@ -141,8 +141,22 @@ export type PermissionOption = z.infer<typeof PermissionOption>;
  * `update` carries the agent's raw ACP `session/update` payload so nothing is
  * lost; `reduceTranscript` (transcript.ts) turns events into display items.
  */
+/** A multiple-choice question an agent asks the user (Claude's AskUserQuestion tool). */
+export const AgentQuestion = z.object({
+  question: z.string(),
+  header: z.string(),
+  multiSelect: z.boolean(),
+  options: z.array(z.object({ label: z.string(), description: z.string() })),
+});
+export type AgentQuestion = z.infer<typeof AgentQuestion>;
+
+/** Answers keyed by question text; multi-select answers are joined with ", ". */
+export const QuestionAnswers = z.record(z.string(), z.string());
+export type QuestionAnswers = z.infer<typeof QuestionAnswers>;
+
 export const SessionEvent = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("user"), text: z.string() }),
+  /** `messageId` identifies the prompt to the agent (Claude: the user message UUID, used for rewinding). */
+  z.object({ kind: z.literal("user"), text: z.string(), messageId: z.string().optional() }),
   z.object({ kind: z.literal("update"), update: z.record(z.string(), z.unknown()) }),
   z.object({
     kind: z.literal("permission"),
@@ -151,9 +165,23 @@ export const SessionEvent = z.discriminatedUnion("kind", [
     options: z.array(PermissionOption),
   }),
   z.object({ kind: z.literal("permission_resolved"), requestId: z.string(), optionId: z.string().nullable() }),
-  z.object({ kind: z.literal("turn_end"), stopReason: z.string() }),
+  /** `checkpoint`: the agent's id for the end of this turn (Claude: last chain entry UUID), to rewind back to. */
+  z.object({ kind: z.literal("turn_end"), stopReason: z.string(), checkpoint: z.string().nullable().optional() }),
   z.object({ kind: z.literal("error"), message: z.string() }),
   z.object({ kind: z.literal("notice"), message: z.string() }),
+  z.object({ kind: z.literal("question"), requestId: z.string(), questions: z.array(AgentQuestion) }),
+  z.object({ kind: z.literal("question_resolved"), requestId: z.string(), answers: QuestionAnswers.nullable() }),
+  /**
+   * The user rewound to just before the user message at `toSeq`. With `conversation`, everything from that
+   * message on is dropped from view (kept in storage); `code` reports files restored on disk.
+   */
+  z.object({
+    kind: z.literal("rewind"),
+    toSeq: z.number().int(),
+    conversation: z.boolean(),
+    code: z.boolean(),
+    filesChanged: z.array(z.string()),
+  }),
 ]);
 export type SessionEvent = z.infer<typeof SessionEvent>;
 

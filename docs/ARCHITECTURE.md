@@ -75,6 +75,20 @@
   and edits don't repeat file contents), slash commands; subagent internals stay inside their tool card. The SDK is
   bundled into hostd (about 2 MB total) without its per-platform Claude Code binaries. Verified against real
   Claude Code 2.1.332: start, skills, streaming, a Write permission prompt with its diff, and the file written.
+- **Claude extras the terminal had** (rebuilt in projAI's UI because the SDK has no terminal interface):
+  - *Questions:* Claude's `AskUserQuestion` tool arrives through `canUseTool`; projAI shows a question card
+    (single/multi-select plus "Other") and answers by allowing the tool with `updatedInput.answers` keyed by
+    question text, as the SDK documents. Dismissing denies it. Sessions show "Needs you" and push a notification.
+  - *Info commands:* `system/local_command_output` messages become `command_output` transcript items. (Claude
+    Code 2.1.332 answers `/context` as ordinary assistant text, which also shows.)
+  - *Rewind:* every prompt gets a UUID (sent as the SDK user message `uuid`), and each turn records a checkpoint,
+    the UUID of its last conversation entry. Code: file checkpointing is on for every Claude session;
+    `rewindFiles(messageId)` restores files (dry run first, since only the preview reliably lists them).
+    Conversation: a new process resumes as a fork (`resume` + `resumeSessionAt` = the kept turn's checkpoint +
+    `forkSession`) under a new session id; rewinding to the first message starts an empty one. The hub records a
+    `rewind` event; `reduceTranscript` hides everything from the target message on, and `planRewind` (contracts)
+    finds the fork point while honoring earlier rewinds. Verified with real Claude Code 2.1.332. Like Claude Code
+    itself, only edits made through Claude's file tools are restored, not changes from shell commands.
 - **Agents run where the code is.** hostd spawns the agent in the repo folder on the repo's machine. Commands come
   from `packages/contracts/src/agents.ts`; override per machine with `PROJAI_AGENT_<KIND>` (e.g.
   `PROJAI_AGENT_GEMINI="/opt/gemini/bin/gemini --acp"`, or a JSON array).

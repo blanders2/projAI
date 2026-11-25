@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import {
   AGENTS,
   HostdNotifications,
   canCoalesce,
   coalesce,
+  planRewind,
   type AgentKind,
+  type QuestionAnswers,
   type Session,
   type SessionEvent,
   type StoredEvent,
@@ -38,9 +41,12 @@ export class SessionManager {
     private changed: () => void,
     private pushEvents: (sessionId: string, events: StoredEvent[]) => void,
     private log: (msg: string) => void,
-    /** Called when an agent stops to ask for approval (drives notifications). */
-    private onApprovalNeeded: (session: Session, what: string) => void = () => {},
-  ) {}
+    /** Called when an agent stops to ask for approval or ask a question (drives notifications). */
+    private onApprovalNeeded: (session: Session, what: string, kind: "approval" | "question") => void = () => {},
+  ) {
+    // No agent survives a hub restart: questions and permission prompts left open can no longer be answered.
+    for (const session of store.listSessions()) this.resolveOpenPermissions(session.id);
+  }
 
   // ---- commands from the UI -------------------------------------------------
 
@@ -75,16 +81,18 @@ export class SessionManager {
     if (this.store.listEvents(sessionId).every((e) => e.event.kind !== "user")) {
       this.update(sessionId, { title: titleFrom(text) });
     }
-    this.record(sessionId, { kind: "user", text });
+    // The message id lets Claude sessions rewind to just before this message later.
+    const messageId = randomUUID();
+    this.record(sessionId, { kind: "user", text, messageId });
     this.update(sessionId, { status: "running", error: null });
 
     const hostId = this.live.get(sessionId)!;
     void this.hosts
       .peer(hostId)
-      .then((peer) => peer.call("agent.prompt", { key: sessionId, text }, { timeoutMs: 0 }))
-      .then(({ stopReason }) => {
+      .then((peer) => peer.call("agent.prompt", { key: sessionId, text, messageId }, { timeoutMs: 0 }))
+      .then(({ stopReason, checkpoint }) => {
         if (this.closed) return;
-        this.record(sessionId, { kind: "turn_end", stopReason });
+        this.record(sessionId, { kind: "turn_end", stopReason, checkpoint: checkpoint ?? null });
         if (this.live.has(sessionId)) this.update(sessionId, { status: "idle" });
       })
       .catch((err: unknown) => {
@@ -108,6 +116,57 @@ export class SessionManager {
     await (await this.hosts.peer(hostId)).call("agent.permission", { key: sessionId, requestId, optionId });
     this.record(sessionId, { kind: "permission_resolved", requestId, optionId });
     if (this.require(sessionId).status === "awaiting-approval") this.update(sessionId, { status: "running" });
+  }
+
+  async answerQuestion(sessionId: string, requestId: string, answers: QuestionAnswers | null) {
+    const hostId = this.live.get(sessionId);
+    if (!hostId) throw new Error("The agent for this session is no longer running");
+    await (await this.hosts.peer(hostId)).call("agent.answer", { key: sessionId, requestId, answers });
+    this.record(sessionId, { kind: "question_resolved", requestId, answers });
+    if (this.require(sessionId).status === "awaiting-approval") this.update(sessionId, { status: "running" });
+  }
+
+  /**
+   * Claude sessions: go back to just before the user message at `seq`. Works out where the kept conversation ends
+   * (the checkpoint of the last visible turn before that message, honoring earlier rewinds), runs the rewind on the
+   * repo's machine, and records it in the transcript.
+   */
+  async rewind(sessionId: string, seq: number, conversation: boolean, code: boolean): Promise<{ text: string | null; filesChanged: string[] }> {
+    let session = this.require(sessionId);
+    if (session.agent !== "claude") throw new Error("Rewind is only available for Claude Code sessions");
+    if (!conversation && !code) throw new Error("Choose the conversation, the code, or both");
+    if (session.status !== "idle" && session.status !== "stopped") throw new Error("Wait for Claude to finish (or stop it) before rewinding");
+    const repo = this.store.getRepo(session.repoId);
+    if (!repo) throw new Error("This session's repo was removed");
+
+    const plan = planRewind(this.store.listEvents(sessionId), seq, conversation);
+    const { messageId, text } = plan;
+    // A code-only rewind keeps the conversation, so it doesn't need a fork point.
+    const resumeAt = plan.resumeAt;
+
+    if (!this.live.has(sessionId)) {
+      if (!session.acpSessionId) throw new Error("This session cannot be resumed");
+      await this.startAgent(session, session.acpSessionId);
+      session = this.require(sessionId);
+      if (session.status !== "idle") throw new Error(session.error ?? "Could not resume the session to rewind it");
+    }
+    const hostId = this.live.get(sessionId)!;
+    this.update(sessionId, { status: "starting" });
+    try {
+      const r = await (await this.hosts.peer(hostId)).call(
+        "agent.rewind",
+        { key: sessionId, cwd: repo.path, messageId, resumeAt, conversation, code },
+        { timeoutMs: START_TIMEOUT_MS },
+      );
+      this.record(sessionId, { kind: "rewind", toSeq: seq, conversation, code: code && !r.codeError, filesChanged: r.filesChanged });
+      if (r.codeError) this.record(sessionId, { kind: "error", message: `Code was not restored: ${r.codeError}` });
+      this.update(sessionId, { status: "idle", acpSessionId: r.acpSessionId });
+      return { text: conversation ? text : null, filesChanged: r.filesChanged };
+    } catch (err) {
+      // A failed conversation rewind may have stopped the old process; the session stays resumable.
+      this.update(sessionId, { status: this.live.has(sessionId) ? "idle" : "stopped" });
+      throw err;
+    }
   }
 
   async stop(sessionId: string) {
@@ -165,7 +224,15 @@ export class SessionManager {
       this.update(key, { status: "awaiting-approval" });
       const what = typeof toolCall?.title === "string" && toolCall.title ? toolCall.title : "run a tool";
       const session = this.store.getSession(key);
-      if (session) this.onApprovalNeeded(session, what);
+      if (session) this.onApprovalNeeded(session, what, "approval");
+    } else if (method === "agent.questionRequest") {
+      const p = HostdNotifications["agent.questionRequest"].safeParse(params);
+      if (!p.success || !this.store.getSession(p.data.key)) return;
+      const { key, requestId, questions } = p.data;
+      this.record(key, { kind: "question", requestId, questions });
+      this.update(key, { status: "awaiting-approval" });
+      const session = this.store.getSession(key);
+      if (session) this.onApprovalNeeded(session, questions[0]?.question ?? "Claude has a question", "question");
     } else if (method === "agent.exited") {
       const p = HostdNotifications["agent.exited"].safeParse(params);
       if (p.success) this.onExited(p.data.key, p.data.reason);
@@ -218,11 +285,15 @@ export class SessionManager {
 
   private resolveOpenPermissions(sessionId: string) {
     const open = new Set<string>();
+    const asked = new Set<string>();
     for (const { event } of this.store.listEvents(sessionId)) {
       if (event.kind === "permission") open.add(event.requestId);
       if (event.kind === "permission_resolved") open.delete(event.requestId);
+      if (event.kind === "question") asked.add(event.requestId);
+      if (event.kind === "question_resolved") asked.delete(event.requestId);
     }
     for (const requestId of open) this.record(sessionId, { kind: "permission_resolved", requestId, optionId: null });
+    for (const requestId of asked) this.record(sessionId, { kind: "question_resolved", requestId, answers: null });
   }
 
   /** Appends an event, merging streamed text into the previous event when possible. */

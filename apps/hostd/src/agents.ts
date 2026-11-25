@@ -12,7 +12,7 @@ import type {
   RequestPermissionResponse,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
-import { AGENTS, parseCommandOverride, type AgentAvailability, type AgentKind, type PermissionOption } from "@projai/contracts";
+import { AGENTS, parseCommandOverride, type AgentAvailability, type AgentKind, type AgentQuestion, type PermissionOption } from "@projai/contracts";
 import { JsonRpcConnection, JsonRpcError } from "./jsonrpc.ts";
 
 const ACP_PROTOCOL_VERSION = 1;
@@ -21,6 +21,7 @@ const isWindows = process.platform === "win32";
 export interface AgentEvents {
   update(key: string, update: Record<string, unknown>, replay: boolean): void;
   permissionRequest(key: string, requestId: string, toolCall: Record<string, unknown> | null, options: PermissionOption[]): void;
+  questionRequest(key: string, requestId: string, questions: AgentQuestion[]): void;
   exited(key: string, reason: string): void;
 }
 

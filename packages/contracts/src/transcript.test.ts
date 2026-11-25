@@ -140,3 +140,82 @@ describe("lineDiff", () => {
     expect(c).toEqual([null, { op: " ", text: "l9" }, { op: "-", text: "l10" }, { op: "+", text: "X" }, { op: " ", text: "l11" }]);
   });
 });
+
+describe("questions, command output and rewind", () => {
+  it("tracks a question until it is answered", () => {
+    const q = [{ question: "Which DB?", header: "DB", multiSelect: false, options: [{ label: "Postgres", description: "" }, { label: "SQLite", description: "" }] }];
+    const open = reduceTranscript([ev({ kind: "question", requestId: "q1", questions: q })]);
+    expect(open.items[0]).toMatchObject({ type: "question", requestId: "q1", answers: undefined });
+    const done = reduceTranscript([ev({ kind: "question", requestId: "q1", questions: q }), ev({ kind: "question_resolved", requestId: "q1", answers: { "Which DB?": "SQLite" } })]);
+    expect(done.items[0]).toMatchObject({ answers: { "Which DB?": "SQLite" } });
+  });
+
+  it("shows info command output without colour codes", () => {
+    const { items } = reduceTranscript([upd({ sessionUpdate: "command_output", text: "\u001b[1mContext\u001b[0m 12% used\n" })]);
+    expect(items).toEqual([expect.objectContaining({ type: "command_output", text: "Context 12% used" })]);
+  });
+
+  it("rewinding the conversation hides the message and everything after it", () => {
+    seq = 100;
+    const events = [
+      ev({ kind: "user", text: "one", messageId: "m1" }), // 101
+      upd({ sessionUpdate: "agent_message_chunk", content: text("A1") }), // 102
+      ev({ kind: "turn_end", stopReason: "end_turn", checkpoint: "c1" }), // 103
+      ev({ kind: "user", text: "two", messageId: "m2" }), // 104
+      upd({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Edit x", kind: "edit" }), // 105
+      ev({ kind: "turn_end", stopReason: "end_turn", checkpoint: "c2" }), // 106
+    ];
+    const before = reduceTranscript(events);
+    expect(before.items.find((i) => i.type === "user" && i.text === "two")).toMatchObject({ seq: 104, messageId: "m2" });
+
+    const after = reduceTranscript([
+      ...events,
+      ev({ kind: "rewind", toSeq: 104, conversation: true, code: true, filesChanged: ["x.ts"] }),
+      ev({ kind: "user", text: "two, again", messageId: "m3" }),
+    ]);
+    expect(after.items.map((i) => (i.type === "user" ? `user:${i.text}` : i.type))).toEqual([
+      "user:one",
+      "agent",
+      "turn_end",
+      "notice",
+      "user:two, again",
+    ]);
+    expect(after.items[3]).toMatchObject({ message: "Rewound the conversation and code (1 file restored)" });
+
+    const codeOnly = reduceTranscript([...events, ev({ kind: "rewind", toSeq: 104, conversation: false, code: true, filesChanged: [] })]);
+    expect(codeOnly.items).toHaveLength(before.items.length + 1);
+    expect(codeOnly.items.at(-1)).toMatchObject({ message: "Rewound code only (0 files restored); the conversation is unchanged" });
+  });
+});
+
+import { planRewind } from "./transcript.ts";
+
+describe("planRewind", () => {
+  const E = (s: number, event: SessionEvent): StoredEvent => ({ seq: s, ts: "", event });
+  const base = [
+    E(1, { kind: "user", text: "one", messageId: "m1" }),
+    E(2, { kind: "turn_end", stopReason: "end_turn", checkpoint: "c1" }),
+    E(3, { kind: "user", text: "two", messageId: "m2" }),
+    E(4, { kind: "turn_end", stopReason: "end_turn", checkpoint: "c2" }),
+    E(5, { kind: "user", text: "three", messageId: "m3" }),
+    E(6, { kind: "turn_end", stopReason: "end_turn", checkpoint: "c3" }),
+  ];
+  it("forks at the previous turn's checkpoint, or starts over for the first message", () => {
+    expect(planRewind(base, 5)).toEqual({ messageId: "m3", text: "three", resumeAt: "c2" });
+    expect(planRewind(base, 1)).toEqual({ messageId: "m1", text: "one", resumeAt: null });
+  });
+  it("respects earlier rewinds", () => {
+    const after = [...base, E(7, { kind: "rewind", toSeq: 3, conversation: true, code: false, filesChanged: [] }), E(8, { kind: "user", text: "two b", messageId: "m4" }), E(9, { kind: "turn_end", stopReason: "end_turn", checkpoint: "c4" })];
+    expect(() => planRewind(after, 5)).toThrow(/no longer in the conversation/);
+    expect(planRewind(after, 8)).toEqual({ messageId: "m4", text: "two b", resumeAt: "c1" });
+    // A code-only rewind hides nothing.
+    const codeOnly = [...base, E(7, { kind: "rewind", toSeq: 3, conversation: false, code: true, filesChanged: [] })];
+    expect(planRewind(codeOnly, 5).resumeAt).toBe("c2");
+  });
+  it("refuses messages without ids or turns without checkpoints", () => {
+    expect(() => planRewind([E(1, { kind: "user", text: "old" })], 1)).toThrow(/before rewind support/);
+    const noCheckpoint = [E(1, { kind: "user", text: "a", messageId: "m1" }), E(2, { kind: "turn_end", stopReason: "end_turn" }), E(3, { kind: "user", text: "b", messageId: "m2" })];
+    expect(() => planRewind(noCheckpoint, 3)).toThrow(/no checkpoint/);
+    expect(planRewind(noCheckpoint, 3, false)).toEqual({ messageId: "m2", text: "b", resumeAt: null }); // code only is fine
+  });
+});

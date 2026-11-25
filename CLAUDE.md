@@ -57,6 +57,9 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
   (`apps/hostd/src/claude.ts`, mapping in `claudeMap.ts`), translating SDK messages into the same `session/update`
   shapes, so the hub, transcript and UI stay agent-agnostic. Don't reintroduce `claude-agent-acp`. Keep raw updates
   in the transcript and teach `reduceTranscript` new update kinds; unknown kinds must be ignored, not errors.
+- **Claude-only features live in the Claude driver** (questions via `canUseTool("AskUserQuestion")`, info command
+  output, rewind via file checkpoints and forked resumes). Every prompt carries a `messageId` and every
+  `turn_end` a `checkpoint`; don't drop them. Rewind planning is the pure `planRewind` in contracts.
 - **The Agent SDK is bundled into hostd** (CJS, with an `import.meta.url` shim in the build script). Its
   per-platform Claude Code binaries (~380 MB each) are stripped by `.pnpmfile.cjs`; projAI always passes
   `pathToClaudeCodeExecutable`. Keep `systemPrompt: { type: "preset", preset: "claude_code" }` and

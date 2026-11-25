@@ -17,6 +17,7 @@ type Obj = Record<string, unknown>;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-claude-"));
 let lastOptions: Obj = {};
 let interrupted = 0;
+const rewound: string[] = [];
 
 /** Script: what "Claude" does for each prompt text. */
 type Ctx = { emit: (m: Obj) => void; canUseTool: (n: string, i: Obj, o: Obj) => Promise<Obj>; waitInterrupt: () => Promise<void> };
@@ -25,8 +26,19 @@ const scripts: Record<string, (c: Ctx) => Promise<void>> = {
     emit({ type: "stream_event", parent_tool_use_id: null, event: { type: "message_start", message: { id: "m1" } } });
     for (const t of ["Hel", "lo"]) emit({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text: t } } });
     // The full message repeats the streamed text; it must not be shown twice.
-    emit({ type: "assistant", parent_tool_use_id: null, message: { id: "m1", content: [{ type: "text", text: "Hello" }] } });
+    emit({ type: "assistant", uuid: "entry-hi", parent_tool_use_id: null, message: { id: "m1", content: [{ type: "text", text: "Hello" }] } });
     emit({ type: "result", subtype: "success", is_error: false, result: "Hello" });
+  },
+  ask: async ({ emit, canUseTool }) => {
+    const questions = [{ question: "Tea or coffee?", header: "Drink", multiSelect: false, options: [{ label: "Tea", description: "Leaves" }, { label: "Coffee", description: "Beans" }] }];
+    const d = await canUseTool("AskUserQuestion", { questions }, { signal: new AbortController().signal, toolUseID: "q1" });
+    const answer = d.behavior === "allow" ? ((d.updatedInput as Obj).answers as Obj)["Tea or coffee?"] : `dismissed: ${String(d.message)}`;
+    emit({ type: "assistant", uuid: "entry-ask", parent_tool_use_id: null, message: { id: "m6", content: [{ type: "text", text: `You said ${String(answer)}` }] } });
+    emit({ type: "result", subtype: "success", is_error: false });
+  },
+  ctx: async ({ emit }) => {
+    emit({ type: "system", subtype: "local_command_output", content: "Context: 12% used" });
+    emit({ type: "result", subtype: "success", is_error: false });
   },
   edit: async ({ emit, canUseTool }) => {
     emit({ type: "assistant", parent_tool_use_id: null, message: { id: "m2", content: [
@@ -88,6 +100,12 @@ const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content:
   })();
   return {
     supportedCommands: async () => [{ name: "review", description: "Review changes", argumentHint: "" }],
+    rewindFiles: async (id: string, o?: { dryRun?: boolean }) => {
+      if (o?.dryRun) return id === "no-backup" ? { canRewind: false } : { canRewind: true, filesChanged: ["a.ts"] };
+      rewound.push(id);
+      // Like the real CLI: a real rewind may not list the files.
+      return id === "no-backup" ? { canRewind: false, error: "No file checkpoint for that message" } : { canRewind: true };
+    },
     interrupt: async () => {
       interrupted++;
       onInterrupt?.();
@@ -109,11 +127,13 @@ const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content:
 
 const updates: Obj[] = [];
 const perms: { requestId: string; toolCall: Obj | null; options: PermissionOption[] }[] = [];
+const asks: { requestId: string; questions: unknown[] }[] = [];
 const exits: string[] = [];
 const driver = new ClaudeDriver(
   {
     update: (_k, u) => updates.push(u),
     permissionRequest: (_k, requestId, toolCall, options) => perms.push({ requestId, toolCall, options }),
+    questionRequest: (_k, requestId, questions) => asks.push({ requestId, questions }),
     exited: (_k, reason) => exits.push(reason),
   },
   () => {},
@@ -145,6 +165,7 @@ describe("Claude driver (Agent SDK)", () => {
       settingSources: ["user", "project", "local"],
       permissionMode: "default",
       includePartialMessages: true,
+      enableFileCheckpointing: true,
       sessionId,
     });
     expect(lastOptions.resume).toBeUndefined();
@@ -153,7 +174,7 @@ describe("Claude driver (Agent SDK)", () => {
 
   it("streams text once, even though the full message repeats it", async () => {
     updates.length = 0;
-    expect(await driver.prompt("k1", "hi")).toEqual({ stopReason: "end_turn" });
+    expect(await driver.prompt("k1", "hi", "11111111-1111-4111-8111-111111111111")).toEqual({ stopReason: "end_turn", checkpoint: "entry-hi" });
     expect(text()).toBe("Hello");
   });
 
@@ -164,7 +185,7 @@ describe("Claude driver (Agent SDK)", () => {
     expect(perms[0]!.toolCall).toMatchObject({ toolCallId: "t1", title: "Edit a.ts", kind: "edit" });
     expect(perms[0]!.options.map((o) => o.name)).toEqual(["Allow", "Always allow", "Reject"]);
     driver.answerPermission("k1", perms[0]!.requestId, "allow");
-    expect(await turn).toEqual({ stopReason: "end_turn" });
+    expect(await turn).toMatchObject({ stopReason: "end_turn" });
     expect(kinds()).toEqual(["plan", "tool_call", "tool_call_update", "agent_message_chunk"]);
     expect(updates[1]).toMatchObject({ title: "Edit a.ts", kind: "edit", content: [{ type: "diff", path: "a.ts", oldText: "x", newText: "y" }] });
     expect(updates[2]).toEqual({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" }); // diff kept, no text dump
@@ -198,8 +219,61 @@ describe("Claude driver (Agent SDK)", () => {
     await expect(driver.prompt("k1", "hi")).rejects.toThrow(/still working/);
     await vitestUntil(() => text().includes("working"));
     await driver.cancel("k1");
-    expect(await turn).toEqual({ stopReason: "cancelled" });
+    expect(await turn).toMatchObject({ stopReason: "cancelled" });
     expect(interrupted).toBe(1);
+  });
+
+  it("asks your questions as questions, and returns the answers to Claude", async () => {
+    updates.length = 0;
+    const turn = driver.prompt("k1", "ask");
+    await vitestUntil(() => asks.length === 1);
+    expect(perms.filter((p) => (p.toolCall as Obj | null)?.title === "AskUserQuestion")).toHaveLength(0); // not a permission card
+    expect(asks[0]!.questions).toEqual([
+      { question: "Tea or coffee?", header: "Drink", multiSelect: false, options: [{ label: "Tea", description: "Leaves" }, { label: "Coffee", description: "Beans" }] },
+    ]);
+    driver.answerQuestion("k1", asks[0]!.requestId, { "Tea or coffee?": "Coffee" });
+    expect(await turn).toEqual({ stopReason: "end_turn", checkpoint: "entry-ask" });
+    expect(text()).toBe("You said Coffee");
+
+    // Dismissing tells Claude nobody answered.
+    updates.length = 0;
+    const turn2 = driver.prompt("k1", "ask");
+    await vitestUntil(() => asks.length === 2);
+    driver.answerQuestion("k1", asks[1]!.requestId, null);
+    await turn2;
+    expect(text()).toBe("You said dismissed: The user dismissed the question without answering.");
+  });
+
+  it("shows what info commands print", async () => {
+    updates.length = 0;
+    await driver.prompt("k1", "ctx");
+    expect(updates).toEqual([{ sessionUpdate: "command_output", text: "Context: 12% used" }]);
+  });
+
+  it("rewinds code with the message id, and the conversation by forking at the checkpoint", async () => {
+    const before = (lastOptions.sessionId as string) ?? "";
+    const codeOnly = await driver.rewind("k1", { cwd: tmp, messageId: "msg-2", resumeAt: "entry-hi", conversation: false, code: true });
+    expect(codeOnly).toEqual({ acpSessionId: before, filesChanged: ["a.ts"], codeError: null });
+    expect(rewound).toEqual(["msg-2"]);
+
+    const missing = await driver.rewind("k1", { cwd: tmp, messageId: "no-backup", resumeAt: null, conversation: false, code: true });
+    expect(missing.codeError).toBe("No file checkpoint for that message");
+
+    exits.length = 0;
+    const both = await driver.rewind("k1", { cwd: tmp, messageId: "msg-2", resumeAt: "entry-hi", conversation: true, code: true });
+    expect(both.acpSessionId).not.toBe(before);
+    expect(lastOptions).toMatchObject({ resume: before, resumeSessionAt: "entry-hi", forkSession: true, sessionId: both.acpSessionId, enableFileCheckpointing: true });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(exits).toEqual([]); // the replaced process ends quietly
+    expect(driver.owns("k1")).toBe(true);
+    updates.length = 0;
+    await driver.prompt("k1", "hi"); // the new process works
+    expect(text()).toBe("Hello");
+
+    // Rewinding to the first message starts over with an empty conversation.
+    const fresh = await driver.rewind("k1", { cwd: tmp, messageId: "msg-1", resumeAt: null, conversation: true, code: false });
+    expect(lastOptions.resume).toBeUndefined();
+    expect(lastOptions.sessionId).toBe(fresh.acpSessionId);
   });
 
   it("turns Claude's errors into a failed turn with its message", async () => {

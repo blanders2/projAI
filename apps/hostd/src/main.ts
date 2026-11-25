@@ -33,7 +33,16 @@ const peer: RpcPeer<Record<never, never>, typeof HostdMethods> = new RpcPeer({
     // Claude goes through the Agent SDK driver; every other agent through ACP.
     "agent.start": ({ key, agent, cwd, loadSessionId }) =>
       agent === "claude" ? claude.start(key, cwd, loadSessionId) : agents.start(key, agent, cwd, loadSessionId),
-    "agent.prompt": ({ key, text }) => (claude.owns(key) ? claude.prompt(key, text) : agents.prompt(key, text)),
+    "agent.prompt": ({ key, text, messageId }) => (claude.owns(key) ? claude.prompt(key, text, messageId) : agents.prompt(key, text)),
+    "agent.answer": ({ key, requestId, answers }) => {
+      if (!claude.owns(key)) throw new Error("Only Claude sessions ask questions this way");
+      claude.answerQuestion(key, requestId, answers);
+      return ok;
+    },
+    "agent.rewind": ({ key, ...o }) => {
+      if (!claude.owns(key)) throw new Error("Rewind is only available for Claude sessions");
+      return claude.rewind(key, o);
+    },
     "agent.cancel": async ({ key }) => {
       if (claude.owns(key)) await claude.cancel(key);
       else agents.cancel(key);
@@ -56,6 +65,7 @@ const peer: RpcPeer<Record<never, never>, typeof HostdMethods> = new RpcPeer({
 const events: AgentEvents = {
   update: (key, update, replay) => peer.notify("agent.update", { key, update, replay }),
   permissionRequest: (key, requestId, toolCall, options) => peer.notify("agent.permissionRequest", { key, requestId, toolCall, options }),
+  questionRequest: (key, requestId, questions) => peer.notify("agent.questionRequest", { key, requestId, questions }),
   exited: (key, reason) => peer.notify("agent.exited", { key, reason }),
 };
 const agents = new AgentManager(events, (m) => log(m));

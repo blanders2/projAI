@@ -28,7 +28,7 @@ const STATUS_LABEL: Record<SessionStatus, string> = {
   starting: "Starting",
   idle: "Ready",
   running: "Working",
-  "awaiting-approval": "Needs approval",
+  "awaiting-approval": "Needs you",
   stopped: "Stopped",
   error: "Failed",
 };
