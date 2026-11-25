@@ -29,7 +29,7 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Implicit today (instances only) |
 | **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) working in one location, on that location's computer. It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
 | **Tracker** | An external project management source linked to a project: a GitHub repository's issues, or a Plan.io project. | Planned |
-| **Work item** | A bug, feature request or task pulled in from a tracker. Sessions can be started from one and stay linked to it, so its progress can be reported back (roadmap 12). | Planned |
+| **Work item** | A bug, feature request or task pulled in from a tracker. Sessions can be started from one and stay linked to it; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Planned |
 
 Relationships:
 
@@ -283,9 +283,33 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
     6. *Triage view.* A project's work items in one list across its trackers: filter by tracker, status, label and
        assignee; see which items have sessions and how they're going; start several sessions on different items in
        parallel and watch them from the sidebar (or your phone).
+    7. *Time tracking.* projAI measures the time spent on each work item from its sessions: time the agent was
+       working (turn durations) and time you were active in the session, kept separately so neither is inflated.
+       The work item shows the total per session and per day. Plan.io gets it as time entries (Redmine
+       `time_entries`: hours, activity, a comment, the date), which you confirm before they're logged, with the
+       activity and rounding set per tracker. GitHub has no time tracking, so there the total goes into the
+       summary comment instead.
+    8. *A work-item skill for the agents.* The agents themselves can read and update the item they are working on,
+       through tools projAI provides plus a skill that says how to use them:
+       - **Tools** (an MCP server projAI attaches to sessions started from a work item): read the work item and its
+         comments, post a comment, change its status, log time, and close it. They act only on the session's own
+         work item. Tracker API keys stay on the hub: hostd serves the tools to the agent (in-process for Claude
+         through the Agent SDK's `mcpServers` option, as a stdio MCP server for ACP agents via `session/new`'s
+         `mcpServers`) and forwards each call to the hub, which talks to GitHub or Plan.io.
+       - **Approval:** every tool that writes to the tracker goes through projAI's normal permission prompt (so it
+         reaches your phone too), showing exactly what will be posted, changed or logged; reading is allowed
+         without asking.
+       - **Skill:** a Claude Code skill (a `SKILL.md` projAI installs for these sessions) and the equivalent first
+         instructions for other agents: read the item before starting, comment when the approach changes or work
+         is blocked, log time at the end of a work session, and when done post a summary with links, then propose
+         resolving or closing the item. It can also be invoked by hand, e.g. `/work-item done` or
+         `/work-item log 1.5h`.
+       - Marking the session complete in projAI offers the same wrap-up (summary, time, status) if the agent
+         hasn't done it.
 
     Open questions for this stage: should a status change ever happen without asking; should comments be posted as
-    you or marked as written by an agent; and should Plan.io time spent on a session be logged as a time entry.
+    you or marked as written by an agent; should time be logged per session, per day, or only when you ask; and
+    should the work-item tools be offered in sessions not started from a work item (picking an item first).
 
 ## Known limitations
 
