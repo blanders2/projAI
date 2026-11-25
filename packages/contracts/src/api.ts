@@ -27,6 +27,7 @@ import {
   SessionEvent,
   StoredEvent,
 } from "./model.ts";
+import { Artifact, ArtifactCommand, ArtifactRule } from "./artifacts.ts";
 import {
   LocalItemKind,
   ProjectTracker,
@@ -217,6 +218,32 @@ export const HubMethods = {
     result: z.object({ item: WorkItem, link: WorkItemLink }),
   },
 
+  // ---- artifacts (detected files: schematics, boards, ...) -------------------------------
+  /** Scan one location (or all) for artifacts now. */
+  "artifacts.rescan": { params: z.object({ repoId: z.string().nullable() }), result: Ok },
+  /** Your own rules and which built-in ones are off. Local-only: rules hold commands run on your computers. */
+  "artifacts.setRules": { params: z.object({ custom: z.array(ArtifactRule), disabled: z.array(z.string()) }), result: Ok },
+  /** Renders an artifact on the computer that holds it (the rule's preview command); images are served at their urls. */
+  "artifacts.preview": {
+    params: z.object({ repoId: z.string(), artifactId: z.string() }),
+    result: z.object({ images: z.array(z.object({ name: z.string(), url: z.string() })), cached: z.boolean() }),
+  },
+  /**
+   * Opens an artifact on this computer: in place if it is here, else in a local working copy (made now, or
+   * refreshed if you haven't changed it). Returns what was opened.
+   */
+  "artifacts.open": { params: z.object({ repoId: z.string(), artifactId: z.string() }), result: z.object({ path: z.string(), copied: z.boolean() }) },
+  /**
+   * Sends changes made in a local working copy back to the computer it came from. Refuses (listing the files) if
+   * the original changed since the copy was made, unless `force`.
+   */
+  "artifacts.sendBack": {
+    params: z.object({ repoId: z.string(), artifactId: z.string(), force: z.boolean() }),
+    result: z.object({ written: z.array(z.string()), conflicts: z.array(z.string()) }),
+  },
+  /** Forgets a local working copy (and deletes it from this computer). */
+  "artifacts.dropCopy": { params: z.object({ repoId: z.string(), artifactId: z.string() }), result: Ok },
+
   "repos.add": {
     params: z.object({
       projectId: z.string(),
@@ -335,6 +362,11 @@ export const LOCAL_ONLY_METHODS: readonly (keyof typeof HubMethods)[] = [
   // Tracker credentials are entered and removed on this computer only.
   "trackers.addAccount",
   "trackers.removeAccount",
+  // Artifact rules run commands on your computers; opening and copies act on this computer's desktop.
+  "artifacts.setRules",
+  "artifacts.open",
+  "artifacts.sendBack",
+  "artifacts.dropCopy",
   "remote.status",
   "remote.configure",
   "remote.createPairing",
@@ -373,6 +405,30 @@ export const HostdMethods = {
   "fs.searchFiles": {
     params: z.object({ path: z.string(), query: z.string(), limit: z.number().int() }),
     result: z.object({ files: z.array(z.string()) }),
+  },
+  /** Artifacts under `path` by the given rules (checking file contents where a rule asks). */
+  "artifacts.scan": {
+    params: z.object({ path: z.string(), rules: z.array(ArtifactRule) }),
+    result: z.object({ artifacts: z.array(Artifact), truncated: z.boolean() }),
+  },
+  /** Runs a rule's command on `file` (absolute) with a fresh {out} folder; returns what it wrote there (base64). */
+  "artifacts.render": {
+    params: z.object({ file: z.string(), command: ArtifactCommand, maxBytes: z.number().int() }),
+    result: z.object({ files: z.array(z.object({ name: z.string(), data: z.string() })) }),
+  },
+  /** Every file under `dir` (absolute), base64, with hashes; for working copies. Fails over `maxBytes` in total. */
+  "fs.readTree": {
+    params: z.object({ dir: z.string(), maxBytes: z.number().int() }),
+    result: z.object({ files: z.array(z.object({ rel: z.string(), data: z.string(), sha256: z.string() })) }),
+  },
+  "fs.hashTree": {
+    params: z.object({ dir: z.string() }),
+    result: z.object({ files: z.array(z.object({ rel: z.string(), sha256: z.string() })) }),
+  },
+  /** Writes files (relative paths, which must stay inside `dir`). */
+  "fs.writeFiles": {
+    params: z.object({ dir: z.string(), files: z.array(z.object({ rel: z.string(), data: z.string() })) }),
+    result: Ok,
   },
   /** Claude Code sessions recorded for the folder `cwd` (read from Claude's own files; no model calls). */
   "claude.sessions": {
@@ -438,6 +494,8 @@ export const HostdMethods = {
       messageId: z.string().optional(),
       images: z.array(PromptImage).optional(),
       files: z.array(z.string()).optional(),
+      /** @-mentioned artifacts are sent as what these commands export (e.g. a schematic's netlist) when they work. */
+      exports: z.array(z.object({ patterns: z.array(z.string()), command: ArtifactCommand })).optional(),
     }),
     result: z.object({ stopReason: z.string(), checkpoint: z.string().nullable().optional(), stats: TurnStats.nullable().optional() }),
   },

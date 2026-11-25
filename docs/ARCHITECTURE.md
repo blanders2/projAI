@@ -31,7 +31,7 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Built: `Repo` with `kind` "git" or "folder" |
 | **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) running in a main location, on that location's computer, and optionally working in other locations too, on the same or other computers (roadmap 14). It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
 | **Tracker** | An external project management source attached to a project (repository instances and sessions can then be associated with its work items, but don't have to be): a GitHub repository's issues, a GitHub Projects board (items from one or more repositories), or a Plan.io project (each subproject on its own). | Built, read-only (roadmap 11) |
-| **Artifact** | A file of a known kind found in a location, such as a schematic, with ways to open or preview it (roadmap 13). The kinds are defined by detection rules. | Planned |
+| **Artifact** | A file of a known kind found in a location, such as a schematic, with ways to open or preview it (roadmap 13). The kinds are defined by detection rules. | Built: rules, Files section, preview, open with local copies, netlists for agents (roadmap 13) |
 | **Work item** | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session, and any repository instance, can be associated with work items, and sessions can be started from one; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Built: list, own items, associations (roadmap 11); sessions from items, reports, time and the agent tools (12) |
 
 Relationships:
@@ -438,7 +438,36 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
 
 Project console:
 
-13. **Detected files (artifacts) with open links.** projAI notices that certain files are present in a project's
+13. **Detected files (artifacts) with open links (done, except per-project rules and plugin-contributed
+    rules).** What's built:
+    - *Rules* (`packages/contracts/src/artifacts.ts`): globs, members (files of the same artifact in its folder),
+      an optional check of the first 512 bytes, a preview command, an agent-text command and an "open with"
+      command, with placeholders `{file} {dir} {stem} {target} {out}`. Built in: KiCad project / schematic / board
+      (previews and netlists through `kicad-cli`), Altium project / schematic / board, Eagle schematic / board
+      (`<eagle` check), LTspice (`Version 4` check) and OrCAD. Earlier rules claim files first, so a KiCad
+      project is one artifact, not one per sheet. Settings → Files turns built-ins on or off and edits your own
+      (`artifacts.setRules`, stored in the hub's settings table).
+    - *Scanning* in hostd (`artifacts.scan`): the same file listing as @-mentions (git-tracked and untracked, or a
+      bounded walk for folders); only paths, sizes and times reach the hub. The hub rescans every location 3 s
+      after start and every 10 minutes, when a location is added, when rules change, and on Rescan.
+    - *Files section* on the project page: every artifact across locations and computers, with its location and
+      computer, Preview and Open.
+    - *Preview* (`artifacts.preview`): hostd runs the rule's command into a temporary folder on the computer that
+      holds the file and returns SVG/PNG/JPEG; the hub caches them by modification time under
+      `<dataDir>/previews` and serves them at `/api/previews/...` with a sandboxing CSP (paired devices need their
+      cookie), so it works on the phone. Several sheets show as tabs. A missing tool says "kicad-cli isn't
+      installed on this computer".
+    - *Open* (`artifacts.open`, local only): files on this computer open in place (the rule's command or the
+      system default: `open`, `start`, `xdg-open`). Files on another computer are copied, with their whole folder,
+      into `<dataDir>/copies/<computer>/...` through hostd (`fs.readTree`) with a manifest of hashes; the list shows
+      a "local copy" badge. *Send back* (`artifacts.sendBack`) writes only the files you changed and refuses, unless
+      forced, when the original changed meanwhile; *Discard copy* removes it.
+    - *Agents:* @-mentioning a file a rule has an agent-text command for (a KiCad schematic) gives the agent the
+      export (a netlist) instead of the file; if the tool is missing, the file goes as before.
+    Not yet: per-project rules, rules contributed by plugins, artifacts in the sidebar, and comparing a copy against
+    the original in a diff tool (stage 15). Tested with a fake `kicad-cli`; the copy path for other computers with a
+    stand-in host connection (no SSH here).
+    Original plan: projAI notices that certain files are present in a project's
     locations, such as a schematic, and offers a link that opens them. In steps:
     1. *Detection rules.* A rule names a kind of file and how to recognize it: glob patterns (e.g. KiCad
        `*.kicad_sch` / `*.kicad_pro`, Altium `*.SchDoc` / `*.PrjPcb`, Eagle `*.sch`, LTspice `*.asc`), optionally

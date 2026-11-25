@@ -42,6 +42,8 @@ export interface FrontendOptions {
   onConnection: (ws: WebSocket, who: ClientIdentity) => void;
   /** Images sent with messages, served at /api/attachments/<id> (remote: paired devices only). */
   attachments?: AttachmentStore;
+  /** Rendered artifact previews, served at /api/previews/<dir>/<file> (remote: paired devices only). */
+  previews?: { previewFile(rel: string): { path: string; mimeType: string } | null };
 }
 
 const LOOPBACK = ["127.0.0.1", "localhost", "[::1]", "::1"];
@@ -114,6 +116,21 @@ export function createFrontend(opts: FrontendOptions): { server: http.Server; ws
         // Ids are never reused, so the image can be cached; private keeps shared caches out of it.
         "cache-control": "private, max-age=31536000, immutable",
         "x-content-type-options": "nosniff",
+      });
+      fs.createReadStream(file.path).pipe(res);
+      return;
+    }
+
+    if (url.pathname.startsWith("/api/previews/") && req.method === "GET") {
+      if (remote && !opts.auth.verify(readCookie(req.headers.cookie, DEVICE_COOKIE))) return json(res, 401, { error: "Not paired" });
+      const file = opts.previews?.previewFile(decodeURIComponent(url.pathname.slice("/api/previews/".length)));
+      if (!file) return json(res, 404, { error: "Not found" });
+      res.writeHead(200, {
+        "content-type": file.mimeType,
+        "cache-control": "private, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
+        // Rendered by another program: an SVG opened directly must not run scripts on this origin.
+        "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
       });
       fs.createReadStream(file.path).pipe(res);
       return;

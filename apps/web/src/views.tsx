@@ -18,6 +18,7 @@ import { AgentBadge, SessionStatusPill } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { SessionMenu } from "./session/SessionMenu.tsx";
 import { AssociateItemDialog, LinkChips, TrackerIcon, WorkItemsSection } from "./trackers.tsx";
+import { FilesSection } from "./artifacts.tsx";
 import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "./repo.tsx";
 import { attempt, Button, cx, IconButton, MenuButton } from "./ui.tsx";
 
@@ -194,6 +195,8 @@ export function ProjectView() {
             </div>
           )}
         </Section>
+
+        <FilesSection projectId={projectId} snapshot={snapshot} />
 
         <WorkItemsSection projectId={projectId} snapshot={snapshot} />
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ProjectTracker, TrackerAccount, WorkItem, WorkItemLink } from "./trackers.ts";
+import { ArtifactCopy, ArtifactRule, LocationArtifacts } from "./artifacts.ts";
 
 /** A machine that repositories live on. "local" is the machine running the hub. */
 export const HostKind = z.enum(["local", "ssh"]);
@@ -375,6 +376,10 @@ export const Snapshot = z.object({
   projectTrackers: z.array(ProjectTracker),
   localWorkItems: z.array(WorkItem),
   workItemLinks: z.array(WorkItemLink),
+  /** Artifact rules in effect (built-in and your own), what each location's last scan found, and local copies. */
+  artifactRules: z.array(ArtifactRule),
+  artifacts: z.array(LocationArtifacts),
+  artifactCopies: z.array(ArtifactCopy),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 

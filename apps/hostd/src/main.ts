@@ -5,10 +5,11 @@ import { readMentions, searchFiles } from "./attachments.ts";
 import { ClaudeDriver } from "./claude.ts";
 import { claudeHistory, claudeSessions } from "./claudeHistory.ts";
 import { workItemPlugin } from "./workItemTools.ts";
+import { hashTree, readTree, renderArtifact, scanArtifacts, writeFiles } from "./artifacts.ts";
 import { listDir } from "./fs.ts";
 import { gitStatus } from "./git.ts";
 
-export const HOSTD_VERSION = "0.7.0";
+export const HOSTD_VERSION = "0.8.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -35,6 +36,14 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
     "fs.list": ({ path }) => listDir(path),
     "fs.searchFiles": async ({ path, query, limit }) => ({ files: await searchFiles(path, query, limit) }),
     "claude.sessions": ({ cwd }) => claudeSessions(cwd),
+    "artifacts.scan": ({ path, rules }) => scanArtifacts(path, rules),
+    "artifacts.render": ({ file, command, maxBytes }) => renderArtifact(file, command, maxBytes),
+    "fs.readTree": ({ dir, maxBytes }) => readTree(dir, maxBytes),
+    "fs.hashTree": ({ dir }) => hashTree(dir),
+    "fs.writeFiles": async ({ dir, files }) => {
+      await writeFiles(dir, files);
+      return ok;
+    },
     "claude.history": ({ cwd, sessionId }) => claudeHistory(cwd, sessionId),
 
     "agent.detect": () => ({ agents: detectAgents() }),
@@ -64,8 +73,8 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
       if (!claude.owns(key)) throw new Error("MCP server status is only available for Claude sessions");
       return { servers: await claude.mcpAction(key, server, action) };
     },
-    "agent.prompt": async ({ key, text, messageId, images, files }) => {
-      const mentions = files?.length ? await readMentions(cwdOf.get(key) ?? process.cwd(), files) : [];
+    "agent.prompt": async ({ key, text, messageId, images, files, exports }) => {
+      const mentions = files?.length ? await readMentions(cwdOf.get(key) ?? process.cwd(), files, exports ?? []) : [];
       return claude.owns(key) ? claude.prompt(key, text, messageId, images, mentions) : agents.prompt(key, text, images, mentions);
     },
     "agent.answer": ({ key, requestId, answers }) => {

@@ -9,6 +9,7 @@ import {
   parseMentions,
   planRewind,
   type AgentKind,
+  type ArtifactCommand,
   type Attachment,
   type ClaudeHistorySession,
   type QuestionAnswers,
@@ -57,6 +58,8 @@ export class SessionManager {
     private attachments: AttachmentStore | null = null,
     /** The session is associated with a work item: its agent gets the work-item tools. */
     private hasWorkItems: (sessionId: string) => boolean = () => false,
+    /** What @-mentioned artifacts turn into for agents (from the artifact rules). */
+    private mentionExports: () => { patterns: string[]; command: ArtifactCommand }[] = () => [],
   ) {
     // No agent survives a hub restart: questions and permission prompts left open can no longer be answered.
     for (const session of store.listSessions()) this.resolveOpenPermissions(session.id);
@@ -202,7 +205,13 @@ export class SessionManager {
       .then((peer) =>
         peer.call(
           "agent.prompt",
-          { key: sessionId, text, messageId, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) },
+          {
+            key: sessionId,
+            text,
+            messageId,
+            ...(images.length ? { images } : {}),
+            ...(files.length ? { files, exports: this.mentionExports() } : {}),
+          },
           { timeoutMs: 0 },
         ),
       )

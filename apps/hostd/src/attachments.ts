@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { fuzzyFiles } from "@projai/contracts";
+import { fuzzyFiles, type ArtifactCommand } from "@projai/contracts";
+import { exportForAgent } from "./artifacts.ts";
 
 /**
  * @-mentions on the repo's machine: listing files to pick from, and reading the
@@ -81,7 +82,11 @@ export type MentionContent =
  * Reads what each mentioned path points at, relative to `cwd` (absolute paths work too). Paths that don't exist
  * are left out: "@something" in a message isn't always a file.
  */
-export async function readMentions(cwd: string, paths: readonly string[]): Promise<MentionContent[]> {
+export async function readMentions(
+  cwd: string,
+  paths: readonly string[],
+  exports: { patterns: string[]; command: ArtifactCommand }[] = [],
+): Promise<MentionContent[]> {
   const out: MentionContent[] = [];
   for (const p of paths) {
     const abs = path.resolve(cwd, p);
@@ -97,6 +102,12 @@ export async function readMentions(cwd: string, paths: readonly string[]): Promi
       continue;
     }
     if (!stat.isFile()) continue;
+    // Artifacts agents can't read well (a schematic) go as what their tool exports (a netlist), when it can.
+    const exported = exports.length ? await exportForAgent(cwd, p, exports) : null;
+    if (exported !== null) {
+      out.push({ path: p, abs, kind: "text", text: exported });
+      continue;
+    }
     const mimeType = IMAGE_EXT[path.extname(abs).toLowerCase()];
     if (mimeType) {
       if (stat.size > MAX_IMAGE_BYTES) out.push({ path: p, abs, kind: "skipped", reason: "image larger than 5 MB" });

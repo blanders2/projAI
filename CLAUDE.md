@@ -28,8 +28,12 @@ fetched on demand, the project's own are in the snapshot) and associations (`wor
 Work items drive sessions (roadmap 12): writes to trackers (comment, status, Plan.io time) always reviewed in a
 dialog or approved in a permission prompt; per-tracker workflow; `sessionTime` in contracts; Claude's work-item tools
 are an in-process MCP server in hostd (`workItemTools.ts`) whose calls go hostd → hub (`HubFromHostdMethods`,
-`workItem.tool`). Tests use fake GitHub / Plan.io servers (`apps/hub/test/fixtures/fakeTrackers.ts`). Artifacts,
-sessions across several locations, diff-tool compare and worktrees are planned; don't build them unless asked. Decided: projAI
+`workItem.tool`). Tests use fake GitHub / Plan.io servers (`apps/hub/test/fixtures/fakeTrackers.ts`).
+Artifacts (roadmap 13): rules in contracts (`artifacts.ts`, built-ins plus your own in Settings → Files), scanning and
+rendering in hostd (`apps/hostd/src/artifacts.ts`), `ArtifactService` on the hub (previews cached in
+`<dataDir>/previews`, served at `/api/previews` with a sandbox CSP; working copies of other computers' files in
+`<dataDir>/copies` with a hash manifest, sent back only on request); tests use `fixtures/fake-kicad-cli.mjs`.
+Sessions across several locations, diff-tool compare and worktrees are planned; don't build them unless asked. Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
 instances and sessions can (optionally) be associated with their work items.
 
@@ -97,7 +101,7 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
   messages as `task_update`; the reducer attaches both to the parent tool card (`steps`, `task`). Effort is an
   optional `efforts`/`effort` pair on `SessionControls` (Claude: `applyFlagSettings`; ACP: `thought_level` option).
 - **Settings** (gear, bottom left; `apps/web/src/SettingsView.tsx`) has sections General, Notifications, Computers,
-  Agents and Remote access. Hub-wide preferences are `HubSettings` in the snapshot (`settings.update` to change; the
+  Agents, Trackers, Files and Remote access. Hub-wide preferences are `HubSettings` in the snapshot (`settings.update` to change; the
   hub stores them in its `settings` table). Add new preferences there rather than in browser storage, and add a
   section to `SECTIONS` for new configuration UI. Zustand selectors must not return a fresh `[]`/`{}` (use a shared
   constant), or React re-renders forever.

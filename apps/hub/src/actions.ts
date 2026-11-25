@@ -66,3 +66,22 @@ export function openInShell(repo: Repo, host: Host): Promise<string> {
   const t = terminalCommand(["ssh", "-t", host.sshTarget ?? "", remote], null);
   return launch(t.cmd, t.args, { cwd: t.cwd });
 }
+
+/**
+ * Opens a file on this computer: with the given command (an artifact rule's "open with"), else the system's default
+ * app. PROJAI_OPEN_COMMAND overrides the default (e.g. for tests).
+ */
+export function openFile(file: string, openWith: string[] | null): Promise<string> {
+  if (openWith?.length) {
+    const [cmd, ...args] = openWith.map((a) => a.replace(/\{file\}/g, file));
+    return launch(cmd!, args.includes(file) ? args : [...args, file]);
+  }
+  const override = process.env.PROJAI_OPEN_COMMAND?.trim();
+  if (override) {
+    const [cmd, ...pre] = override.split(/\s+/);
+    return launch(cmd!, [...pre, file]);
+  }
+  if (process.platform === "darwin") return launch("open", [file]);
+  if (process.platform === "win32") return launch("cmd", ["/c", "start", '""', file]);
+  return launch("xdg-open", [file]);
+}

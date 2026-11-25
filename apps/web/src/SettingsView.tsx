@@ -1,7 +1,7 @@
 import type { Host } from "@projai/contracts";
 import { AGENT_KINDS, AGENTS, type AgentAvailability, type AgentKind, type HubSettings } from "@projai/contracts";
 import { Link, useParams } from "@tanstack/react-router";
-import { Bell, Bot, ClipboardList, Loader2, Server, SlidersHorizontal, Smartphone, type LucideIcon } from "lucide-react";
+import { Bell, Bot, CircuitBoard, ClipboardList, Loader2, Server, SlidersHorizontal, Smartphone, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { call, useHub } from "./hub.ts";
 import { NotificationsSettings } from "./NotificationsControl.tsx";
@@ -10,6 +10,7 @@ import { RemoteSettings } from "./RemoteView.tsx";
 import { AgentBadge } from "./session/meta.tsx";
 import { attempt, cx, MenuButton } from "./ui.tsx";
 import { TrackersSettings } from "./trackers.tsx";
+import { ArtifactRulesSettings } from "./artifacts.tsx";
 import { ComputersSettings } from "./views.tsx";
 
 /** Stable empty list: a new [] on every render would make the hub store re-render forever. */
@@ -23,6 +24,7 @@ const SECTIONS: Section[] = [
   { id: "computers", label: "Computers", icon: Server, render: () => <ComputersSettings /> },
   { id: "agents", label: "Agents", icon: Bot, render: () => <AgentsSettings /> },
   { id: "trackers", label: "Trackers", icon: ClipboardList, render: () => <TrackersSettings /> },
+  { id: "files", label: "Files", icon: CircuitBoard, render: () => <ArtifactRulesSettings /> },
   // Managing remote access from a paired phone isn't allowed (LOCAL_ONLY_METHODS).
   { id: "remote", label: "Remote access", icon: Smartphone, render: () => <RemoteSettings />, localOnly: true },
 ];

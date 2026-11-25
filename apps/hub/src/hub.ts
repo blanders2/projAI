@@ -27,6 +27,7 @@ import { RepoStatusTracker, type PollIntervals } from "./repoStatus.ts";
 import { SessionManager } from "./sessions.ts";
 import type { TrackerClient } from "./trackerClients.ts";
 import { TrackerService } from "./trackerService.ts";
+import { ArtifactService } from "./artifactService.ts";
 import { Store } from "./store.ts";
 
 export interface HubOptions {
@@ -77,6 +78,9 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     repoStatuses: statuses.list(),
     sessions: store.listSessions(),
     settings: store.getHubSettings(),
+    artifactRules: artifacts.rules(),
+    artifacts: artifacts.list(),
+    artifactCopies: artifacts.copies(),
     trackerAccounts: trackers.data.listAccounts(),
     projectTrackers: trackers.data.listTrackers(),
     localWorkItems: trackers.data.listLocalItems(),
@@ -118,6 +122,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
   const intervalsFrom = (s: HubSettings): PollIntervals => ({ statusMs: s.statusIntervalSec * 1000, fetchMs: s.fetchIntervalMin * 60_000 });
   const statuses: RepoStatusTracker = new RepoStatusTracker(store, hosts, changed, opts.intervals ?? intervalsFrom(store.getHubSettings()));
   const push = new PushNotifier(store, log, opts.pushAgent);
+  const artifacts: ArtifactService = new ArtifactService(store, hosts, changed, log, dataDir);
   const trackers: TrackerService = new TrackerService(
     store,
     changed,
@@ -156,6 +161,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     },
     attachments,
     (sessionId) => trackers.sessionHasItems(sessionId),
+    () => artifacts.exports(),
   );
   /** Stops the agents of sessions that are about to disappear with their repo or project. */
   const stopSessionsWhere = async (match: (s: { repoId: string; projectId: string }) => boolean) => {
@@ -291,6 +297,21 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     "workItems.reportDraft": ({ item, sessionId, completing }) => trackers.reportDraft(item, sessionId, completing),
     "workItems.report": (p) => trackers.report(p),
     "workItems.captureFromSession": ({ sessionId, title, description, kind }) => trackers.captureFromSession(sessionId, title, description, kind),
+    "artifacts.rescan": async ({ repoId }) => {
+      await (repoId ? artifacts.scan(repoId) : artifacts.scanAll());
+      return { ok: true as const };
+    },
+    "artifacts.setRules": ({ custom, disabled }) => {
+      artifacts.setRules(custom, disabled);
+      return { ok: true as const };
+    },
+    "artifacts.preview": ({ repoId, artifactId }) => artifacts.preview(repoId, artifactId),
+    "artifacts.open": ({ repoId, artifactId }) => artifacts.open(repoId, artifactId),
+    "artifacts.sendBack": ({ repoId, artifactId, force }) => artifacts.sendBack(repoId, artifactId, force),
+    "artifacts.dropCopy": ({ repoId, artifactId }) => {
+      artifacts.dropCopy(repoId, artifactId);
+      return { ok: true as const };
+    },
     "repos.add": async ({ projectId, hostId, path: repoPath, name, kind }) => {
       const trimmed = repoPath.trim().replace(/[\\/]+$/, "") || repoPath.trim();
       const peer = await hosts.peer(hostId);
@@ -303,6 +324,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
         if (listing.isGitRepo) throw new Error("That folder is a git repository: add it as a repository instance instead.");
         const folder = store.addRepo({ projectId, hostId, path: listing.path, name: name?.trim() || defaultName, kind: "folder" });
         changed();
+        void artifacts.scan(folder.id);
         return folder;
       }
       // Check it is really a git repo before saving it.
@@ -318,6 +340,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       });
       changed();
       void statuses.refresh(repo.id, true);
+      void artifacts.scan(repo.id);
       return repo;
     },
     "repos.remove": async ({ repoId }) => {
@@ -440,7 +463,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     peer.notify("snapshot", snapshot());
   };
 
-  const local = createFrontend({ kind: "local", webDist, auth, onConnection, attachments });
+  const local = createFrontend({ kind: "local", webDist, auth, onConnection, attachments, previews: artifacts });
   const remote: RemoteAccess = new RemoteAccess(
     store,
     () =>
@@ -452,6 +475,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
         allowedHosts: () => remote.allowedHosts(),
         onConnection,
         attachments,
+        previews: artifacts,
       }),
     opts.remotePort ?? Number(process.env.PROJAI_REMOTE_PORT ?? 4318),
     log,
@@ -463,6 +487,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
   hosts.connectAll();
   statuses.start();
   trackers.start();
+  artifacts.start();
   void remote.start();
   const url = `http://${bindHost}:${port}`;
   log(`projAI hub listening on ${url}${webDist ? "" : " (API only)"} — data in ${dataDir}`);
@@ -476,6 +501,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       sessions.shutdown();
       statuses.stop();
       trackers.stop();
+      artifacts.stop();
       hosts.closeAll();
       await remote.close();
       await closeServer(local.server, local.wss);
