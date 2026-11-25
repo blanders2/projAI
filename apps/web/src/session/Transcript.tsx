@@ -257,24 +257,32 @@ function inlineCode(text: string): ReactNode {
   );
 }
 
-const REWIND_CHOICES: { label: string; detail: string; conversation: boolean; code: boolean }[] = [
+export type RewindChoice = { label: string; detail: string; conversation: boolean; code: boolean };
+
+export const REWIND_CHOICES: RewindChoice[] = [
   { label: "Rewind conversation and code", detail: "Back to just before this message, files included", conversation: true, code: true },
   { label: "Rewind conversation only", detail: "Files on disk stay as they are", conversation: true, code: false },
   { label: "Restore code only", detail: "Undo Claude's file edits since this message; keep the chat", conversation: false, code: true },
 ];
 
+/** Shared by the ↺ button and the /rewind picker. Returns true when the rewind happened. */
+export async function runRewind(sessionId: string, seq: number, c: RewindChoice, onRewound: (text: string | null) => void): Promise<boolean> {
+  if (c.code && !confirm("Restore files Claude edited since this message? Changes made after it by Claude's edit tools are undone.")) return false;
+  const r = await attempt(
+    () => call("sessions.rewind", { sessionId, seq, conversation: c.conversation, code: c.code }),
+    (r) => (c.code ? `Rewound: ${r.filesChanged.length} file${r.filesChanged.length === 1 ? "" : "s"} restored` : "Rewound the conversation"),
+  );
+  if (r) onRewound(r.text);
+  return r !== undefined;
+}
+
 /** Like Esc Esc in Claude Code: go back to just before one of your messages. */
 function RewindMenu({ sessionId, seq, onRewound }: { sessionId: string; seq: number; onRewound: (text: string | null) => void }) {
   const [busy, setBusy] = useState(false);
-  const run = async (c: (typeof REWIND_CHOICES)[number]) => {
-    if (c.code && !confirm("Restore files Claude edited since this message? Changes made after it by Claude's edit tools are undone.")) return;
+  const run = async (c: RewindChoice) => {
     setBusy(true);
-    const r = await attempt(
-      () => call("sessions.rewind", { sessionId, seq, conversation: c.conversation, code: c.code }),
-      (r) => (c.code ? `Rewound: ${r.filesChanged.length} file${r.filesChanged.length === 1 ? "" : "s"} restored` : "Rewound the conversation"),
-    );
+    await runRewind(sessionId, seq, c, onRewound);
     setBusy(false);
-    if (r) onRewound(r.text);
   };
   return (
     <Menu.Root>
@@ -282,7 +290,7 @@ function RewindMenu({ sessionId, seq, onRewound }: { sessionId: string; seq: num
         disabled={busy}
         aria-label="Rewind to before this message"
         title="Rewind to before this message"
-        className="mt-1.5 inline-flex size-6 shrink-0 items-center justify-center rounded text-faint opacity-100 transition-opacity hover:bg-raised hover:text-fg md:opacity-0 md:group-hover:opacity-100 data-[popup-open]:opacity-100"
+        className="mt-1.5 inline-flex size-6 shrink-0 items-center justify-center rounded text-faint opacity-50 transition-opacity group-hover:opacity-100 hover:bg-raised hover:text-fg data-[popup-open]:opacity-100"
       >
         {busy ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
       </Menu.Trigger>

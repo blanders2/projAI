@@ -6,9 +6,10 @@ import { call, useHub, useTranscript } from "../hub.ts";
 import { clearSessionNotifications } from "../notifications.ts";
 import { AgentWorkbench } from "../plugins.tsx";
 import { hostLabel } from "../repo.tsx";
-import { attempt, Button, cx, MenuButton } from "../ui.tsx";
+import { attempt, Button, cx, MenuButton, toast } from "../ui.tsx";
 import { create } from "zustand";
 import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
+import { RewindDialog } from "./RewindDialog.tsx";
 import { TranscriptView } from "./Transcript.tsx";
 
 /** Unsent message per session (also where a rewound message comes back to). */
@@ -39,8 +40,17 @@ export function SessionView() {
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [transcript]);
 
+  const [rewindOpen, setRewindOpen] = useState(false);
   if (!snapshot) return null;
   if (!session) return <div className="p-6 text-muted">Session not found.</div>;
+
+  const rewindEnabled = session.agent === "claude" && (session.status === "idle" || session.status === "stopped");
+  const rewindable = transcript.items
+    .flatMap((i) => (i.type === "user" && i.messageId ? [{ seq: i.seq, text: i.text }] : []))
+    .reverse();
+  const onRewound = (text: string | null) => {
+    if (text !== null) useDrafts.setState((d) => ({ ...d, [sessionId]: text }));
+  };
 
   const live = session.status === "running" || session.status === "awaiting-approval";
   const stoppable = live || session.status === "idle";
@@ -95,10 +105,7 @@ export function SessionView() {
               <TranscriptView
                 items={transcript.items}
                 sessionId={sessionId}
-                rewind={{
-                  enabled: session.agent === "claude" && (session.status === "idle" || session.status === "stopped"),
-                  onRewound: (text) => text !== null && useDrafts.setState((d) => ({ ...d, [sessionId]: text })),
-                }}
+                rewind={{ enabled: rewindEnabled, onRewound }}
               />
             )}
           </div>
@@ -108,7 +115,15 @@ export function SessionView() {
             canResume={session.canResume}
             commands={transcript.meta.commands}
             agent={agentLabel(session.agent)}
+            localCommands={session.agent === "claude" ? [{ name: "rewind", description: "Go back to an earlier message (conversation and/or code)" }] : []}
+            onLocalCommand={(name) => {
+              if (name !== "rewind") return;
+              if (!rewindEnabled) toast("Wait for Claude to finish (or stop it) before rewinding", "error");
+              else if (rewindable.length === 0) toast("Nothing to rewind to yet: messages sent before this feature can't be rewound", "error");
+              else setRewindOpen(true);
+            }}
           />
+          <RewindDialog open={rewindOpen} onOpenChange={setRewindOpen} sessionId={sessionId} messages={rewindable} onRewound={onRewound} />
         </div>
       </AgentWorkbench>
     </div>
@@ -130,17 +145,23 @@ function Composer({
   canResume,
   commands,
   agent,
+  localCommands,
+  onLocalCommand,
 }: {
   sessionId: string;
   status: string;
   canResume: boolean;
   commands: { name: string; description: string }[];
   agent: string;
+  /** projAI's own slash commands (handled here, never sent to the agent). */
+  localCommands: { name: string; description: string }[];
+  onLocalCommand: (name: string) => void;
 }) {
   // The draft lives in a small store so "rewind" can put the rewound message back here for editing.
   const text = useDrafts((d) => d[sessionId] ?? "");
   const setText = (t: string) => useDrafts.setState((d) => ({ ...d, [sessionId]: t }));
   const [sending, setSending] = useState(false);
+  const [highlight, setHighlight] = useState(0);
   const box = useRef<HTMLTextAreaElement>(null);
   const working = status === "running" || status === "awaiting-approval";
   const blocked = status === "starting" || status === "error" || (status === "stopped" && !canResume);
@@ -154,8 +175,15 @@ function Composer({
   }, [text]);
   useEffect(() => box.current?.focus(), [sessionId]);
 
+  const runLocal = (name: string) => {
+    setText("");
+    onLocalCommand(name);
+  };
+
   const send = async () => {
     const t = text.trim();
+    const local = localCommands.find((c) => t === `/${c.name}`);
+    if (local) return runLocal(local.name);
     if (!t || working || blocked || sending) return;
     setSending(true);
     const ok = await attempt(() => call("sessions.prompt", { sessionId, text: t }));
@@ -163,7 +191,20 @@ function Composer({
     setSending(false);
   };
 
-  const slash = text.startsWith("/") && !text.includes(" ") ? commands.filter((c) => c.name.startsWith(text.slice(1))).slice(0, 6) : [];
+  const slash =
+    text.startsWith("/") && !text.includes(" ")
+      ? [...localCommands.map((c) => ({ ...c, local: true })), ...commands.map((c) => ({ ...c, local: false }))]
+          .filter((c) => c.name.startsWith(text.slice(1)))
+          .slice(0, 6)
+      : [];
+  const active = slash.length ? Math.min(highlight, slash.length - 1) : 0;
+  // Like Claude Code: Enter or Tab completes the highlighted command instead of sending the partial text.
+  const pick = (c: { name: string; local: boolean }) => {
+    setHighlight(0);
+    if (c.local) return runLocal(c.name);
+    setText(`/${c.name} `);
+    box.current?.focus();
+  };
   const placeholder =
     status === "stopped"
       ? canResume
@@ -178,17 +219,16 @@ function Composer({
       <div className="relative mx-auto max-w-[820px]">
         {slash.length > 0 && (
           <div className="absolute bottom-full left-0 mb-1 w-full overflow-hidden rounded-lg border border-line bg-panel shadow-xl">
-            {slash.map((c) => (
+            {slash.map((c, i) => (
               <button
                 key={c.name}
                 type="button"
-                onClick={() => {
-                  setText(`/${c.name} `);
-                  box.current?.focus();
-                }}
-                className="flex w-full items-baseline gap-2 px-3 py-1.5 text-left hover:bg-raised"
+                onMouseEnter={() => setHighlight(i)}
+                onClick={() => pick(c)}
+                className={cx("flex w-full items-baseline gap-2 px-3 py-1.5 text-left", i === active ? "bg-raised" : "")}
               >
                 <span className="font-mono text-[12px]">/{c.name}</span>
+                {c.local && <span className="rounded bg-accent/15 px-1 text-[10px] text-accent">projAI</span>}
                 <span className="truncate text-[11.5px] text-faint">{c.description}</span>
               </button>
             ))}
@@ -201,8 +241,24 @@ function Composer({
             value={text}
             disabled={blocked}
             placeholder={placeholder}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setHighlight(0);
+            }}
             onKeyDown={(e) => {
+              if (slash.length > 0) {
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setHighlight((active + (e.key === "ArrowDown" ? 1 : slash.length - 1)) % slash.length);
+                  return;
+                }
+                const exact = slash.some((c) => text === `/${c.name}` && !c.local);
+                if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !exact)) && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  pick(slash[active]!);
+                  return;
+                }
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 void send();
