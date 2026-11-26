@@ -824,8 +824,12 @@ export class ClaudeDriver {
     this.get(key).answerPermission(requestId, optionId);
   }
 
+  /** Ends the session's Claude now, quietly: the session can resume at once, even before this process has ended. */
   stop(key: string) {
-    this.sessions.get(key)?.stop();
+    const s = this.sessions.get(key);
+    if (!s) return;
+    this.sessions.delete(key);
+    s.stop(true);
   }
 
   stopAll() {

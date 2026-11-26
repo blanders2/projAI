@@ -579,6 +579,26 @@ the item is done (built after roadmap 14, covering roadmap 12's "a branch per wo
 
 Tested end to end with bare repositories on disk standing in for remotes (`apps/hub/test/workspaces.e2e.test.ts`).
 
+## Installing agents
+
+"Not installed" agents have an Install button (New session dialog, Settings → Agents) that installs them on that
+computer without admin rights (`agents.install` → hostd `install.ts`; the commands are `installCommand` in contracts):
+
+- Claude Code and Grok Build: the vendor's installer, `curl -fsSL https://claude.ai/install.sh | bash` (or
+  `https://x.ai/cli/install.sh`; wget if there's no curl) on Linux and macOS, `irm https://claude.ai/install.ps1 | iex`
+  (or `https://x.ai/cli/install.ps1`) in PowerShell on Windows.
+- Gemini CLI and OpenCode: npm, with the npm that comes with hostd's Node, into `~/.projai/npm`.
+- `PROJAI_INSTALL_<AGENT>` on a computer replaces the command (a mirror, an internal package; tests use it).
+- Signing in is still done once on that computer (`AGENTS[kind].signIn` is shown after installing).
+
+hostd usually runs from a non-interactive `ssh` command, whose PATH lacks what installers add. At start (and after an
+install) it appends your login shell's PATH (`$SHELL -lc`) or, on Windows, the user and system PATH from the
+registry, plus `~/.local/bin`, `~/.projai/npm(/bin)`, `%APPDATA%\npm` and the like, so agents installed for your user
+are found and can find their own tools.
+
+Stopping an agent frees its session at once (hostd forgets the process before it has exited and doesn't report a
+deliberate stop), so it can resume right away, e.g. after its locations change.
+
 ## Skill directories
 
 Settings → Skills lists folders of agent skills (each skill a folder with a `SKILL.md` whose front matter has `name`

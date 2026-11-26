@@ -86,6 +86,8 @@ class AgentProcess {
   private nextPermission = 1;
   private stderrTail = "";
   private exited = false;
+  /** Ended by stop(): its exit isn't news. */
+  stopped = false;
 
   constructor(
     readonly key: string,
@@ -126,7 +128,8 @@ class AgentProcess {
       this.exited = true;
       this.cancelPermissions();
       this.conn.close(why);
-      this.events.exited(key, why);
+      // Stopped on purpose (and maybe already replaced by a new process for the same session): nothing to report.
+      if (!this.stopped) this.events.exited(key, why);
     };
     child.on("error", (err) => onExit(`could not start ${kind}: ${err.message}`));
     child.on("exit", (code, signal) => onExit(`${AGENTS[kind].label} exited (${signal ?? `code ${code}`})${this.lastStderr()}`));
@@ -216,8 +219,10 @@ export class AgentManager {
     });
     const agent = new AgentProcess(key, kind, child, this.events, this.log);
     this.agents.set(key, agent);
-    child.once("exit", () => this.agents.delete(key));
-    child.once("error", () => this.agents.delete(key));
+    // Only forget it if it's still this session's agent (a stopped one may already have been replaced).
+    const forget = () => this.agents.get(key) === agent && this.agents.delete(key);
+    child.once("exit", forget);
+    child.once("error", forget);
 
     try {
       const init = await agent.conn.request<InitializeResponse>("initialize", {
@@ -339,8 +344,13 @@ export class AgentManager {
     this.get(key).answerPermission(requestId, optionId);
   }
 
+  /** Ends the session's agent now: the session can start a new one at once, even before this one has exited. */
   stop(key: string) {
-    this.agents.get(key)?.kill();
+    const a = this.agents.get(key);
+    if (!a) return;
+    a.stopped = true;
+    a.kill();
+    this.agents.delete(key);
   }
 
   stopAll() {

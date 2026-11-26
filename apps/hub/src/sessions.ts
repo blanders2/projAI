@@ -643,6 +643,8 @@ export class SessionManager {
     const repo = this.store.getRepo(session.repoId);
     if (!repo) throw new Error("This session's repo was removed");
     this.update(session.id, { status: "starting", error: null });
+    // A new agent: an earlier stop no longer applies.
+    this.stopping.delete(session.id);
     this.starting.set(session.id, repo.hostId);
     try {
       const skills = await this.skills().catch((err: unknown) => ({ bundle: null, problems: [`Skills couldn't be gathered: ${errorText(err)}`] }));

@@ -310,6 +310,14 @@ export const HubMethods = {
 
   /** Which agent CLIs are installed on a host. */
   "agents.detect": { params: z.object({ hostId: z.string() }), result: z.object({ agents: z.array(AgentAvailability) }) },
+  /**
+   * Installs an agent CLI on a computer with its vendor's installer (or npm), without admin rights. Returns what ran,
+   * its output, and the agents found afterwards; signing in is still done once on that computer.
+   */
+  "agents.install": {
+    params: z.object({ hostId: z.string(), agent: AgentKind }),
+    result: z.object({ ok: z.boolean(), command: z.string(), output: z.string(), agents: z.array(AgentAvailability) }),
+  },
 
   /** Starts the agent on the repo's host and opens an ACP session. Resolves once the session is ready. */
   "sessions.create": {
@@ -536,6 +544,10 @@ export const HostdMethods = {
     result: z.object({ events: z.array(SessionEvent) }),
   },
 
+  "agent.install": {
+    params: z.object({ agent: AgentKind }),
+    result: z.object({ ok: z.boolean(), command: z.string(), output: z.string(), agents: z.array(AgentAvailability) }),
+  },
   "agent.detect": { params: z.object({}), result: z.object({ agents: z.array(AgentAvailability) }) },
   /**
    * Launches an agent and creates (or, with loadSessionId, reloads) an ACP session.

@@ -469,9 +469,11 @@ describe("Claude driver (Agent SDK)", () => {
     expect(r.acpSessionId).toBe(sessionId);
     expect(lastOptions.resume).toBe(sessionId);
     expect(lastOptions.sessionId).toBeUndefined();
+    // Stopping on purpose frees the session at once (it can resume right away) and reports nothing.
     driver.stop("k1");
-    await vitestUntil(() => exits.length === 2);
-    expect(exits[1]).toBe("stopped");
+    expect(driver.owns("k1")).toBe(false);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(exits).toHaveLength(1);
   });
 
   it("explains when Claude Code is not installed", async () => {

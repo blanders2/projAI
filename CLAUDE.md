@@ -42,6 +42,8 @@ Work-item workspaces: a folder per work item with fresh clones on the item's bra
 `workspace.ts`, `WorkspaceService`), archived with session logs; archived instances have `Repo.archived` and are hidden
 from lists, polling and scans. Skill directories (Settings → Skills, `HubSettings.skillDirs`): read on their computers by `SkillService`, installed per
 agent computer by hostd `skills.ts` as a `projai-skills` plugin for Claude; ACP agents get `skillsContext` paths.
+Agents can be installed from projAI on Linux, macOS and Windows computers (`agents.install`, hostd `install.ts`,
+`installCommand` in contracts); hostd adds the login-shell/registry PATH and installer folders to its own PATH.
 Diff-tool compare and worktrees are planned; don't build them unless asked. Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
 instances and sessions can (optionally) be associated with their work items.

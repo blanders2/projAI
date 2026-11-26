@@ -15,6 +15,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { GitBranch, History, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { LocationChecklist } from "./locations.tsx";
+import { InstallAgentButton } from "../agentInstall.tsx";
 import { call, useHub } from "../hub.ts";
 import { hostLabel, timeAgo } from "../repo.tsx";
 import { attempt, cx, Field, FormDialog, toast } from "../ui.tsx";
@@ -181,31 +182,52 @@ export function NewSessionDialog({
             {AGENT_KINDS.map((kind) => {
               const a = avail.find((x) => x.kind === kind);
               const ok = a?.available ?? false;
+              if (!ok) {
+                // Not on that computer: offer to install it there.
+                return (
+                  <div key={kind} title={a?.hint ?? undefined} className="flex flex-col items-start gap-1 rounded-lg border border-line bg-bg px-3 py-2">
+                    <span className="flex items-center gap-2 font-medium opacity-60">
+                      <AgentBadge agent={kind} />
+                      {AGENTS[kind].label}
+                    </span>
+                    <span className="text-[11px] text-faint">Not installed</span>
+                    {repo && (
+                      <InstallAgentButton
+                        hostId={repo.hostId}
+                        hostName={hostLabel(host)}
+                        kind={kind}
+                        onInstalled={(agents) => {
+                          setAvail(agents);
+                          if (agents.some((x) => x.kind === kind && x.available)) setAgent(kind);
+                        }}
+                      />
+                    )}
+                  </div>
+                );
+              }
               return (
                 <button
                   key={kind}
                   type="button"
-                  disabled={!ok}
                   onClick={() => setAgent(kind)}
-                  title={ok ? a?.command.join(" ") : (a?.hint ?? undefined)}
+                  title={a?.command.join(" ")}
                   className={cx(
                     "flex flex-col items-start gap-1 rounded-lg border px-3 py-2 text-left transition-colors",
                     agent === kind ? "border-accent bg-accent/10" : "border-line bg-bg hover:border-faint",
-                    !ok && "cursor-not-allowed opacity-50 hover:border-line",
                   )}
                 >
                   <span className="flex items-center gap-2 font-medium">
                     <AgentBadge agent={kind} />
                     {AGENTS[kind].label}
                   </span>
-                  <span className="line-clamp-2 text-[11px] text-faint">{ok ? a?.command.join(" ") : "Not installed"}</span>
+                  <span className="line-clamp-2 text-[11px] text-faint">{a?.command.join(" ")}</span>
                 </button>
               );
             })}
           </div>
         )}
         {avail && agent === null && (
-          <p className="text-[11.5px] text-faint">No supported agent found on this computer. Hover one for install instructions.</p>
+          <p className="text-[11.5px] text-faint">No supported agent found on {hostLabel(host)}. Install one here; you sign in to it once on that computer.</p>
         )}
       </div>
 

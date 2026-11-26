@@ -10,9 +10,10 @@ import { listDir } from "./fs.ts";
 import { inside, runLocationTool } from "./locationFiles.ts";
 import { archiveWorkspace, createWorkspace } from "./workspace.ts";
 import { installSkills, readSkills, scanSkills } from "./skills.ts";
+import { augmentPath, installAgent } from "./install.ts";
 import { gitStatus, sshCheck } from "./git.ts";
 
-export const HOSTD_VERSION = "0.12.0";
+export const HOSTD_VERSION = "0.13.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -22,6 +23,8 @@ if (process.argv.includes("--version")) {
 /** Each session's repo folder: @-mentions are relative to it. */
 const cwdOf = new Map<string, string>();
 const log = (...args: unknown[]) => process.stderr.write(`[hostd] ${args.map(String).join(" ")}\n`);
+// Over ssh, PATH is the bare non-interactive one: add your login shell's (or Windows user PATH) and installer folders.
+if (!process.env.PROJAI_NO_PATH_AUGMENT) augmentPath();
 const ok = { ok: true as const };
 
 const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPeer({
@@ -68,6 +71,12 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
     },
 
     "agent.detect": () => ({ agents: detectAgents() }),
+    "agent.install": async ({ agent }) => {
+      const r = await installAgent(agent);
+      // The installer may have made a new folder (e.g. ~/.local/bin): look again.
+      augmentPath();
+      return { ...r, agents: detectAgents() };
+    },
     // Claude goes through the Agent SDK driver; every other agent through ACP.
     "agent.start": async ({ key, agent, cwd, loadSessionId, model, mode, effort, workItemTools, locations, skills }) => {
       // Skills from Settings → Skills: Claude loads them as a plugin; other agents are told where they are.

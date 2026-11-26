@@ -154,7 +154,8 @@ describe("reporting back to trackers", () => {
     const own = await client.call("workItems.create", { projectId, title: "Tidy the docs", description: null, kind: "task" });
     const r = await client.call("workItems.report", { item: own, sessionId: null, comment: "Done the intro.", statusId: "closed", hours: 0.25 });
     expect(r.errors).toEqual([]);
-    const after = snap!.localWorkItems.find((i) => i.key === own.key) ?? (await until("own", () => snap?.localWorkItems.find((i) => i.key === own.key && !i.open)));
+    // Wait for the snapshot with the change (pushes are debounced).
+    const after = await until("the closed item", () => snap?.localWorkItems.find((i) => i.key === own.key && !i.open));
     expect(after!.description).toMatch(/Done the intro\.$/);
     expect((await client.call("workItems.time", { projectId, itemKey: own.key })).loggedHours).toBe(0.25);
   });

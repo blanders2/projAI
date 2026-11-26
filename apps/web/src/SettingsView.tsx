@@ -13,6 +13,7 @@ import { TrackersSettings } from "./trackers.tsx";
 import { ArtifactRulesSettings } from "./artifacts.tsx";
 import { ComputersSettings } from "./views.tsx";
 import { SkillsSettings } from "./SkillsSettings.tsx";
+import { InstallAgentButton } from "./agentInstall.tsx";
 
 /** Stable empty list: a new [] on every render would make the hub store re-render forever. */
 const NO_HOSTS: Host[] = [];
@@ -223,6 +224,15 @@ function AgentsSettings() {
                 </div>
                 <div className="mt-0.5 font-mono text-[11.5px] break-all text-faint">{a.command.join(" ")}</div>
                 {!a.available && a.hint && <div className="mt-0.5 text-[12px] text-muted">{a.hint}</div>}
+                {!a.available && (
+                  <InstallAgentButton
+                    className="mt-1.5"
+                    hostId={hostId}
+                    hostName={hostLabel(hosts.find((h) => h.id === hostId))}
+                    kind={a.kind}
+                    onInstalled={setAgents}
+                  />
+                )}
               </div>
             </div>
           ))}

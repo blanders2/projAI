@@ -399,6 +399,11 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       return (await hosts.peer(repo.hostId)).call("fs.searchFiles", { path: repo.path, query, limit: limit ?? 50 });
     },
     "agents.detect": async ({ hostId }) => (await hosts.peer(hostId)).call("agent.detect", {}),
+    "agents.install": async ({ hostId, agent }) => {
+      const r = await (await hosts.peer(hostId)).call("agent.install", { agent }, { timeoutMs: 16 * 60_000 });
+      log(`[agents] install ${agent} on ${store.getHost(hostId)?.name ?? hostId}: ${r.ok ? "ok" : "failed"}`);
+      return r;
+    },
     "sessions.create": ({ repoId, agent, locations }) => sessions.create(repoId, agent, locations ?? []),
     "sessions.setLocations": ({ sessionId, repoIds }) => sessions.setLocations(sessionId, repoIds),
     "sessions.prompt": ({ sessionId, text, attachments: images }) => sessions.prompt(sessionId, text, images ?? []),
