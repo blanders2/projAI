@@ -579,6 +579,20 @@ the item is done (built after roadmap 14, covering roadmap 12's "a branch per wo
 
 Tested end to end with bare repositories on disk standing in for remotes (`apps/hub/test/workspaces.e2e.test.ts`).
 
+## Starting from a work item: research and plan first
+
+A session started from a work item (its ⋯ → Start a session, or a workspace's Start session) begins one of three
+ways, chosen in the New session dialog with the default in Settings → General (`HubSettings.workItemStart`):
+
+- **Research and plan** (default): the first message (`workItemPrompt(item, "plan")`) asks the agent to research the
+  item and the code, triage it (clear? reproducible? affected areas, likely cause, severity, questions) and propose a
+  plan, changing nothing (no edits, no state-changing commands, commits or tracker posts) until you approve. The agent
+  is also put in its planning mode (`planningMode`): Claude's plan mode, which can't edit, and whose "plan is ready"
+  approval lets it start; ACP agents get a mode named for planning or read-only/ask if they offer one. The tracker
+  status isn't moved to "in progress" by default.
+- **Start working**: the earlier behaviour ("Please work on this …"), with the "in progress" move offered.
+- **Don't send anything**: the session waits for your first message.
+
 ## Project groups in the sidebar
 
 Projects can be put in named groups (the sidebar's + → New group, or a project's ⋯ → Move to group), shown first,

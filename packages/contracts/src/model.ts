@@ -363,6 +363,8 @@ export const HubSettings = z.object({
   fetchIntervalMin: z.number().int().min(0).max(1440),
   /** Agent preselected in the New session dialog (when installed on that computer); null = the first available. */
   defaultAgent: AgentKind.nullable(),
+  /** How a session started from a work item begins: research, triage and plan first (default), work, or wait for you. */
+  workItemStart: z.enum(["plan", "work", "none"]),
   /** What sends a notification (push to paired devices, or this computer's own notifications). */
   /** Where work-item workspaces go on each computer ("~" is that computer's home); archived ones in `<root>/archive`. */
   workspaceRoot: z.string().min(1),
@@ -382,6 +384,7 @@ export const DEFAULT_SETTINGS: HubSettings = {
   statusIntervalSec: 30,
   fetchIntervalMin: 5,
   defaultAgent: null,
+  workItemStart: "plan",
   workspaceRoot: "~/projai-work",
   skillDirs: [],
   notify: { approvals: true, turnEnd: false, failures: true },

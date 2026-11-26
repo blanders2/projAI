@@ -2,7 +2,9 @@ import {
   AGENT_KINDS,
   AGENTS,
   normalizeRemote,
+  planningMode,
   workItemPrompt,
+  type WorkItemStart,
   type AgentAvailability,
   type AgentKind,
   type ClaudeHistorySession,
@@ -65,6 +67,8 @@ export function NewSessionDialog({
   const [detectError, setDetectError] = useState<string | null>(null);
   const navigate = useNavigate();
   const [message, setMessage] = useState("");
+  /** From a work item: research and plan first (default from Settings), start working, or wait for you. */
+  const [start, setStart] = useState<WorkItemStart>(snapshot?.settings.workItemStart ?? "plan");
   const [move, setMove] = useState<{ status: TrackerStatus; checked: boolean } | null>(null);
   /** Other locations of the project the session also works in (roadmap 14). */
   const [extra, setExtra] = useState<string[]>([]);
@@ -72,12 +76,15 @@ export function NewSessionDialog({
   // From a work item: prefill the first message, and offer the workflow's "in progress" status.
   useEffect(() => {
     if (!open || !fromItem) return;
-    setMessage(workItemPrompt(fromItem));
+    const first = snapshot?.settings.workItemStart ?? "plan";
+    setStart(first);
+    setMessage(workItemPrompt(fromItem, first));
     setMove(null);
     void call("workItems.reportDraft", { item: fromItem, sessionId: null, completing: false })
       .then((d) => {
         const st = d.statuses.find((x) => x.id === d.suggestedStatusId);
-        if (st) setMove({ status: st, checked: true });
+        // Moving it to "in progress" is suggested when work starts, not while it's only being planned.
+        if (st) setMove({ status: st, checked: first === "work" });
       })
       .catch(() => {});
   }, [open, fromItem?.key]);
@@ -141,7 +148,13 @@ export function NewSessionDialog({
             const r = await call("workItems.report", { item: fromItem, sessionId: s.id, comment: null, statusId: move.status.id, hours: null });
             for (const e of r.errors) toast(e, "error");
           }
-          if (message.trim()) await attempt(() => call("sessions.prompt", { sessionId: s.id, text: message.trim() }));
+          // Planning first: the agent's read-only mode where it has one (Claude: plan mode, which asks you to approve
+          // its plan before it changes anything).
+          if (start === "plan") {
+            const mode = planningMode(s.controls?.modes ?? []);
+            if (mode && mode !== s.controls?.mode) await attempt(() => call("sessions.setMode", { sessionId: s.id, mode }));
+          }
+          if (start !== "none" && message.trim()) await attempt(() => call("sessions.prompt", { sessionId: s.id, text: message.trim() }));
         }
         await navigate({ to: "/sessions/$sessionId", params: { sessionId: s.id } });
       }}
@@ -245,14 +258,52 @@ export function NewSessionDialog({
 
       {fromItem && (
         <>
-          <Field label="First message" hint="Sent when the session starts. Edit it as you like.">
-            <textarea
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              rows={7}
-              className="w-full rounded-md border border-line bg-bg px-2.5 py-1.5 font-mono text-[12px] text-fg outline-none focus:border-accent"
-            />
+          <Field
+            label="How it starts"
+            hint={
+              start === "plan"
+                ? agent === "claude"
+                  ? "Claude starts in plan mode: it researches and can't change anything until you approve its plan."
+                  : "The agent is asked to research and plan without changing anything (in its read-only mode, if it has one)."
+                : start === "work"
+                  ? "The agent starts working on it right away."
+                  : "Nothing is sent: the session waits for your first message."
+            }
+          >
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  ["plan", "Research and plan"],
+                  ["work", "Start working"],
+                  ["none", "Don't send anything"],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    // Switch the message to this kind, unless you've written your own.
+                    if (!message.trim() || message === workItemPrompt(fromItem, start)) setMessage(workItemPrompt(fromItem, k));
+                    setStart(k);
+                    if (move) setMove({ ...move, checked: k === "work" });
+                  }}
+                  className={cx("rounded-md border px-3 py-1.5 text-[12.5px]", start === k ? "border-accent bg-accent/10" : "border-line hover:border-faint")}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </Field>
+          {start !== "none" && (
+            <Field label="First message" hint="Sent when the session starts. Edit it as you like.">
+              <textarea
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                rows={7}
+                className="w-full rounded-md border border-line bg-bg px-2.5 py-1.5 font-mono text-[12px] text-fg outline-none focus:border-accent"
+              />
+            </Field>
+          )}
           {move && (
             <label className="flex items-center gap-2 text-[12.5px]">
               <input type="checkbox" checked={move.checked} onChange={(e) => setMove({ ...move, checked: e.target.checked })} />

@@ -21,7 +21,7 @@ describe("parseItemReference", () => {
   });
 });
 
-import { hoursToLog, sessionTime, workItemPrompt } from "./trackers.ts";
+import { hoursToLog, planningMode, sessionTime, workItemPrompt } from "./trackers.ts";
 
 describe("sessionTime", () => {
   const ev = (ts: string, kind: string) => ({ ts, event: { kind } });
@@ -48,6 +48,25 @@ describe("hoursToLog", () => {
     expect(hoursToLog(60_000, 15)).toBe(0.25);
     expect(hoursToLog(46 * 60_000, 15)).toBe(1);
     expect(hoursToLog(61 * 60_000, 30)).toBe(1.5);
+  });
+});
+
+describe("starting from a work item", () => {
+  const item = { ref: "#42", title: "ADC drifts", kind: "Bug", labels: [], url: null, description: null, repository: null };
+
+  it("asks for research, triage and a plan first, with nothing changed until you approve", () => {
+    const text = workItemPrompt(item, "plan");
+    expect(text).toMatch(/^Before changing anything, research and triage this bug, then propose a plan\./);
+    expect(text).toContain("until I approve the plan");
+    expect(text).toContain("Then stop and wait for my go-ahead.");
+    expect(text).toContain("Bug: #42 ADC drifts");
+    expect(workItemPrompt(item, "none")).toBe("");
+  });
+
+  it("picks the agent's planning or read-only mode", () => {
+    expect(planningMode([{ id: "default", name: "Ask before edits" }, { id: "plan", name: "Plan" }])).toBe("plan");
+    expect(planningMode([{ id: "ask", name: "Ask" }, { id: "code", name: "Code" }])).toBe("ask");
+    expect(planningMode([{ id: "default", name: "Default" }, { id: "yolo", name: "YOLO" }])).toBeNull();
   });
 });
 

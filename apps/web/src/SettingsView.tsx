@@ -128,6 +128,14 @@ function GeneralSettings() {
         </select>
       </Card>
 
+      <Card title="Sessions from a work item" hint="How a session started from a work item begins; you can change it each time in the New session dialog.">
+        <select value={settings.workItemStart} onChange={(e) => save({ workItemStart: e.target.value as "plan" | "work" | "none" })} className={select}>
+          <option value="plan">Research, triage and plan first (no changes until you approve)</option>
+          <option value="work">Start working right away</option>
+          <option value="none">Don't send anything: wait for my first message</option>
+        </select>
+      </Card>
+
       <Card
         title="Work-item workspaces"
         hint={'Where "Create a workspace" puts a work item\'s folder on each computer ("~" is that computer\'s home), as <folder>/<project>/<item>. Archived workspaces go to <folder>/archive/<project>.'}

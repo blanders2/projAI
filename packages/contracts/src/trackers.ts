@@ -204,11 +204,45 @@ export function hoursToLog(ms: number, roundMinutes: number): number {
 }
 
 /** The text a session started from a work item begins with (editable before sending). */
-export function workItemPrompt(item: Pick<WorkItem, "ref" | "title" | "kind" | "labels" | "url" | "description" | "repository">): string {
+/**
+ * How a session started from a work item begins: researching, triaging and planning without changing anything
+ * (the default), working on it straight away, or waiting for your own first message.
+ */
+export const WorkItemStart = z.enum(["plan", "work", "none"]);
+export type WorkItemStart = z.infer<typeof WorkItemStart>;
+
+/** The first message for a session started from a work item (`none`: no message). */
+export function workItemPrompt(
+  item: Pick<WorkItem, "ref" | "title" | "kind" | "labels" | "url" | "description" | "repository">,
+  start: WorkItemStart = "work",
+): string {
+  if (start === "none") return "";
   const head = `${item.kind ? `${item.kind}: ` : ""}${item.ref === "local" ? "" : `${item.repository && !item.ref.includes("/") ? `${item.repository}` : ""}${item.ref} `}${item.title}`;
-  const lines = [`Please work on this ${item.kind?.toLowerCase() === "bug" ? "bug" : "work item"}.`, "", head.trim()];
+  const what = item.kind?.toLowerCase() === "bug" ? "bug" : "work item";
+  const intro =
+    start === "plan"
+      ? [
+          `Before changing anything, research and triage this ${what}, then propose a plan. Don't edit files, run commands that change anything, commit, or post to the tracker until I approve the plan.`,
+          "",
+          "1. Research: read the item (and its comments, if you can) and the code involved.",
+          "2. Triage: is it clear and reproducible? What's affected, the likely cause, how severe it is, and what you'd need to ask me.",
+          "3. Plan: the steps, the files you'd change, risks, and how you'd verify it.",
+          "",
+          "Then stop and wait for my go-ahead.",
+        ]
+      : [`Please work on this ${what}.`];
+  const lines = [...intro, "", head.trim()];
   if (item.labels.length) lines.push(`Labels: ${item.labels.join(", ")}`);
   if (item.url) lines.push(`Link: ${item.url}`);
   if (item.description?.trim()) lines.push("", item.description.trim());
   return lines.join("\n");
+}
+
+/**
+ * The agent's mode for researching and planning without changes: one named for planning (Claude's "plan"), else a
+ * read-only or ask-first one, else none.
+ */
+export function planningMode(modes: readonly { id: string; name: string }[]): string | null {
+  const find = (re: RegExp) => modes.find((m) => re.test(m.id) || re.test(m.name))?.id ?? null;
+  return find(/\bplan/i) ?? find(/read[- ]?only|\bask\b/i);
 }

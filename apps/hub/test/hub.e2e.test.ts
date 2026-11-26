@@ -156,6 +156,7 @@ describe("hub end to end", () => {
       statusIntervalSec: 30,
       fetchIntervalMin: 5,
       defaultAgent: null,
+      workItemStart: "plan",
       workspaceRoot: "~/projai-work",
       skillDirs: [],
       notify: { approvals: true, turnEnd: false, failures: true },
