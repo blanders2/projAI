@@ -39,7 +39,7 @@ Sessions across several locations (roadmap 14): `Session.locations`, `sessions.s
 extra directories, other computers' ones reach Claude through the `projai_locations` MCP server in hostd
 (`locationTools.ts` → hub `location.tool` → hostd `locationFiles.ts` there); pure helpers in contracts `locations.ts`.
 Worktrees (roadmap 17, replacing work-item workspaces): `git worktree add` per session or work item (`worktrees.*`,
-hostd `worktree.ts`, `WorktreeService`, `Repo.worktreeOf`, `worktreePath` in contracts `worktrees.ts`); removed
+hostd `vcs.checkout*`, `WorktreeService`, `Repo.worktreeOf`, `worktreePath` in contracts `worktrees.ts`); removed
 worktrees keep their instance archived (`Repo.archived`: hidden from lists, polling and scans). Sessions linked to work
 items keep a gzip Markdown log on the hub's computer only (`LogService`, `logs.*`, `/api/logs/<id>`), pruned oldest
 first to `HubSettings.logs` (Settings → Logs). Skill directories (Settings → Skills, `HubSettings.skillDirs`): read on their computers by `SkillService`, installed per
@@ -48,9 +48,13 @@ Agents can be installed from projAI on Linux, macOS and Windows computers (`agen
 `installCommand` in contracts); hostd adds the login-shell/registry PATH and installer folders to its own PATH.
 Sidebar project groups (`projectGroups.*`, `Project.groupId`) and folding of groups and projects (`collapsed`) are kept
 on the hub, so every device shows the same sidebar.
-Compare in your diff tool (roadmap 15): `CompareService` (hub), `compare.*` (local-only), `Session.baseCommit`,
+Compare in your diff tool (roadmap 15): `CompareService` (hub), `compare.*` (local-only), `Session.baseRevision`,
 `HubSettings.diffTool`, presets and placeholders in contracts `compare.ts`; tests use `fixtures/fake-diff.mjs`.
-Planned, not built (don't build unless asked): a version-control layer in hostd (roadmap 16) and SVN support (18). Decided: projAI
+Version-control layer (roadmap 16): hostd talks to checkouts only through the `Vcs` interface (`apps/hostd/src/vcs/`,
+git in `vcs/git.ts`; hostd methods `vcs.*` carry the `VcsKind`); `Repo.kind` is a `VcsKind` or `"folder"`, statuses are
+`VcsStatus` (`revision`, `identity`), and the hub and UI use `isVersioned`, `repositoryKey` and `VCS_INFO` (contracts
+`vcs.ts`) instead of checking for git. New systems are a `vcs/<kind>.ts` plus a `VcsKind`.
+Planned, not built (don't build unless asked): SVN support (roadmap 18). Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
 instances and sessions can (optionally) be associated with their work items.
 

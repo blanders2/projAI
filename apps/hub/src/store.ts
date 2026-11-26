@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { DEFAULT_SETTINGS, HubSettings as HubSettingsSchema } from "@projai/contracts";
+import { DEFAULT_SETTINGS, HubSettings as HubSettingsSchema, LocationKind } from "@projai/contracts";
 import type { Device, HubSettings, PushSubscriptionInfo, Host, Platform, Project, ProjectGroup, Repo, Session, SessionEvent, StoredEvent } from "@projai/contracts";
 
 export const LOCAL_HOST_ID = "local";
@@ -155,6 +155,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["projects", "collapsed", "INTEGER NOT NULL DEFAULT 0"],
   ["sessions", "base_commit", "TEXT"],
   ["repos", "worktree_of", "TEXT"],
+  ["repos", "identity", "TEXT"],
 ];
 
 type Row = Record<string, unknown>;
@@ -180,10 +181,11 @@ const toRepo = (r: Row): Repo => ({
   id: String(r.id),
   projectId: String(r.project_id),
   hostId: String(r.host_id),
-  kind: r.kind === "folder" ? "folder" : "git",
+  kind: LocationKind.safeParse(r.kind).data ?? "folder",
   name: String(r.name),
   path: String(r.path),
   remoteUrl: s(r.remote_url),
+  identity: s(r.identity),
   archived: Number(r.archived) === 1,
   worktreeOf: s(r.worktree_of),
   createdAt: String(r.created_at),
@@ -193,7 +195,7 @@ const toSession = (r: Row): Session => ({
   projectId: String(r.project_id),
   repoId: String(r.repo_id),
   locations: r.locations ? (JSON.parse(String(r.locations)) as string[]) : [],
-  baseCommit: s(r.base_commit),
+  baseRevision: s(r.base_commit),
   agent: r.agent as Session["agent"],
   title: String(r.title),
   status: r.status as Session["status"],
@@ -214,13 +216,13 @@ const toSession = (r: Row): Session => ({
 });
 
 export type SessionPatch = Partial<
-  Pick<Session, "title" | "locations" | "baseCommit" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "acceptsImages" | "error" | "controls" | "usage" | "queue" | "queuePaused" | "renamed" | "pinnedAt" | "completedAt">
+  Pick<Session, "title" | "locations" | "baseRevision" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "acceptsImages" | "error" | "controls" | "usage" | "queue" | "queuePaused" | "renamed" | "pinnedAt" | "completedAt">
 >;
 
 const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
   title: "title",
   locations: "locations",
-  baseCommit: "base_commit",
+  baseRevision: "base_commit",
   status: "status",
   acpSessionId: "acp_session_id",
   agentInfo: "agent_info",
@@ -380,12 +382,20 @@ export class Store {
     const r = this.db.prepare("SELECT * FROM repos WHERE id = ?").get(id) as Row | undefined;
     return r ? toRepo(r) : undefined;
   }
-  addRepo(input: { projectId: string; hostId: string; path: string; name: string; remoteUrl?: string | null; kind?: Repo["kind"]; worktreeOf?: string | null }): Repo {
-    const repo: Repo = { id: randomUUID(), ...input, kind: input.kind ?? "git", remoteUrl: input.remoteUrl ?? null, archived: false, worktreeOf: input.worktreeOf ?? null, createdAt: new Date().toISOString() };
+  addRepo(input: { projectId: string; hostId: string; path: string; name: string; kind: Repo["kind"]; remoteUrl?: string | null; identity?: string | null; worktreeOf?: string | null }): Repo {
+    const repo: Repo = {
+      id: randomUUID(),
+      ...input,
+      remoteUrl: input.remoteUrl ?? null,
+      identity: input.identity ?? null,
+      archived: false,
+      worktreeOf: input.worktreeOf ?? null,
+      createdAt: new Date().toISOString(),
+    };
     try {
       this.db
-        .prepare("INSERT INTO repos (id, project_id, host_id, kind, name, path, remote_url, worktree_of, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(repo.id, repo.projectId, repo.hostId, repo.kind, repo.name, repo.path, repo.remoteUrl, repo.worktreeOf, repo.createdAt);
+        .prepare("INSERT INTO repos (id, project_id, host_id, kind, name, path, remote_url, identity, worktree_of, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(repo.id, repo.projectId, repo.hostId, repo.kind, repo.name, repo.path, repo.remoteUrl, repo.identity, repo.worktreeOf, repo.createdAt);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("UNIQUE")) throw new Error("That folder is already in this project");
@@ -400,9 +410,11 @@ export class Store {
     this.db.prepare("UPDATE repos SET archived = 1, path = ? WHERE id = ?").run(newPath, id);
   }
 
-  /** Records an instance's git remote when it changes (it decides which repository the instance belongs to). */
-  setRepoRemote(id: string, remoteUrl: string | null): boolean {
-    const r = this.db.prepare("UPDATE repos SET remote_url = ? WHERE id = ? AND remote_url IS NOT ?").run(remoteUrl, id, remoteUrl);
+  /** Records an instance's remote and identity when they change (the identity decides which repository it belongs to). */
+  setRepoOrigin(id: string, remoteUrl: string | null, identity: string | null): boolean {
+    const r = this.db
+      .prepare("UPDATE repos SET remote_url = ?, identity = ? WHERE id = ? AND (remote_url IS NOT ? OR identity IS NOT ?)")
+      .run(remoteUrl, identity, id, remoteUrl, identity);
     return Number(r.changes) > 0;
   }
 

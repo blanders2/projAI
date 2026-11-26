@@ -1,4 +1,4 @@
-import type { GitStatus, Platform } from "./model.ts";
+import type { Platform, VcsStatus } from "./model.ts";
 
 /**
  * Parses `git status --porcelain=v2 --branch` output.
@@ -9,19 +9,19 @@ export function parsePorcelainV2(
   output: string,
   fetchedAt: string | null = null,
   fetchError: string | null = null,
-): GitStatus {
+): Omit<VcsStatus, "vcs" | "remoteUrl" | "identity"> {
   let branch: string | null = null;
   let upstream: string | null = null;
   let ahead = 0;
   let behind = 0;
   let dirty = 0;
-  let head: string | null = null;
+  let revision: string | null = null;
 
   for (const line of output.split(/\r?\n/)) {
     if (!line) continue;
     if (line.startsWith("# branch.oid ")) {
       const oid = line.slice("# branch.oid ".length);
-      head = /^[0-9a-f]{7,64}$/.test(oid) ? oid : null; // "(initial)" before the first commit
+      revision = /^[0-9a-f]{7,64}$/.test(oid) ? oid : null; // "(initial)" before the first commit
     } else if (line.startsWith("# branch.head ")) {
       const head = line.slice("# branch.head ".length);
       branch = head === "(detached)" ? null : head;
@@ -39,7 +39,7 @@ export function parsePorcelainV2(
       dirty++;
     }
   }
-  return { branch, upstream, ahead, behind, dirty, fetchedAt, fetchError, head };
+  return { branch, upstream, ahead, behind, dirty, fetchedAt, fetchError, revision };
 }
 
 /**
@@ -58,13 +58,13 @@ export function pickRemoteUrl(configOutput: string): string | null {
 export type SyncState = "unknown" | "error" | "no-upstream" | "up-to-date" | "behind" | "ahead" | "diverged";
 
 /** One word for the sidebar dot. Dirty is shown separately. */
-export function syncState(git: GitStatus | null, error: string | null): SyncState {
+export function syncState(vcs: VcsStatus | null, error: string | null): SyncState {
   if (error) return "error";
-  if (!git) return "unknown";
-  if (!git.upstream) return "no-upstream";
-  if (git.ahead > 0 && git.behind > 0) return "diverged";
-  if (git.behind > 0) return "behind";
-  if (git.ahead > 0) return "ahead";
+  if (!vcs) return "unknown";
+  if (!vcs.upstream) return "no-upstream";
+  if (vcs.ahead > 0 && vcs.behind > 0) return "diverged";
+  if (vcs.behind > 0) return "behind";
+  if (vcs.ahead > 0) return "ahead";
   return "up-to-date";
 }
 

@@ -3,22 +3,13 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { DirEntry, DirListing } from "@projai/contracts";
+import { markedVcs, VCSES } from "./vcs/index.ts";
 
 const MAX_ENTRIES = 2000;
 const isWindows = process.platform === "win32";
 
 /** Sentinel for "list the drives" on Windows. */
 const DRIVES = "";
-
-async function isGitRepo(dir: string): Promise<boolean> {
-  // `.git` is a directory in normal clones and a file in worktrees/submodules.
-  try {
-    await fs.stat(path.join(dir, ".git"));
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function resolveInput(input: string | null): string {
   const home = os.homedir();
@@ -33,9 +24,9 @@ function listDrives(): DirListing {
   const entries: DirEntry[] = [];
   for (let c = 65; c <= 90; c++) {
     const root = `${String.fromCharCode(c)}:\\`;
-    if (existsSync(root)) entries.push({ name: root, path: root, isGitRepo: false, hidden: false });
+    if (existsSync(root)) entries.push({ name: root, path: root, vcs: null, hidden: false });
   }
-  return { path: DRIVES, parent: null, isGitRepo: false, home: os.homedir(), separator: "\\", entries, truncated: false };
+  return { path: DRIVES, parent: null, vcs: null, home: os.homedir(), separator: "\\", entries, truncated: false };
 }
 
 export async function listDir(input: string | null): Promise<DirListing> {
@@ -74,7 +65,8 @@ export async function listDir(input: string | null): Promise<DirListing> {
     shown.map(async (f) => ({
       name: f.name,
       path: f.full,
-      isGitRepo: f.name === ".git" ? false : await isGitRepo(f.full),
+      // A checkout's own marker folder (".git") isn't one.
+      vcs: VCSES.some((v) => v.marker === f.name) ? null : await markedVcs(f.full),
       hidden: f.name.startsWith("."),
     })),
   );
@@ -85,7 +77,7 @@ export async function listDir(input: string | null): Promise<DirListing> {
   return {
     path: dir,
     parent,
-    isGitRepo: await isGitRepo(dir),
+    vcs: await markedVcs(dir),
     home: os.homedir(),
     separator: isWindows ? "\\" : "/",
     entries,

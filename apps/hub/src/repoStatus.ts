@@ -1,11 +1,11 @@
-import type { RepoStatus } from "@projai/contracts";
+import { isVersioned, type RepoStatus } from "@projai/contracts";
 import type { HostManager } from "./hostManager.ts";
 import type { Store } from "./store.ts";
 
 export interface PollIntervals {
-  /** How often to re-run `git status` (local only, cheap). */
+  /** How often to re-check each checkout's status (local only, cheap). */
   statusMs: number;
-  /** How often to `git fetch` so ahead/behind reflects the remote. */
+  /** How often to update from the server (git: `fetch`) so ahead/behind reflects it. */
   fetchMs: number;
 }
 
@@ -55,27 +55,26 @@ export class RepoStatusTracker {
 
   /** Refresh every repo on a host, e.g. right after it connects. */
   refreshHost(hostId: string, fetch: boolean) {
-    for (const r of this.store.listRepos()) if (r.hostId === hostId && r.kind === "git" && !r.archived) void this.refresh(r.id, fetch);
+    for (const r of this.store.listRepos()) if (r.hostId === hostId && isVersioned(r) && !r.archived) void this.refresh(r.id, fetch);
   }
 
   async refresh(repoId: string, fetch: boolean): Promise<void> {
     if (this.inflight.has(repoId)) return;
     const repo = this.store.getRepo(repoId);
-    // Folders have no git status.
-    if (!repo || repo.kind !== "git") return;
+    // Folders have no version-control status.
+    if (!repo || !isVersioned(repo)) return;
     this.inflight.add(repoId);
     try {
       const peer = await this.hosts.peer(repo.hostId);
-      const git = await peer.call("git.status", { path: repo.path, fetch });
+      const vcs = await peer.call("vcs.status", { vcs: repo.kind, path: repo.path, fetch });
       if (fetch) this.lastFetch.set(repoId, Date.now());
-      // Older hostd versions don't report the remote; only record it when they do.
-      if (git.remoteUrl !== undefined) this.store.setRepoRemote(repoId, git.remoteUrl);
-      this.put({ repoId, git, checkedAt: new Date().toISOString(), error: null });
+      this.store.setRepoOrigin(repoId, vcs.remoteUrl, vcs.identity);
+      this.put({ repoId, vcs, checkedAt: new Date().toISOString(), error: null });
     } catch (err) {
       const prev = this.statuses.get(repoId);
       this.put({
         repoId,
-        git: prev?.git ?? null,
+        vcs: prev?.vcs ?? null,
         checkedAt: new Date().toISOString(),
         error: err instanceof Error ? err.message : String(err),
       });
@@ -88,7 +87,7 @@ export class RepoStatusTracker {
     const connected = new Set(this.hosts.states().filter((s) => s.state === "connected").map((s) => s.hostId));
     const now = Date.now();
     for (const r of this.store.listRepos()) {
-      if (!connected.has(r.hostId) || r.kind !== "git" || r.archived) continue;
+      if (!connected.has(r.hostId) || !isVersioned(r) || r.archived) continue;
       const due = this.intervals.fetchMs > 0 && now - (this.lastFetch.get(r.id) ?? 0) >= this.intervals.fetchMs;
       void this.refresh(r.id, due);
     }

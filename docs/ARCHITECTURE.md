@@ -281,7 +281,7 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
 
 8. **Vocabulary in the product (done).** The UI says Computers (sidebar, list, dialogs), repository instance where
    it matters, and computer instead of machine or host. Code names are unchanged.
-9. **Repositories and their instances (done).** hostd's `git.status` also reports the checked-out commit and the
+9. **Repositories and their instances (done).** hostd's status (now `vcs.status`) also reports the checked-out commit and the
    remote URL; the hub stores each instance's remote (`repos.remote_url`, updated when it changes), and the project
    page groups instances into repository cards: name and remote, then one row per instance with its computer,
    branch, upstream, commit, ahead/behind and path. `compareInstances` (contracts) sums them up: all at the same
@@ -551,8 +551,8 @@ Working across computers:
       VS Code (files only), or your own command with `{left} {right} {leftLabel} {rightLabel}`; "Automatic" uses
       the first preset found on PATH. It runs on the computer running projAI (`compare.*` are local-only).
     - *A session's changes* (Details panel → Changes): the main location's commit is recorded when the session
-      starts (`Session.baseCommit`); hostd lists what changed since (`git.changes`, untracked included, commits made
-      during the session too). Compare one file (its version at the start, from `git.show`, against now: the real
+      starts (`Session.baseRevision`); hostd lists what changed since (`vcs.changes`, untracked included, commits made
+      during the session too). Compare one file (its version at the start, from `vcs.show`, against now: the real
       file on this computer) or all of them (two folders with just the changed files). Sessions from before this, or
       without a recorded commit, compare against the last commit.
     - *Two instances of a repository* (the compare button on a repository with several instances): whole folders
@@ -577,23 +577,30 @@ Working across computers:
 
 Version control beyond git:
 
-16. **A version-control layer.** Today git is assumed in a few places; they move behind one interface in hostd
-    (`vcs/git.ts` now, `vcs/svn.ts` later), so the rest of projAI doesn't care which system a location uses:
-    - *status*: what the live status shows (branch or path, revision, changed files, behind/ahead where it applies,
-      the remote's identity);
-    - *changes since a revision* and *a file at a revision* (session Changes and Compare, stage 15);
-    - *a separate checkout* (worktrees, stage 17);
-    - *identity* (what groups instances into one repository: the normalized remote for git, the repository UUID
-      for SVN) and the *file list* (@-mentions, Files).
-    `Repo.kind` becomes `git | svn | folder`, detected when a location is added. `RepoStatus` is generalized (a
-    "branch" can be an SVN path like `branches/foo`; a revision can be a commit hash or a number).
+16. **A version-control layer (done).** Everything projAI does with checkouts goes through one interface in hostd,
+    `Vcs` in `apps/hostd/src/vcs/types.ts`, with git in `vcs/git.ts` and the list of systems in `vcs/index.ts`, so the
+    hub and UI don't care which system a location uses:
+    - *detect* (is a folder in a checkout, and which; `vcs.detect`, used when a location is added) and the root
+      *marker* (`.git`) that folder listings use to flag checkouts (`DirEntry.vcs`);
+    - *status* (`vcs.status`, `VcsStatus`): branch (or a path in the repository), revision, changed files,
+      ahead/behind where they apply, the remote for display and the *identity* that groups instances into a
+      repository (git: the normalized remote). The hub stores both on the instance (`Repo.remoteUrl`,
+      `Repo.identity`; `repositoryKey` in contracts);
+    - *the file list* (@-mentions, Files, Compare's folders);
+    - *changes since a revision* and *a file at a revision* (`vcs.changes`, `vcs.show`: session Changes and Compare);
+    - *a separate checkout* (`vcs.checkoutAdd/State/Remove`: git worktrees, stage 17).
+    `Repo.kind` is a `VcsKind` (`"git"` today) or `"folder"`, detected when an instance is added; the hub and UI ask
+    `isVersioned(repo)` rather than `kind === "git"`, and name things with `VCS_INFO` ("commit", "worktree", which
+    SVN will call "revision" and "checkout"). Sessions record `Session.baseRevision`. hostd methods carry the
+    system (`vcs: "git"`), so nothing is re-detected per call. Signing in to GitHub (`git.sshCheck`) stays git-only.
+    Tested through the interface alone in `apps/hostd/test/vcs.test.ts`, which SVN will copy.
 
 17. **Worktrees (done).** A session or a work item can get its own checkout, so several sessions in one repository
     instance can work on different branches at once. They replace the work-item workspaces (fresh clones) built
     after stage 14; see [Worktrees and session logs](#worktrees-and-session-logs). For SVN (stage 18) a "worktree"
     will simply be another checkout, behind stage 16's layer.
 
-18. **SVN.** Subversion locations work like git ones, through stage 16's layer (`vcs/svn.ts`, using the `svn`
+18. **SVN.** Subversion locations work like git ones, through stage 16's layer (a `vcs/svn.ts` implementing `Vcs`, using the `svn`
     command on each computer with `--xml` output, so hostd needs no new libraries; `--non-interactive`, like git
     without prompts):
     - *Status*: `svn info --xml` and `svn status --xml`; the "branch" is the path in the repository (`trunk`,
@@ -625,7 +632,7 @@ Roadmap 17. A worktree is a separate checkout of a repository instance on its ow
   the item's branch when started from a work item), or a work item's ⋯ → Create worktrees… (a computer, a branch,
   `fix/123-…` for bugs and `feature/123-…` otherwise, and the project's instances on that computer), which
   then opens the New session dialog in the first one with the others as extra locations (roadmap 14). hostd
-  (`worktree.ts`, `git.worktreeAdd`) checks out the branch if it exists locally, else tracks it from `origin`, else
+  (`vcs.checkoutAdd`, git's in `vcs/git.ts`) checks out the branch if it exists locally, else tracks it from `origin`, else
   creates it. The folder is `<instance>.worktrees/<branch>` next to the instance, or
   `<worktreeRoot>/<project>/<branch>/<instance>` when Settings → General → Worktrees sets a root (`worktreePath` in
   contracts `worktrees.ts`). A worktree of a worktree is made from the original instance.
@@ -633,7 +640,7 @@ Roadmap 17. A worktree is a separate checkout of a repository instance on its ow
   parent (shown with a "worktree" chip on the project page, and in the session's Details panel with its branch and
   parent), associated with the work item if it came from one. `WorktreeService` on the hub does the bookkeeping.
 - **Remove** (the instance's remove button, the Details panel, or a work item's ⋯ → Done): refused while a session in
-  it is working; `git.worktreeState` counts uncommitted files and commits on no remote, and if there are any you're
+  it is working; `vcs.checkoutState` counts uncommitted files and commits on no remote, and if there are any you're
   asked before it goes ahead (`force`). Its sessions are completed (their logs saved, below), then
   `git worktree remove` runs; the branch stays, and the instance is kept archived (`Repo.archived`) for its sessions.
 - **A work item is done** (⋯ → Done: save logs, remove worktrees…, or the "Done with it" checkbox in Post an update /

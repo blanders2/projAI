@@ -1,14 +1,14 @@
-import { validBranchName, worktreePath, type Repo, type Session, type WorkItem } from "@projai/contracts";
+import { isVersioned, validBranchName, worktreePath, type Repo, type Session, type WorkItem } from "@projai/contracts";
 import type { HostManager } from "./hostManager.ts";
 import type { LogService } from "./logService.ts";
 import type { SessionManager } from "./sessions.ts";
 import type { Store } from "./store.ts";
 
 /**
- * Worktrees (roadmap 17): `git worktree add` from an instance on its computer, for a session or a work item. Each
- * worktree is an instance of the same repository (`worktreeOf` its source). Removing one saves the logs of its
- * sessions linked to work items first, then runs `git worktree remove`; the branch stays, and the instance is kept
- * (archived) for its sessions.
+ * Worktrees (roadmap 17): separate checkouts of an instance on its computer (git: `git worktree add`, through
+ * hostd's version-control layer), for a session or a work item. Each is an instance of the same repository
+ * (`worktreeOf` its source). Removing one saves the logs of its sessions linked to work items first, then removes
+ * the checkout; the branch stays, and the instance is kept (archived) for its sessions.
  */
 
 const WORKING = new Set<Session["status"]>(["running", "awaiting-approval", "starting"]);
@@ -44,19 +44,21 @@ export class WorktreeService {
       try {
         const src = this.store.getRepo(id);
         if (!src) throw new Error("That instance is no longer in the project");
-        if (src.kind !== "git") throw new Error(`${src.name} is a folder, not a git repository`);
+        if (!isVersioned(src)) throw new Error(`${src.name} is a folder, not a repository checkout`);
         const project = this.store.getProject(src.projectId);
         // A worktree of a worktree is made from the original instance.
-        const base = src.worktreeOf ? (this.store.getRepo(src.worktreeOf) ?? src) : src;
+        const parent = src.worktreeOf ? this.store.getRepo(src.worktreeOf) : undefined;
+        const base = parent && isVersioned(parent) ? parent : src;
         const dir = worktreePath(base.path, base.name, branch, root, project?.name ?? "project");
-        const r = await (await this.hosts.peer(base.hostId)).call("git.worktreeAdd", { path: base.path, dir, branch }, { timeoutMs: 180_000 });
+        const r = await (await this.hosts.peer(base.hostId)).call("vcs.checkoutAdd", { vcs: base.kind, path: base.path, dir, branch }, { timeoutMs: 180_000 });
         const repo = this.store.addRepo({
           projectId: base.projectId,
           hostId: base.hostId,
           path: r.dir,
           name: `${base.name} (${branch})`,
           remoteUrl: base.remoteUrl,
-          kind: "git",
+          identity: base.identity,
+          kind: base.kind,
           worktreeOf: base.id,
         });
         if (item) this.deps.associate(item, repo.id);
@@ -80,19 +82,19 @@ export class WorktreeService {
   async remove(repoId: string, force: boolean) {
     const repo = this.store.getRepo(repoId);
     if (!repo || repo.archived) throw new Error("That worktree is no longer in the project");
-    if (!repo.worktreeOf) throw new Error(`${repo.name} isn't a worktree made by projAI`);
+    if (!repo.worktreeOf || !isVersioned(repo)) throw new Error(`${repo.name} isn't a worktree made by projAI`);
     const parent = this.store.getRepo(repo.worktreeOf);
     const busy = this.sessionsIn(repoId).find((s) => WORKING.has(s.status));
     if (busy) throw new Error(`"${busy.title}" is working in it. Wait for it to finish (or stop it), then remove the worktree.`);
     const peer = await this.hosts.peer(repo.hostId);
-    const state = await peer.call("git.worktreeState", { dir: repo.path });
+    const state = await peer.call("vcs.checkoutState", { vcs: repo.kind, dir: repo.path });
     if (!force && (state.dirty || state.unpushed)) return { removed: false, ...state };
     // Its sessions end, and those linked to work items keep their logs (on this computer).
     for (const s of this.sessionsIn(repoId)) {
       if (!s.completedAt) await this.deps.sessions.setCompleted(s.id, true);
       this.deps.logs.trySave(s.id);
     }
-    await peer.call("git.worktreeRemove", { path: parent?.path ?? repo.path, dir: repo.path, force: force || state.dirty > 0 }, { timeoutMs: 120_000 });
+    await peer.call("vcs.checkoutRemove", { vcs: repo.kind, path: parent?.path ?? repo.path, dir: repo.path, force: force || state.dirty > 0 }, { timeoutMs: 120_000 });
     this.store.archiveRepo(repoId, repo.path);
     this.deps.reposRemoved([repoId]);
     this.changed();

@@ -1,4 +1,4 @@
-import type { Session, Snapshot } from "@projai/contracts";
+import { isVersioned, shortRevision, VCS_INFO, type Session, type Snapshot } from "@projai/contracts";
 import { Boxes, Bot, ChevronRight, ExternalLink, Folder, FolderGit2, FolderTree, GitBranch, GitCompare, Link2, MapPin, Monitor, RefreshCw, Server, Star, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
@@ -26,8 +26,8 @@ const DETAIL_SECTIONS: DetailSection[] = [
   { id: "project", title: "Project", icon: Boxes, render: (c) => <ProjectSection {...c} /> },
   { id: "location", title: "Runs in", icon: MapPin, render: (c) => <MainLocationSection {...c} /> },
   { id: "locations", title: "Other locations", icon: FolderTree, render: (c) => <OtherLocationsSection {...c} /> },
-  // A git location: what changed since the session started, to open in your diff tool.
-  { id: "changes", title: "Changes", icon: GitCompare, render: (c) => (mainRepo(c)?.kind === "git" ? <ChangesSection {...c} /> : null) },
+  // A checkout: what changed since the session started, to open in your diff tool.
+  { id: "changes", title: "Changes", icon: GitCompare, render: (c) => (mainRepo(c) && isVersioned(mainRepo(c)!) ? <ChangesSection {...c} /> : null) },
   { id: "work-items", title: "Work items", icon: Star, render: (c) => <WorkItemsSection {...c} /> },
   // Only for sessions in a worktree (a section returns null to be left out).
   { id: "worktree", title: "Worktree", icon: GitBranch, render: (c) => (mainRepo(c)?.worktreeOf ? <WorktreeSection {...c} /> : null) },
@@ -140,7 +140,7 @@ function LocationLines({ loc, snapshot, actions }: { loc: SessionLocationView; s
   const hostState = snapshot.hostStates.find((h) => h.hostId === loc.repo.hostId);
   const sync = repoSync(status, hostState);
   const HostIcon = loc.host?.kind === "ssh" ? Server : Monitor;
-  const g = status?.git;
+  const g = status?.vcs;
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
@@ -154,12 +154,12 @@ function LocationLines({ loc, snapshot, actions }: { loc: SessionLocationView; s
         {hostState && hostState.state !== "connected" && <span className="text-warn">({hostState.state})</span>}
       </div>
       <div className="font-mono text-[11px] break-all text-faint">{loc.repo.path}</div>
-      {loc.repo.kind === "git" && (
+      {isVersioned(loc.repo) && (
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <SyncDot state={sync.state} detail={sync.detail} />
           {g?.branch && <span className="max-w-full truncate rounded bg-raised px-1.5 font-mono text-[11px] text-muted">{g.branch}</span>}
           <SyncCounts status={status} />
-          {g?.head && <span className="font-mono text-[11px] text-faint">{g.head.slice(0, 7)}</span>}
+          {g?.revision && <span className="font-mono text-[11px] text-faint" title={`${VCS_INFO[g.vcs].revision} ${g.revision}`}>{shortRevision(g.revision)}</span>}
         </div>
       )}
       {sync.detail && <p className={cx("text-[11px]", sync.state === "error" ? "text-bad" : "text-warn")}>{sync.detail}</p>}
@@ -278,7 +278,7 @@ function WorktreeSection(ctx: Ctx) {
   const repo = mainRepo(ctx);
   if (!repo?.worktreeOf) return null;
   const parent = ctx.snapshot.repos.find((r) => r.id === repo.worktreeOf);
-  const branch = ctx.snapshot.repoStatuses.find((s) => s.repoId === repo.id)?.git?.branch;
+  const branch = ctx.snapshot.repoStatuses.find((s) => s.repoId === repo.id)?.vcs?.branch;
   return (
     <>
       {branch && (

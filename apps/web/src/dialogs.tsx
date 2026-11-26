@@ -73,17 +73,17 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
   );
 }
 
-/** Adds a location to a project: a repository instance (a git checkout) or, with `kind="folder"`, any other folder. */
+/** Adds a location to a project: a repository instance (a checkout; the hub detects its version control) or, with `kind="folder"`, any other folder. */
 export function AddRepoDialog({
   projectId,
   open,
   onOpenChange,
-  kind = "git",
+  kind = "instance",
 }: {
   projectId: string;
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  kind?: "git" | "folder";
+  kind?: "instance" | "folder";
 }) {
   const folder = kind === "folder";
   const hosts = useHub((s) => s.snapshot?.hosts ?? NO_HOSTS);

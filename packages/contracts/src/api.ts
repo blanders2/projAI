@@ -7,10 +7,8 @@ import {
   PromptImage,
   AgentKind,
   DirListing,
-  GitStatus,
   Host,
   HubSettings,
-  LocationKind,
   AgentQuestion,
   PermissionOption,
   Platform,
@@ -23,6 +21,8 @@ import {
   SessionControls,
   TurnStats,
   Repo,
+  VcsKind,
+  VcsStatus,
   Session,
   Snapshot,
   SessionEvent,
@@ -324,7 +324,8 @@ export const HubMethods = {
       hostId: z.string(),
       path: z.string().min(1),
       name: z.string().min(1).nullable(),
-      kind: LocationKind.optional(),
+      /** A repository instance (the default: a checkout, its version-control system detected) or a plain folder. */
+      kind: z.enum(["instance", "folder"]).optional(),
     }),
     result: Repo,
   },
@@ -490,12 +491,15 @@ export const HostdMethods = {
       home: z.string(),
     }),
   },
-  "git.status": {
-    params: z.object({ path: z.string(), fetch: z.boolean() }),
-    result: GitStatus,
+  /** Which version-control system `path` is a checkout of (it or a folder above it), if any. */
+  "vcs.detect": { params: z.object({ path: z.string() }), result: z.object({ vcs: VcsKind.nullable() }) },
+  /** A checkout's status; with `fetch`, after updating from the server (git: `fetch`). */
+  "vcs.status": {
+    params: z.object({ vcs: VcsKind, path: z.string(), fetch: z.boolean() }),
+    result: VcsStatus,
   },
   "fs.list": { params: z.object({ path: z.string().nullable() }), result: DirListing },
-  /** Files under `path` (git: tracked and untracked-but-not-ignored), fuzzy-matched against `query`. */
+  /** Files under `path` (in a checkout: the ones its version control lists, ignored ones left out), fuzzy-matched. */
   "fs.searchFiles": {
     params: z.object({ path: z.string(), query: z.string(), limit: z.number().int() }),
     result: z.object({ files: z.array(z.string()) }),
@@ -525,15 +529,21 @@ export const HostdMethods = {
     params: z.object({ server: z.string() }),
     result: z.object({ exitCode: z.number().nullable(), output: z.string(), missing: z.boolean() }),
   },
-  /** `git worktree add`: `branch` checked out in `dir` (local branch, else the remote's, else new from HEAD). */
-  "git.worktreeAdd": {
-    params: z.object({ path: z.string(), dir: z.string(), branch: z.string() }),
+  /**
+   * A separate checkout of the checkout at `path`, with `branch` in `dir` (git: a worktree of the local branch, else
+   * the remote's, else a new one from the current commit).
+   */
+  "vcs.checkoutAdd": {
+    params: z.object({ vcs: VcsKind, path: z.string(), dir: z.string(), branch: z.string() }),
     result: z.object({ dir: z.string(), newBranch: z.boolean() }),
   },
-  /** What removing a worktree would lose: uncommitted changes, and commits that are on no remote. */
-  "git.worktreeState": { params: z.object({ dir: z.string() }), result: z.object({ dirty: z.number(), unpushed: z.number() }) },
-  /** `git worktree remove` (with `force`: even with changes); the branch stays. */
-  "git.worktreeRemove": { params: z.object({ path: z.string(), dir: z.string(), force: z.boolean() }), result: Ok },
+  /** What removing a separate checkout would lose: uncommitted changes, and commits that are on no remote. */
+  "vcs.checkoutState": {
+    params: z.object({ vcs: VcsKind, dir: z.string() }),
+    result: z.object({ dirty: z.number(), unpushed: z.number() }),
+  },
+  /** Removes a separate checkout (with `force`: even with changes); the branch stays. */
+  "vcs.checkoutRemove": { params: z.object({ vcs: VcsKind, path: z.string(), dir: z.string(), force: z.boolean() }), result: Ok },
   /** The skills in a skill directory here ("~" = home). */
   "skills.scan": { params: z.object({ dir: z.string() }), result: z.object({ dir: z.string(), skills: z.array(SkillInfo) }) },
   /** Every skill's files in a skill directory here, for agents on any computer. */
@@ -541,17 +551,17 @@ export const HostdMethods = {
     params: z.object({ dir: z.string() }),
     result: z.object({ skills: z.array(SkillInfo), files: z.array(z.object({ rel: z.string(), data: z.string() })) }),
   },
-  /** Files changed since `base` (default HEAD) in a checkout here, untracked ones included; `base` comes back resolved. */
-  "git.changes": {
-    params: z.object({ path: z.string(), base: z.string().nullable() }),
+  /** Files changed since revision `base` (default: the current one) in a checkout here, untracked ones included; `base` comes back resolved. */
+  "vcs.changes": {
+    params: z.object({ vcs: VcsKind, path: z.string(), base: z.string().nullable() }),
     result: z.object({ base: z.string().nullable(), files: z.array(ChangedFile) }),
   },
   /** Files as they were at a revision (null data: not there at that revision). */
-  "git.show": {
-    params: z.object({ path: z.string(), rev: z.string(), files: z.array(z.string()) }),
+  "vcs.show": {
+    params: z.object({ vcs: VcsKind, path: z.string(), rev: z.string(), files: z.array(z.string()) }),
     result: z.object({ files: z.array(z.object({ rel: z.string(), data: z.string().nullable() })) }),
   },
-  /** Files under `root` (`files` null: every file git lists, or all for a folder), base64, up to `maxBytes` in all. */
+  /** Files under `root` (`files` null: every file its version control lists, or all for a folder), base64, up to `maxBytes`. */
   "fs.readFiles": {
     params: z.object({ root: z.string(), files: z.array(z.string()).nullable(), maxBytes: z.number() }),
     result: z.object({ files: z.array(z.object({ rel: z.string(), data: z.string().nullable() })) }),

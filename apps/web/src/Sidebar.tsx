@@ -2,7 +2,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { Menu } from "@base-ui/react/menu";
 import { Check, ChevronRight, Folder, FolderGit2, FolderPlus, Layers, MoreHorizontal, Pencil, Pin, Plus, Server, Settings, Trash2, X } from "lucide-react";
 import { createContext, useContext, useState } from "react";
-import { groupSessions, type Project, type ProjectGroup, type Session, type Snapshot } from "@projai/contracts";
+import { groupSessions, type Project, type ProjectGroup, type Session, type Snapshot, isVersioned } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
 import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
@@ -317,7 +317,7 @@ function ProjectItem({ project, snapshot }: { project: Project; snapshot: Snapsh
   const [newSession, setNewSession] = useState(false);
   const params = useParams({ strict: false });
   // Repository instances first, then folders.
-  const repos = snapshot.repos.filter((r) => r.projectId === project.id && !r.archived).sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "git" ? -1 : 1));
+  const repos = snapshot.repos.filter((r) => r.projectId === project.id && !r.archived).sort((a, b) => Number(!isVersioned(a)) - Number(!isVersioned(b)));
   // Sessions belong to their project: each list only ever shows that project's sessions.
   const { pinned, open: openSessions, completed } = groupSessions(snapshot.sessions.filter((s) => s.projectId === project.id));
   const [showCompleted, setShowCompleted] = useState(false);

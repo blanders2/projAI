@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { pickRemoteUrl } from "./git.ts";
 import type { Host, Repo, RepoStatus } from "./model.ts";
-import { compareInstances, groupRepositories, normalizeRemote } from "./repositories.ts";
+import { compareInstances, groupRepositories, normalizeRemote, repositoryKey } from "./repositories.ts";
+import { shortRevision } from "./vcs.ts";
 
 describe("normalizeRemote", () => {
   it("gives one key for the usual spellings of a remote", () => {
@@ -41,6 +42,7 @@ const repo = (id: string, hostId: string, remoteUrl: string | null, createdAt: s
   name: `folder-${id}`,
   path: `/src/${id}`,
   remoteUrl,
+  identity: null,
   archived: false,
   worktreeOf: null,
   createdAt,
@@ -49,11 +51,11 @@ const hosts: Host[] = [
   { id: "local", name: "This computer", kind: "local", sshTarget: null, platform: "linux", createdAt: "" },
   { id: "lab", name: "lab-server", kind: "ssh", sshTarget: "lab", platform: "linux", createdAt: "" },
 ];
-const status = (repoId: string, git: Partial<NonNullable<RepoStatus["git"]>>): RepoStatus => ({
+const status = (repoId: string, vcs: Partial<NonNullable<RepoStatus["vcs"]>>): RepoStatus => ({
   repoId,
   checkedAt: "",
   error: null,
-  git: { branch: "main", upstream: "origin/main", ahead: 0, behind: 0, dirty: 0, fetchedAt: null, fetchError: null, head: "a".repeat(40), ...git },
+  vcs: { vcs: "git", branch: "main", upstream: "origin/main", ahead: 0, behind: 0, dirty: 0, fetchedAt: null, fetchError: null, revision: "a".repeat(40), remoteUrl: null, identity: null, ...vcs },
 });
 
 describe("groupRepositories", () => {
@@ -70,6 +72,22 @@ describe("groupRepositories", () => {
       ["folder-3", ["3"]],
       ["folder-4", ["4"]],
     ]);
+  });
+
+  it("groups by identity when the version control reports one, named from the remote", () => {
+    const groups = groupRepositories([
+      { ...repo("1", "local", "https://svn.example.com/repo/trunk", "1"), identity: "svn:1234" },
+      { ...repo("2", "lab", "svn+ssh://svn.example.com/repo/branches/x", "2"), identity: "svn:1234" },
+    ]);
+    expect(groups.map((g) => [g.key, g.name, g.instances.length])).toEqual([["svn:1234", "trunk", 2]]);
+    expect(repositoryKey({ identity: null, remoteUrl: "git@github.com:me/app.git" })).toBe("github.com/me/app");
+  });
+});
+
+describe("shortRevision", () => {
+  it("shortens commit shas and keeps revision numbers", () => {
+    expect(shortRevision("a".repeat(40))).toBe("aaaaaaa");
+    expect(shortRevision("1234")).toBe("1234");
   });
 });
 
@@ -91,11 +109,11 @@ describe("compareInstances", () => {
     });
   });
   it("explains differences: which is behind, or different branches", () => {
-    expect(compareInstances([a, b], [status("1", {}), status("2", { head: "b".repeat(40), behind: 3 })], hosts)).toEqual({
+    expect(compareInstances([a, b], [status("1", {}), status("2", { revision: "b".repeat(40), behind: 3 })], hosts)).toEqual({
       kind: "differ",
       text: "Different commits on main: lab-server is 3 behind origin/main",
     });
-    expect(compareInstances([a, b], [status("1", {}), status("2", { head: "b".repeat(40), branch: "feature" })], hosts)).toEqual({
+    expect(compareInstances([a, b], [status("1", {}), status("2", { revision: "b".repeat(40), branch: "feature" })], hosts)).toEqual({
       kind: "differ",
       text: "On different branches: main (this computer), feature (lab-server)",
     });

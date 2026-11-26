@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LocationKind } from "./model.ts";
 
 /**
  * Sessions across several locations (roadmap 14). A session runs its agent in its main location and can add other
@@ -13,7 +14,7 @@ export const SessionLocation = z.object({
   label: z.string(),
   computer: z.string(),
   path: z.string(),
-  kind: z.enum(["git", "folder"]),
+  kind: LocationKind,
   /** On the agent's computer (an extra working directory) or another one (location tools). */
   remote: z.boolean(),
 });

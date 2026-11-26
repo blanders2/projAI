@@ -1,4 +1,4 @@
-import { syncState, type Host, type HostState, type Repo, type RepoStatus, type SyncState } from "@projai/contracts";
+import { syncState, type Host, type HostState, type Repo, type RepoStatus, type SyncState, isVersioned } from "@projai/contracts";
 import { ArrowDown, ArrowUp, Code2, RefreshCw, SquareTerminal } from "lucide-react";
 import { call, useHub } from "./hub.ts";
 import { attempt, cx, IconButton } from "./ui.tsx";
@@ -24,11 +24,11 @@ const LABEL: Record<SyncState, string> = {
 };
 
 export function repoSync(status: RepoStatus | undefined, hostState: HostState | undefined) {
-  if (hostState && hostState.state !== "connected" && !status?.git) {
+  if (hostState && hostState.state !== "connected" && !status?.vcs) {
     return { state: (hostState.state === "error" ? "error" : "unknown") as SyncState, detail: hostState.error ?? "Computer not connected" };
   }
-  const state = syncState(status?.git ?? null, status?.error ?? null);
-  return { state, detail: status?.error ?? status?.git?.fetchError ?? null };
+  const state = syncState(status?.vcs ?? null, status?.error ?? null);
+  return { state, detail: status?.error ?? status?.vcs?.fetchError ?? null };
 }
 
 export function SyncDot({ state, detail }: { state: SyncState; detail?: string | null }) {
@@ -42,7 +42,7 @@ export function SyncDot({ state, detail }: { state: SyncState; detail?: string |
 
 /** Compact ↑ahead ↓behind ●dirty counters. */
 export function SyncCounts({ status }: { status: RepoStatus | undefined }) {
-  const g = status?.git;
+  const g = status?.vcs;
   if (!g) return null;
   return (
     <span className="flex items-center gap-1.5 font-mono text-[11px] text-muted">
@@ -94,7 +94,7 @@ export function RepoActions({ repo, className }: { repo: Repo; className?: strin
           </IconButton>
         </>
       )}
-      {repo.kind === "git" && (
+      {isVersioned(repo) && (
       <IconButton
         label="Fetch and refresh status"
         onClick={(e) => {

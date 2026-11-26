@@ -1,26 +1,26 @@
-import type { DirListing } from "@projai/contracts";
+import { VCS_INFO, type DirListing, type VcsKind } from "@projai/contracts";
 import { ArrowUp, ChevronRight, Eye, EyeOff, Folder, FolderGit2, HardDrive, Home, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "./hub.ts";
 import { cx, IconButton, Input } from "./ui.tsx";
 
 /**
- * Browses folders on any computer (local or over ssh, via hostd). In "git" mode it picks a git repository:
- * clicking a repo selects it, clicking any other folder opens it. In "folder" mode the folder you are in is the
+ * Browses folders on any computer (local or over ssh, via hostd). In "instance" mode it picks a checkout (git, or
+ * another version control projAI knows): clicking one selects it, clicking any other folder opens it. In "folder" mode the folder you are in is the
  * selection, so you browse to it. The path bar accepts typed or pasted paths (Enter to go).
  */
 export function FolderPicker({
   hostId,
   value,
   onChange,
-  mode = "git",
+  mode = "instance",
 }: {
   hostId: string;
   value: string | null;
   onChange: (path: string | null) => void;
-  mode?: "git" | "folder";
+  mode?: "instance" | "folder";
 }) {
-  const picks = (e: { isGitRepo: boolean }) => mode === "git" && e.isGitRepo;
+  const picks = (e: { vcs: VcsKind | null }) => mode === "instance" && !!e.vcs;
   const [listing, setListing] = useState<DirListing | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,8 +41,8 @@ export function FolderPicker({
       setPathInput(l.path);
       setFilter("");
       listRef.current?.scrollTo({ top: 0 });
-      // Git mode: landing inside a repo (e.g. typed its path) selects it. Folder mode: where you are is the choice.
-      onChange(mode === "folder" ? (l.path && !l.isGitRepo ? l.path : null) : l.isGitRepo ? l.path : null);
+      // Instance mode: landing in a checkout (e.g. typed its path) selects it. Folder mode: where you are is the choice.
+      onChange(mode === "folder" ? (l.path && !l.vcs ? l.path : null) : l.vcs ? l.path : null);
     } catch (err) {
       if (id !== request.current) return;
       setError(err instanceof Error ? err.message : String(err));
@@ -146,13 +146,13 @@ export function FolderPicker({
                 >
                   {isDrives ? (
                     <HardDrive className="size-3.5 shrink-0 text-faint" />
-                  ) : e.isGitRepo ? (
+                  ) : e.vcs ? (
                     <FolderGit2 className={cx("size-3.5 shrink-0", selected ? "text-accent" : "text-ok")} />
                   ) : (
                     <Folder className="size-3.5 shrink-0 text-faint" />
                   )}
                   <span className="min-w-0 flex-1 truncate">{e.name}</span>
-                  {e.isGitRepo && <span className="rounded bg-raised px-1.5 text-[10.5px] text-muted">git</span>}
+                  {e.vcs && <span className="rounded bg-raised px-1.5 text-[10.5px] text-muted">{e.vcs}</span>}
                   <IconButton
                     label={`Open ${e.name}`}
                     className={cx("size-5", !picks(e) && "invisible group-hover:visible")}
@@ -174,10 +174,10 @@ export function FolderPicker({
         {value
           ? `Selected: ${value}`
           : mode === "folder"
-            ? listing?.isGitRepo
-              ? "This is a git repository: add it as a repository instance instead."
+            ? listing?.vcs
+              ? `This is a ${VCS_INFO[listing.vcs].name} repository: add it as a repository instance instead.`
               : "Open the folder you want; the one you're in is selected."
-            : "Click a git repository (green) to select it."}
+            : "Click a repository checkout (green) to select it."}
       </p>
     </div>
   );

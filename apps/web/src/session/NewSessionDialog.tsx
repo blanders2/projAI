@@ -1,20 +1,4 @@
-import {
-  AGENT_KINDS,
-  AGENTS,
-  normalizeRemote,
-  planningMode,
-  validBranchName,
-  workItemBranch,
-  workItemPrompt,
-  type WorkItemStart,
-  type AgentAvailability,
-  type AgentKind,
-  type ClaudeHistorySession,
-  type Repo,
-  type Snapshot,
-  type TrackerStatus,
-  type WorkItem,
-} from "@projai/contracts";
+import { AGENT_KINDS, AGENTS, normalizeRemote, planningMode, validBranchName, workItemBranch, workItemPrompt, type WorkItemStart, type AgentAvailability, type AgentKind, type ClaudeHistorySession, type Repo, type Snapshot, type TrackerStatus, type WorkItem, isVersioned } from "@projai/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { GitBranch, History, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -74,7 +58,7 @@ export function NewSessionDialog({
   const [move, setMove] = useState<{ status: TrackerStatus; checked: boolean } | null>(null);
   /** Other locations of the project the session also works in (roadmap 14). */
   const [extra, setExtra] = useState<string[]>([]);
-  /** Start in a new git worktree of the chosen instance, on its own branch (roadmap 17). */
+  /** Start in a new worktree (separate checkout) of the chosen instance, on its own branch (roadmap 17). */
   const [inWorktree, setInWorktree] = useState(false);
   const [wtBranch, setWtBranch] = useState("");
 
@@ -144,7 +128,7 @@ export function NewSessionDialog({
         if (!repo) throw new Error("Add a repository instance or a folder to this project first.");
         if (!agent) throw new Error("Pick an agent.");
         let where = repo.id;
-        if (inWorktree && repo.kind === "git") {
+        if (inWorktree && isVersioned(repo)) {
           if (!validBranchName(wtBranch.trim())) throw new Error(`"${wtBranch}" isn't a valid branch name.`);
           const wt = await call("worktrees.create", { sourceRepoIds: [repo.id], branch: wtBranch.trim(), item: fromItem ?? null });
           where = wt.repos[0]!.id;
@@ -255,7 +239,7 @@ export function NewSessionDialog({
         )}
       </div>
 
-      {repo?.kind === "git" && (
+      {repo && isVersioned(repo) && (
         <div className="flex flex-col gap-1.5 rounded-lg border border-line px-3 py-2">
           <label className="flex items-center gap-2 text-[12.5px]">
             <input

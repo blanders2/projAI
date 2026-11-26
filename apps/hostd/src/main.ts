@@ -8,13 +8,13 @@ import { workItemPlugin } from "./workItemTools.ts";
 import { hashTree, readTree, renderArtifact, scanArtifacts, writeFiles } from "./artifacts.ts";
 import { listDir } from "./fs.ts";
 import { inside, runLocationTool } from "./locationFiles.ts";
-import { worktreeAdd, worktreeRemove, worktreeState } from "./worktree.ts";
 import { installSkills, readSkills, scanSkills } from "./skills.ts";
 import { augmentPath, installAgent } from "./install.ts";
-import { gitChanges, gitShow, readFiles } from "./compare.ts";
-import { gitStatus, sshCheck } from "./git.ts";
+import { readFiles } from "./compare.ts";
+import { sshCheck } from "./sshCheck.ts";
+import { detectVcs, vcsFor } from "./vcs/index.ts";
 
-export const HOSTD_VERSION = "0.15.0";
+export const HOSTD_VERSION = "0.16.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -39,17 +39,18 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
       nodeVersion: process.version,
       home: os.homedir(),
     }),
-    "git.status": ({ path, fetch }) => gitStatus(path, fetch),
+    "vcs.detect": async ({ path }) => ({ vcs: await detectVcs(path) }),
+    "vcs.status": ({ vcs, path, fetch }) => vcsFor(vcs).status(path, fetch),
     "git.sshCheck": ({ server }) => sshCheck(server),
-    "git.changes": ({ path, base }) => gitChanges(path, base),
-    "git.show": ({ path, rev, files }) => gitShow(path, rev, files),
+    "vcs.changes": ({ vcs, path, base }) => vcsFor(vcs).changes(path, base),
+    "vcs.show": ({ vcs, path, rev, files }) => vcsFor(vcs).show(path, rev, files),
     "fs.readFiles": ({ root, files, maxBytes }) => readFiles(root, files, maxBytes),
     "skills.scan": ({ dir }) => scanSkills(dir),
     "skills.read": ({ dir }) => readSkills(dir),
-    "git.worktreeAdd": ({ path, dir, branch }) => worktreeAdd(path, dir, branch),
-    "git.worktreeState": ({ dir }) => worktreeState(dir),
-    "git.worktreeRemove": async ({ path, dir, force }) => {
-      await worktreeRemove(path, dir, force);
+    "vcs.checkoutAdd": ({ vcs, path, dir, branch }) => vcsFor(vcs).checkoutAdd(path, dir, branch),
+    "vcs.checkoutState": ({ vcs, dir }) => vcsFor(vcs).checkoutState(dir),
+    "vcs.checkoutRemove": async ({ vcs, path, dir, force }) => {
+      await vcsFor(vcs).checkoutRemove(path, dir, force);
       return ok;
     },
     "fs.list": ({ path }) => listDir(path),

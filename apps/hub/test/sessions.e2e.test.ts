@@ -297,7 +297,7 @@ describe("agent sessions", () => {
     fs.writeFileSync(path.join(dir, "drafts", "plan.md"), "the plan\n");
     const projectId = snap!.projects[0]!.id;
     await expect(client.call("repos.add", { projectId, hostId: "local", path: path.join(tmp, "repo"), name: null, kind: "folder" })).rejects.toThrow(
-      /is a git repository/,
+      /is in a Git repository/,
     );
     await expect(client.call("repos.add", { projectId, hostId: "local", path: path.join(tmp, "nope"), name: null, kind: "folder" })).rejects.toThrow(
       /Not a usable folder/,

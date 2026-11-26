@@ -151,7 +151,7 @@ describe("trackers", () => {
     fs.mkdirSync(repo);
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
     repoId = (await client.call("repos.add", { projectId, hostId: "local", path: repo, name: null })).id;
-    await until("branch", () => snap?.repoStatuses.find((s) => s.repoId === repoId)?.git);
+    await until("branch", () => snap?.repoStatuses.find((s) => s.repoId === repoId)?.vcs);
     const session = await client.call("sessions.create", { repoId, agent: "gemini" });
     const { items } = await client.call("workItems.list", { projectId });
     const [bug, feature] = items;

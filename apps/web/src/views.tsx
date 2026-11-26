@@ -1,15 +1,5 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import {
-  compareInstances,
-  groupRepositories,
-  groupSessions,
-  type GitSshCheck,
-  type Repo,
-  type RepositoryGroup,
-  type Session,
-  type Snapshot,
-  type WorkItemLink,
-} from "@projai/contracts";
+import { compareInstances, groupRepositories, groupSessions, type GitSshCheck, type Repo, type RepositoryGroup, type Session, type Snapshot, type WorkItemLink, shortRevision, VCS_INFO } from "@projai/contracts";
 import { Bot, ChevronRight, ExternalLink, Folder, FolderGit2, GitCompare, KeyRound, Link2, Monitor, Star, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AddHostDialog, AddRepoDialog } from "./dialogs.tsx";
@@ -295,7 +285,7 @@ function RepositoryCard({ group, snapshot }: { group: RepositoryGroup; snapshot:
         <FolderGit2 className="size-4 shrink-0 text-faint" />
         <span className="shrink-0 font-medium">{group.name}</span>
         <span className="min-w-0 truncate font-mono text-[11px] text-faint" title={group.remoteUrl ?? undefined}>
-          {group.remoteUrl ?? "no git remote"}
+          {group.remoteUrl ?? "no remote"}
         </span>
         {cmp.kind !== "single" && (
           <span
@@ -327,7 +317,7 @@ function CompareInstancesButton({ group, snapshot }: { group: RepositoryGroup; s
   if (!local) return null;
   const name = (id: string) => {
     const r = group.instances.find((x) => x.id === id)!;
-    const branch = snapshot.repoStatuses.find((s) => s.repoId === id)?.git?.branch;
+    const branch = snapshot.repoStatuses.find((s) => s.repoId === id)?.vcs?.branch;
     return `${hostLabel(snapshot.hosts.find((h) => h.id === r.hostId))}${r.name !== group.name ? ` · ${r.name}` : ""}${branch ? ` (${branch})` : ""}`;
   };
   const select = "h-8 w-full rounded-md border border-line bg-bg px-2 text-[13px] text-fg outline-none focus:border-accent";
@@ -446,7 +436,7 @@ function InstanceRow({ repo: r, groupName, snapshot }: { repo: Repo; groupName: 
   const hostState = snapshot.hostStates.find((h) => h.hostId === r.hostId);
   const host = snapshot.hosts.find((h) => h.id === r.hostId);
   const sync = repoSync(status, hostState);
-  const g = status?.git;
+  const g = status?.vcs;
   const HostIcon = host?.kind === "ssh" ? Server : Monitor;
   const links = snapshot.workItemLinks.filter((l) => l.repoId === r.id);
   const parent = r.worktreeOf ? snapshot.repos.find((x) => x.id === r.worktreeOf) : null;
@@ -466,7 +456,7 @@ function InstanceRow({ repo: r, groupName, snapshot }: { repo: Repo; groupName: 
         )}
         <SyncCounts status={status} />
         {r.worktreeOf && (
-          <span className="hidden shrink-0 rounded border border-line px-1.5 text-[10.5px] text-faint sm:inline" title={`A git worktree of ${parent?.path ?? "another instance"}`}>
+          <span className="hidden shrink-0 rounded border border-line px-1.5 text-[10.5px] text-faint sm:inline" title={`A ${VCS_INFO[g?.vcs ?? "git"].name} ${VCS_INFO[g?.vcs ?? "git"].checkout} of ${parent?.path ?? "another instance"}`}>
             worktree
           </span>
         )}
@@ -479,7 +469,7 @@ function InstanceRow({ repo: r, groupName, snapshot }: { repo: Repo; groupName: 
         )}
         <span
           className="hidden min-w-0 flex-1 truncate font-mono text-[11px] text-faint sm:block"
-          title={`${r.path}${g?.head ? `\n${g.head.slice(0, 7)}` : ""}\nfetched ${timeAgo(g?.fetchedAt)}`}
+          title={`${r.path}${g?.revision ? `\n${VCS_INFO[g.vcs].revision} ${shortRevision(g.revision)}` : ""}\nfetched ${timeAgo(g?.fetchedAt)}`}
         >
           {r.path}
         </span>

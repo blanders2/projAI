@@ -84,9 +84,9 @@ describe("hub end to end", () => {
     const repo = await client.call("repos.add", { projectId: project.id, hostId: "local", path: path.join(tmp, "work"), name: null });
     expect(repo.name).toBe("work");
 
-    const status = await until(() => latest?.repoStatuses.find((s) => s.repoId === repo.id && s.git?.fetchedAt));
+    const status = await until(() => latest?.repoStatuses.find((s) => s.repoId === repo.id && s.vcs?.fetchedAt));
     expect(status.error).toBeNull();
-    expect(status.git).toMatchObject({ branch: "main", upstream: "origin/main", ahead: 1, behind: 1, dirty: 1, fetchError: null });
+    expect(status.vcs).toMatchObject({ branch: "main", upstream: "origin/main", ahead: 1, behind: 1, dirty: 1, fetchError: null });
   });
 
   it("groups instances of the same repository by their remote, and compares them", async () => {
@@ -99,8 +99,8 @@ describe("hub end to end", () => {
     const a = await client.call("repos.add", { projectId: project.id, hostId: "local", path: path.join(tmp, "work"), name: null });
     const b = await client.call("repos.add", { projectId: project.id, hostId: "local", path: second, name: null });
     const c = await client.call("repos.add", { projectId: project.id, hostId: "local", path: solo, name: null });
-    expect(a.remoteUrl).toBe(path.join(tmp, "origin.git"));
-    expect(c.remoteUrl).toBeNull();
+    expect(a).toMatchObject({ kind: "git", remoteUrl: path.join(tmp, "origin.git"), identity: path.join(tmp, "origin").toLowerCase() });
+    expect(c).toMatchObject({ remoteUrl: null, identity: null });
     const repos = await until(() => {
       const list = latest?.repos.filter((r) => r.projectId === project.id) ?? [];
       return list.length === 3 && list;
@@ -110,19 +110,24 @@ describe("hub end to end", () => {
     expect(groups[0]!.name).toBe("origin");
 
     const statuses = await until(() => {
-      const st = latest!.repoStatuses.filter((s) => (s.repoId === a.id || s.repoId === b.id) && s.git?.head);
+      const st = latest!.repoStatuses.filter((s) => (s.repoId === a.id || s.repoId === b.id) && s.vcs?.revision);
       return st.length === 2 && st;
     });
     // work has a local commit; second is a fresh clone of the newer origin: different commits on main.
     expect(compareInstances(groups[0]!.instances, statuses, latest!.hosts)).toMatchObject({ kind: "differ" });
-    expect(statuses.find((s) => s.repoId === b.id)!.git!.head).toMatch(/^[0-9a-f]{40}$/);
+    expect(statuses.find((s) => s.repoId === b.id)!.vcs!.revision).toMatch(/^[0-9a-f]{40}$/);
     await client.call("projects.remove", { projectId: project.id });
   });
 
   it("rejects paths that are not git repos, and duplicates", async () => {
     const project = await client.call("projects.create", { name: "Bad" });
     await expect(client.call("repos.add", { projectId: project.id, hostId: "local", path: tmp, name: null })).rejects.toThrow(
-      /Not a usable git repository/,
+      /Not a repository checkout \(Git\): add it as a folder instead/,
+    );
+    // And the other way round: a folder inside a checkout isn't a plain folder.
+    fs.mkdirSync(path.join(tmp, "work", "docs"), { recursive: true });
+    await expect(client.call("repos.add", { projectId: project.id, hostId: "local", path: path.join(tmp, "work", "docs"), name: null, kind: "folder" })).rejects.toThrow(
+      /is in a Git repository/,
     );
     const p = path.join(tmp, "work");
     await client.call("repos.add", { projectId: project.id, hostId: "local", path: p, name: null });
@@ -134,15 +139,15 @@ describe("hub end to end", () => {
     const listing = await client.call("hosts.listDir", { hostId: "local", path: tmp });
     expect(listing.path).toBe(tmp);
     expect(listing.parent).toBe(path.dirname(tmp));
-    expect(listing.isGitRepo).toBe(false);
+    expect(listing.vcs).toBeNull();
     const byName = Object.fromEntries(listing.entries.map((e) => [e.name, e]));
-    expect(byName.work).toMatchObject({ isGitRepo: true, hidden: false, path: path.join(tmp, "work") });
-    expect(byName["origin.git"]?.isGitRepo).toBe(false); // bare repos have no .git inside
+    expect(byName.work).toMatchObject({ vcs: "git", hidden: false, path: path.join(tmp, "work") });
+    expect(byName["origin.git"]?.vcs).toBeNull(); // bare repos have no .git inside
     expect(byName[".hidden-dir"]?.hidden).toBe(true);
     expect(byName.data).toBeDefined();
 
     const inside = await client.call("hosts.listDir", { hostId: "local", path: path.join(tmp, "work") });
-    expect(inside.isGitRepo).toBe(true);
+    expect(inside.vcs).toBe("git");
     expect(inside.entries.map((e) => e.name)).not.toContain(".git-not-a-folder");
 
     const home = await client.call("hosts.listDir", { hostId: "local", path: null });

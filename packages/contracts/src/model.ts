@@ -59,13 +59,21 @@ export const ProjectGroup = z.object({
 });
 export type ProjectGroup = z.infer<typeof ProjectGroup>;
 
-/** What a location is: a repository instance (a git checkout) or a plain folder. */
-export const LocationKind = z.enum(["git", "folder"]);
+/**
+ * The version-control systems projAI works with (roadmap 16): each is implemented once in hostd (`vcs/<kind>.ts`)
+ * behind one interface, so the hub and UI don't depend on which one a location uses. SVN comes in roadmap 18.
+ */
+export const VcsKind = z.enum(["git"]);
+export type VcsKind = z.infer<typeof VcsKind>;
+
+/** What a location is: a repository instance (a checkout of one of the `VcsKind`s) or a plain folder. */
+export const LocationKind = z.enum([...VcsKind.options, "folder"]);
 export type LocationKind = z.infer<typeof LocationKind>;
 
 /**
- * A location in a project, on one computer: a repository instance (`kind: "git"`) or a folder (`kind: "folder"`,
- * a directory that isn't a git repository). Sessions run in either. (Named `Repo` for history.)
+ * A location in a project, on one computer: a repository instance (`kind` is its version-control system, detected
+ * when it is added) or a folder (`kind: "folder"`, a directory that isn't a checkout). Sessions run in either.
+ * (Named `Repo` for history.)
  */
 export const Repo = z.object({
   id: z.string(),
@@ -75,38 +83,50 @@ export const Repo = z.object({
   name: z.string(),
   /** Absolute path on the host, in that host's native format (C:\src\x on Windows). */
   path: z.string(),
-  /** Its git remote, as last seen; instances with the same (normalized) remote are one repository. */
+  /** Its remote (git) or repository URL, as last seen, for display. */
   remoteUrl: z.string().nullable(),
+  /**
+   * What makes instances one repository, as last seen (git: the normalized remote). Null until the first status, or
+   * with no remote; `repositoryKey` falls back to the normalized `remoteUrl`.
+   */
+  identity: z.string().nullable(),
   /** No longer in use (e.g. a removed worktree): kept for its sessions' sake, but not listed or polled. */
   archived: z.boolean(),
-  /** A git worktree: the instance it was made from (same computer). Null for ordinary instances. */
+  /** A separate checkout made by projAI (git: a worktree): the instance it was made from (same computer). */
   worktreeOf: z.string().nullable(),
   createdAt: z.string(),
 });
 export type Repo = z.infer<typeof Repo>;
 
-/** What `git status` says about a checkout. Produced by hostd, no ids attached. */
-export const GitStatus = z.object({
+/** The state of a checkout, from its version-control system. Produced by hostd, no ids attached. */
+export const VcsStatus = z.object({
+  vcs: VcsKind,
+  /** The branch (git), or the path in the repository for systems without branches of their own; null if detached. */
   branch: z.string().nullable(),
+  /** What `ahead`/`behind` are counted against (git: the upstream branch); null when there's nothing to compare. */
   upstream: z.string().nullable(),
+  /** Local commits not on the server (always 0 where commits go straight to the server). */
   ahead: z.number().int(),
+  /** Revisions on the server not here yet, as of the last update from it. */
   behind: z.number().int(),
-  /** Count of changed, staged, or untracked entries. */
+  /** Count of changed, added or untracked entries. */
   dirty: z.number().int(),
-  /** ISO time of the last successful `git fetch` performed by hostd, if any. */
+  /** ISO time of the last successful update from the server (git: `fetch`) by hostd, if any. */
   fetchedAt: z.string().nullable(),
-  /** Set when the most recent fetch failed (offline, auth); counts may be stale. */
+  /** Set when the most recent update from the server failed (offline, auth); counts may be stale. */
   fetchError: z.string().nullable(),
-  /** The checked-out commit (full sha); null in a repository with no commits yet. */
-  head: z.string().nullable().optional(),
-  /** URL of the `origin` remote (or the first remote), which identifies the repository; null if there is none. */
-  remoteUrl: z.string().nullable().optional(),
+  /** The checked-out revision (git: the full commit sha); null before the first commit. */
+  revision: z.string().nullable(),
+  /** Where the repository lives (git: `origin`, or the first remote), for display; null if none. */
+  remoteUrl: z.string().nullable(),
+  /** What groups instances into one repository (git: the normalized remote); null if nothing identifies it. */
+  identity: z.string().nullable(),
 });
-export type GitStatus = z.infer<typeof GitStatus>;
+export type VcsStatus = z.infer<typeof VcsStatus>;
 
 export const RepoStatus = z.object({
   repoId: z.string(),
-  git: GitStatus.nullable(),
+  vcs: VcsStatus.nullable(),
   checkedAt: z.string(),
   error: z.string().nullable(),
 });
@@ -116,7 +136,8 @@ export type RepoStatus = z.infer<typeof RepoStatus>;
 export const DirEntry = z.object({
   name: z.string(),
   path: z.string(),
-  isGitRepo: z.boolean(),
+  /** The version-control checkout this folder is (its own root), or null. */
+  vcs: VcsKind.nullable(),
   hidden: z.boolean(),
 });
 export type DirEntry = z.infer<typeof DirEntry>;
@@ -126,7 +147,7 @@ export const DirListing = z.object({
   path: z.string(),
   /** Parent folder, or null at the top. */
   parent: z.string().nullable(),
-  isGitRepo: z.boolean(),
+  vcs: VcsKind.nullable(),
   home: z.string(),
   separator: z.enum(["/", "\\"]),
   entries: z.array(DirEntry),
@@ -228,8 +249,8 @@ export const Session = z.object({
   repoId: z.string(),
   /** Other locations of the project this session also works in (repository instances or folders), in order. */
   locations: z.array(z.string()),
-  /** The main location's commit when the session started: its changes are compared against this (null: the last commit). */
-  baseCommit: z.string().nullable(),
+  /** The main location's revision when the session started: its changes are compared against this (null: the latest). */
+  baseRevision: z.string().nullable(),
   agent: AgentKind,
   title: z.string(),
   status: SessionStatus,

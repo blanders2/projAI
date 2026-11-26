@@ -23,9 +23,9 @@ describe("parsePorcelainV2", () => {
       dirty: 4,
       fetchedAt: null,
       fetchError: null,
-      head: "1234abcd",
+      revision: "1234abcd",
     });
-    expect(parsePorcelainV2("# branch.oid (initial)\n# branch.head main\n").head).toBeNull();
+    expect(parsePorcelainV2("# branch.oid (initial)\n# branch.head main\n").revision).toBeNull();
   });
 
   it("handles detached HEAD, no upstream, and CRLF", () => {
@@ -37,7 +37,7 @@ describe("parsePorcelainV2", () => {
 });
 
 describe("syncState", () => {
-  const base = { branch: "main", upstream: "origin/main", ahead: 0, behind: 0, dirty: 0, fetchedAt: null, fetchError: null };
+  const base = { vcs: "git" as const, branch: "main", upstream: "origin/main", ahead: 0, behind: 0, dirty: 0, fetchedAt: null, fetchError: null, revision: null, remoteUrl: null, identity: null };
   it("classifies", () => {
     expect(syncState(null, null)).toBe("unknown");
     expect(syncState(base, "boom")).toBe("error");

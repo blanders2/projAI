@@ -80,7 +80,7 @@ describe("comparing in the diff tool", () => {
     repoId = (await client.call("repos.add", { projectId, hostId: "local", path: repo, name: null })).id;
     const s = await client.call("sessions.create", { repoId, agent: "gemini" });
     sessionId = s.id;
-    expect(s.baseCommit).toBe(start);
+    expect(s.baseRevision).toBe(start);
 
     fs.writeFileSync(path.join(repo, "a.txt"), "new\n");
     git(repo, "commit", "-q", "-am", "agent's commit");

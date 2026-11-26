@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { compareLabel, DIFF_TOOLS, diffCommand, diffPresetOf, joinLocationPath, safeName, type Repo } from "@projai/contracts";
+import { compareLabel, DIFF_TOOLS, diffCommand, diffPresetOf, isVersioned, joinLocationPath, safeName, shortRevision, VCS_INFO, type Repo, type VcsKind } from "@projai/contracts";
 import { launch } from "./actions.ts";
 import type { ArtifactService } from "./artifactService.ts";
 import type { HostManager } from "./hostManager.ts";
@@ -15,7 +15,6 @@ import type { Store } from "./store.ts";
 
 const MAX_COPY = 200 * 1024 * 1024;
 const KEEP_MS = 24 * 3600_000;
-const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "the last commit");
 
 /** Is `cmd` an executable on this computer's PATH (Windows: with its extensions)? */
 function onPath(cmd: string): boolean {
@@ -92,12 +91,12 @@ export class CompareService {
 
   // ---- a session's changes -------------------------------------------------------------
 
-  private sessionRepo(sessionId: string): Repo {
+  private sessionRepo(sessionId: string): Repo & { kind: VcsKind } {
     const session = this.store.getSession(sessionId);
     if (!session) throw new Error("No such session");
     const repo = this.store.getRepo(session.repoId);
     if (!repo) throw new Error("This session's location was removed");
-    if (repo.kind !== "git") throw new Error("This session runs in a folder, which has no git history to compare against");
+    if (!isVersioned(repo)) throw new Error("This session runs in a folder, which has no version history to compare against");
     return repo;
   }
 
@@ -105,8 +104,9 @@ export class CompareService {
     const session = this.store.getSession(sessionId);
     try {
       const repo = this.sessionRepo(sessionId);
-      const r = await (await this.hosts.peer(repo.hostId)).call("git.changes", { path: repo.path, base: session?.baseCommit ?? null }, { timeoutMs: 60_000 });
-      return { base: r.base, baseLabel: session?.baseCommit ? `since the session started (${short(r.base)})` : `since the last commit (${short(r.base)})`, files: r.files, error: null };
+      const r = await (await this.hosts.peer(repo.hostId)).call("vcs.changes", { vcs: repo.kind, path: repo.path, base: session?.baseRevision ?? null }, { timeoutMs: 60_000 });
+      const rev = r.base ? shortRevision(r.base) : "none yet";
+      return { base: r.base, baseLabel: session?.baseRevision ? `since the session started (${rev})` : `since the last ${VCS_INFO[repo.kind].revision} (${rev})`, files: r.files, error: null };
     } catch (err) {
       return { base: null, baseLabel: "", files: [], error: err instanceof Error ? err.message : String(err) };
     }
@@ -121,11 +121,15 @@ export class CompareService {
     const list = file ? [file] : ch.files.map((f) => f.path);
     if (!list.length) throw new Error(`Nothing has changed ${ch.baseLabel}`);
     const peer = await this.hosts.peer(repo.hostId);
-    const before = await peer.call("git.show", { path: repo.path, rev: ch.base ?? "HEAD", files: list }, { timeoutMs: 120_000 });
+    // No revision yet (a new repository): every file is new.
+    const before = ch.base
+      ? await peer.call("vcs.show", { vcs: repo.kind, path: repo.path, rev: ch.base, files: list }, { timeoutMs: 120_000 })
+      : { files: list.map((rel) => ({ rel, data: null })) };
+    const short = ch.base ? shortRevision(ch.base) : "start";
     const run = this.freshDir();
-    const leftLabel = compareLabel(repo.name, where.computer, file, `at ${short(ch.base)}`);
+    const leftLabel = compareLabel(repo.name, where.computer, file, `at ${short}`);
     const rightLabel = compareLabel(repo.name, where.computer, file, "now");
-    const leftDir = path.join(run, safeName(`${repo.name}@${short(ch.base)}`));
+    const leftDir = path.join(run, safeName(`${repo.name}@${short}`));
     // One file: a missing side (added or deleted) is an empty file, so the diff tool can open it.
     this.write(leftDir, before.files, !!file);
     if (file && where.local) {

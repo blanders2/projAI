@@ -1,8 +1,10 @@
 import type { Host, Repo, RepoStatus } from "./model.ts";
+import { shortRevision, VCS_INFO } from "./vcs.ts";
 
 /**
  * Repositories and their instances. A repository is not stored: it is the set of a project's repository
- * instances whose git remotes normalize to the same key. An instance with no remote is a repository of its own.
+ * instances with the same identity (git: the normalized remote; see `repositoryKey`). An instance with none is a
+ * repository of its own.
  */
 
 /**
@@ -36,8 +38,13 @@ export function normalizeRemote(url: string | null | undefined): string | null {
   return u.toLowerCase();
 }
 
+/** What groups an instance with others into one repository: its identity, else its normalized remote, else null. */
+export function repositoryKey(repo: Pick<Repo, "identity" | "remoteUrl">): string | null {
+  return repo.identity ?? normalizeRemote(repo.remoteUrl);
+}
+
 export interface RepositoryGroup {
-  /** Normalized remote, or `instance:<id>` for an instance without one. */
+  /** The repository's key (`repositoryKey`), or `instance:<id>` for an instance without one. */
   key: string;
   /** From the remote (`owner/repo` -> `repo`), else the instance's name. */
   name: string;
@@ -50,11 +57,11 @@ export interface RepositoryGroup {
 export function groupRepositories(repos: readonly Repo[]): RepositoryGroup[] {
   const groups = new Map<string, RepositoryGroup>();
   for (const r of [...repos].filter((x) => x.kind !== "folder").sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
-    const norm = normalizeRemote(r.remoteUrl);
+    const norm = repositoryKey(r);
     const key = norm ?? `instance:${r.id}`;
     let g = groups.get(key);
     if (!g) {
-      const fromRemote = norm?.split("/").filter(Boolean).pop();
+      const fromRemote = normalizeRemote(r.remoteUrl)?.split("/").filter(Boolean).pop();
       groups.set(key, (g = { key, name: fromRemote || r.name, remoteUrl: r.remoteUrl, instances: [] }));
     }
     g.instances.push(r);
@@ -69,9 +76,9 @@ export type InstanceComparison =
   | { kind: "differ"; text: string };
 
 /**
- * How a repository's instances compare with each other, from their last git status: all at the same commit,
- * at different commits of the same branch (and which are behind their upstream), or on different branches.
- * Commits on other computers can't be compared directly, so this works from heads and upstream counts.
+ * How a repository's instances compare with each other, from their last status: all at the same revision,
+ * at different revisions of the same branch (and which are behind their upstream), or on different branches.
+ * Commits on other computers can't be compared directly, so this works from revisions and upstream counts.
  */
 export function compareInstances(
   instances: readonly Repo[],
@@ -84,8 +91,8 @@ export function compareInstances(
     return !h ? r.name : h.kind === "local" ? "this computer" : h.name;
   };
   const known = instances.flatMap((r) => {
-    const git = statuses.find((s) => s.repoId === r.id)?.git;
-    return git ? [{ r, git }] : [];
+    const vcs = statuses.find((s) => s.repoId === r.id)?.vcs;
+    return vcs ? [{ r, vcs }] : [];
   });
   const missing = instances.filter((r) => !known.some((k) => k.r === r)).map(label);
   const waiting = missing.length ? ` (no status yet from ${missing.join(", ")})` : "";
@@ -95,27 +102,27 @@ export function compareInstances(
 }
 
 function compareKnown(
-  known: { r: Repo; git: NonNullable<RepoStatus["git"]> }[],
+  known: { r: Repo; vcs: NonNullable<RepoStatus["vcs"]> }[],
   label: (r: Repo) => string,
 ): Exclude<InstanceComparison, { kind: "single" } | { kind: "unknown" }> {
-  const heads = new Set(known.map((k) => k.git.head ?? ""));
+  const heads = new Set(known.map((k) => k.vcs.revision ?? ""));
   if (heads.size === 1 && !heads.has("")) {
-    const dirty = known.filter((k) => k.git.dirty > 0).map((k) => label(k.r));
+    const dirty = known.filter((k) => k.vcs.dirty > 0).map((k) => label(k.r));
     return {
       kind: "in-sync",
-      text: `All ${known.length} instances are at the same commit (${[...heads][0]!.slice(0, 7)})${dirty.length ? `; uncommitted changes on ${dirty.join(", ")}` : ""}`,
+      text: `All ${known.length} instances are at the same ${VCS_INFO[known[0]!.vcs.vcs].revision} (${shortRevision([...heads][0]!)})${dirty.length ? `; uncommitted changes on ${dirty.join(", ")}` : ""}`,
     };
   }
-  const branches = new Set(known.map((k) => k.git.branch ?? "(detached)"));
+  const branches = new Set(known.map((k) => k.vcs.branch ?? "(detached)"));
   if (branches.size > 1) {
-    return { kind: "differ", text: `On different branches: ${known.map((k) => `${k.git.branch ?? "detached"} (${label(k.r)})`).join(", ")}` };
+    return { kind: "differ", text: `On different branches: ${known.map((k) => `${k.vcs.branch ?? "detached"} (${label(k.r)})`).join(", ")}` };
   }
   const notes = known.flatMap((k) => {
-    const parts = [k.git.behind ? `${k.git.behind} behind` : "", k.git.ahead ? `${k.git.ahead} ahead` : ""].filter(Boolean);
-    return parts.length ? [`${label(k.r)} is ${parts.join(" and ")}${k.git.upstream ? ` ${k.git.upstream}` : ""}`] : [];
+    const parts = [k.vcs.behind ? `${k.vcs.behind} behind` : "", k.vcs.ahead ? `${k.vcs.ahead} ahead` : ""].filter(Boolean);
+    return parts.length ? [`${label(k.r)} is ${parts.join(" and ")}${k.vcs.upstream ? ` ${k.vcs.upstream}` : ""}`] : [];
   });
   return {
     kind: "differ",
-    text: `Different commits on ${[...branches][0]}${notes.length ? `: ${notes.join("; ")}` : " (fetch to see which is newer)"}`,
+    text: `Different ${VCS_INFO[known[0]!.vcs.vcs].revision}s on ${[...branches][0]}${notes.length ? `: ${notes.join("; ")}` : " (fetch to see which is newer)"}`,
   };
 }

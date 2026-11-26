@@ -9,7 +9,9 @@ import {
   HubSettings as HubSettingsSchema,
   LOCAL_ONLY_METHODS,
   RpcPeer,
+  isVersioned,
   parseSshCheck,
+  VCS_INFO,
   sshRemoteFor,
   type Handlers,
   type HubSettings,
@@ -137,7 +139,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     store,
     changed,
     log,
-    (repoId) => statuses.list().find((s) => s.repoId === repoId)?.git?.branch ?? null,
+    (repoId) => statuses.list().find((s) => s.repoId === repoId)?.vcs?.branch ?? null,
     opts.trackerClient,
     (sessionId) => void sessions.syncWorkItemTools(sessionId),
   );
@@ -176,14 +178,14 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
   );
   const skills = new SkillService(store, hosts, log);
   const compare = new CompareService(store, hosts, dataDir, log, artifacts);
-  /** A git location's current commit (from the poller, else asked), so a session's changes can be compared later. */
-  const headOf = async (repoId: string): Promise<string | null> => {
+  /** A checkout's current revision (from the poller, else asked), so a session's changes can be compared later. */
+  const revisionOf = async (repoId: string): Promise<string | null> => {
     const repo = store.getRepo(repoId);
-    if (!repo || repo.kind !== "git") return null;
-    const known = statuses.list().find((x) => x.repoId === repoId)?.git?.head;
+    if (!repo || !isVersioned(repo)) return null;
+    const known = statuses.list().find((x) => x.repoId === repoId)?.vcs?.revision;
     if (known) return known;
     try {
-      return (await (await hosts.peer(repo.hostId)).call("git.status", { path: repo.path, fetch: false })).head ?? null;
+      return (await (await hosts.peer(repo.hostId)).call("vcs.status", { vcs: repo.kind, path: repo.path, fetch: false })).revision;
     } catch {
       return null;
     }
@@ -424,26 +426,33 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       const peer = await hosts.peer(hostId);
       const defaultName = trimmed.split(/[\\/]/).filter(Boolean).pop() || trimmed;
       if (kind === "folder") {
-        // A folder must exist; a git checkout belongs in the project as a repository instance instead.
+        // A folder must exist; a checkout belongs in the project as a repository instance instead.
         const listing = await peer.call("fs.list", { path: trimmed }).catch((err: Error) => {
           throw new Error(`Not a usable folder: ${err.message}`);
         });
-        if (listing.isGitRepo) throw new Error("That folder is a git repository: add it as a repository instance instead.");
+        const { vcs } = await peer.call("vcs.detect", { path: listing.path });
+        if (vcs) throw new Error(`That folder is in a ${VCS_INFO[vcs].name} repository: add it as a repository instance instead.`);
         const folder = store.addRepo({ projectId, hostId, path: listing.path, name: name?.trim() || defaultName, kind: "folder" });
         changed();
         void artifacts.scan(folder.id);
         return folder;
       }
-      // Check it is really a git repo before saving it.
-      const git = await peer.call("git.status", { path: trimmed, fetch: false }).catch((err: Error) => {
-        throw new Error(`Not a usable git repository: ${err.message}`);
+      // Which version control it is under, and its status, before saving it.
+      const { vcs } = await peer.call("vcs.detect", { path: trimmed }).catch((err: Error) => {
+        throw new Error(`Not a usable folder: ${err.message}`);
+      });
+      if (!vcs) throw new Error(`Not a repository checkout (${Object.values(VCS_INFO).map((v) => v.name).join(", ")}): add it as a folder instead.`);
+      const status = await peer.call("vcs.status", { vcs, path: trimmed, fetch: false }).catch((err: Error) => {
+        throw new Error(`Not a usable ${VCS_INFO[vcs].name} checkout: ${err.message}`);
       });
       const repo = store.addRepo({
         projectId,
         hostId,
+        kind: vcs,
         path: trimmed,
-        name: name?.trim() || trimmed.split(/[\\/]/).filter(Boolean).pop() || trimmed,
-        remoteUrl: git.remoteUrl ?? null,
+        name: name?.trim() || defaultName,
+        remoteUrl: status.remoteUrl,
+        identity: status.identity,
       });
       changed();
       void statuses.refresh(repo.id, true);
@@ -472,11 +481,11 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       return r;
     },
     "sessions.create": async ({ repoId, agent, locations }) => {
-      // Before the agent starts: the commit its changes are compared against.
-      const base = await headOf(repoId);
+      // Before the agent starts: the revision its changes are compared against.
+      const base = await revisionOf(repoId);
       const s = await sessions.create(repoId, agent, locations ?? []);
       if (base) {
-        store.updateSession(s.id, { baseCommit: base });
+        store.updateSession(s.id, { baseRevision: base });
         changed();
       }
       return store.getSession(s.id) ?? s;

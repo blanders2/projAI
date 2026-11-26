@@ -1,4 +1,4 @@
-import { validBranchName, workItemBranch, type Repo, type SessionLog, type Snapshot, type WorkItem } from "@projai/contracts";
+import { validBranchName, workItemBranch, type Repo, type SessionLog, type Snapshot, type WorkItem, isVersioned } from "@projai/contracts";
 import { Download, FolderGit2, Loader2, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, useHub } from "./hub.ts";
@@ -52,7 +52,7 @@ export async function finishItem(itemKey: string, title: string) {
 /** Make worktrees of the project's instances on one computer, on the work item's branch. */
 export function CreateWorktreesDialog({ item, onClose }: { item: WorkItem; onClose: () => void }) {
   const snapshot = useHub((s) => s.snapshot);
-  const sources = useMemo(() => (snapshot?.repos ?? []).filter((r) => r.projectId === item.projectId && r.kind === "git" && !r.archived && !r.worktreeOf), [snapshot?.repos, item.projectId]);
+  const sources = useMemo(() => (snapshot?.repos ?? []).filter((r) => r.projectId === item.projectId && isVersioned(r) && !r.archived && !r.worktreeOf), [snapshot?.repos, item.projectId]);
   const hostIds = [...new Set(sources.map((r) => r.hostId))];
   const [hostId, setHostId] = useState(hostIds[0] ?? "");
   const [picked, setPicked] = useState<string[]>([]);
@@ -96,7 +96,7 @@ export function CreateWorktreesDialog({ item, onClose }: { item: WorkItem; onClo
       }}
     >
       {sources.length === 0 ? (
-        <p className="text-[12.5px] text-muted">This project has no git repository instance to make a worktree from.</p>
+        <p className="text-[12.5px] text-muted">This project has no repository instance to make a worktree from.</p>
       ) : (
         <>
           <Field label="Computer">

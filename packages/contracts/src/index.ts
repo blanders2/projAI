@@ -16,3 +16,4 @@ export * from "./locations.ts";
 export * from "./worktrees.ts";
 export * from "./skills.ts";
 export * from "./compare.ts";
+export * from "./vcs.ts";

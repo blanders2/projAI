@@ -731,7 +731,7 @@ export function LinkChips({ links, snapshot, show, max }: { links: WorkItemLink[
         const session = l.sessionId ? snapshot.sessions.find((s) => s.id === l.sessionId) : undefined;
         const repo = l.repoId ? snapshot.repos.find((r) => r.id === l.repoId) : undefined;
         const host = repo ? snapshot.hosts.find((h) => h.id === repo.hostId) : undefined;
-        const current = repo ? snapshot.repoStatuses.find((s) => s.repoId === repo.id)?.git?.branch : null;
+        const current = repo ? snapshot.repoStatuses.find((s) => s.repoId === repo.id)?.vcs?.branch : null;
         const label =
           show === "items"
             ? `${l.itemRef === "local" ? "" : `${l.itemRef} `}${l.itemTitle}`

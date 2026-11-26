@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fuzzyFiles, type ArtifactCommand } from "@projai/contracts";
 import { exportForAgent } from "./artifacts.ts";
+import { vcsFiles } from "./vcs/index.ts";
 
 /**
  * @-mentions on the repo's machine: listing files to pick from, and reading the
@@ -23,7 +23,8 @@ const cache = new Map<string, { at: number; files: Promise<string[]> }>();
 export function listFiles(root: string): Promise<string[]> {
   const hit = cache.get(root);
   if (hit && Date.now() - hit.at < LIST_TTL_MS) return hit.files;
-  const files = gitFiles(root)
+  const files = vcsFiles(root)
+    .then((f) => f.slice(0, MAX_LISTED))
     .catch(() => walk(root))
     .then(withFolders);
   cache.set(root, { at: Date.now(), files });
@@ -40,18 +41,7 @@ export async function searchFiles(root: string, query: string, limit: number): P
   return fuzzyFiles(query, await listFiles(root), limit);
 }
 
-function gitFiles(root: string): Promise<string[]> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      "git",
-      ["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-      { maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 20_000 },
-      (err, stdout) => (err ? reject(err) : resolve(stdout.split("\0").filter(Boolean).slice(0, MAX_LISTED))),
-    );
-  });
-}
-
-/** Not a git repo: walk the folder, skipping hidden and build folders. */
+/** Not a checkout: walk the folder, skipping hidden and build folders. */
 async function walk(root: string): Promise<string[]> {
   const out: string[] = [];
   const queue = [""];
