@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { LocationChecklist } from "./locations.tsx";
 import { InstallAgentButton } from "../agentInstall.tsx";
 import { call, useHub } from "../hub.ts";
+import { createWorktrees } from "../createWorktrees.ts";
 import { hostLabel, timeAgo } from "../repo.tsx";
 import { attempt, cx, Field, FormDialog, Input, toast } from "../ui.tsx";
 import { AgentBadge } from "./meta.tsx";
@@ -130,8 +131,9 @@ export function NewSessionDialog({
         let where = repo.id;
         if (inWorktree && isVersioned(repo)) {
           if (!validBranchName(wtBranch.trim())) throw new Error(`"${wtBranch}" isn't a valid branch name.`);
-          const wt = await call("worktrees.create", { sourceRepoIds: [repo.id], branch: wtBranch.trim(), item: fromItem ?? null });
-          where = wt.repos[0]!.id;
+          const wt = await createWorktrees([repo.id], wtBranch.trim(), fromItem ?? null);
+          if (!wt.repos[0]) throw new Error(wt.failed[0]?.error ?? "No worktree was made");
+          where = wt.repos[0].id;
         }
         const s = await call("sessions.create", { repoId: where, agent, ...(extraOk.length ? { locations: extraOk } : {}) });
         if (fromItem) {

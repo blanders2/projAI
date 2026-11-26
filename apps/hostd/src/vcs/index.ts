@@ -2,10 +2,11 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import type { VcsKind } from "@projai/contracts";
 import { gitVcs } from "./git.ts";
+import { svnVcs } from "./svn.ts";
 import type { Vcs } from "./types.ts";
 
 /** The version-control systems hostd knows, in the order they're tried (roadmap 16). */
-export const VCSES: readonly Vcs[] = [gitVcs];
+export const VCSES: readonly Vcs[] = [gitVcs, svnVcs];
 
 export function vcsFor(kind: VcsKind): Vcs {
   const v = VCSES.find((x) => x.kind === kind);

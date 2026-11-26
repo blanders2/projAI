@@ -122,7 +122,7 @@ describe("hub end to end", () => {
   it("rejects paths that are not git repos, and duplicates", async () => {
     const project = await client.call("projects.create", { name: "Bad" });
     await expect(client.call("repos.add", { projectId: project.id, hostId: "local", path: tmp, name: null })).rejects.toThrow(
-      /Not a repository checkout \(Git\): add it as a folder instead/,
+      /Not a repository checkout \(Git, SVN\): add it as a folder instead/,
     );
     // And the other way round: a folder inside a checkout isn't a plain folder.
     fs.mkdirSync(path.join(tmp, "work", "docs"), { recursive: true });

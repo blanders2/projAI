@@ -19,6 +19,7 @@ export interface VcsInfo {
 
 export const VCS_INFO: Record<VcsKind, VcsInfo> = {
   git: { name: "Git", revision: "commit", checkout: "worktree", localCommits: true },
+  svn: { name: "SVN", revision: "revision", checkout: "checkout", localCommits: false },
 };
 
 /** Whether a location is a checkout of a version-control system (not a plain folder). */

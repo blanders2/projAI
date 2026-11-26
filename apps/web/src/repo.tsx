@@ -1,4 +1,4 @@
-import { syncState, type Host, type HostState, type Repo, type RepoStatus, type SyncState, isVersioned } from "@projai/contracts";
+import { syncState, type Host, type HostState, type Repo, type RepoStatus, type SyncState, isVersioned, VCS_INFO } from "@projai/contracts";
 import { ArrowDown, ArrowUp, Code2, RefreshCw, SquareTerminal } from "lucide-react";
 import { call, useHub } from "./hub.ts";
 import { attempt, cx, IconButton } from "./ui.tsx";
@@ -47,13 +47,13 @@ export function SyncCounts({ status }: { status: RepoStatus | undefined }) {
   return (
     <span className="flex items-center gap-1.5 font-mono text-[11px] text-muted">
       {g.ahead > 0 && (
-        <span className="flex items-center text-accent" title={`${g.ahead} commit(s) to push`}>
+        <span className="flex items-center text-accent" title={`${g.ahead} ${VCS_INFO[g.vcs].revision}(s) to push`}>
           <ArrowUp className="size-3" />
           {g.ahead}
         </span>
       )}
       {g.behind > 0 && (
-        <span className="flex items-center text-warn" title={`${g.behind} commit(s) to pull`}>
+        <span className="flex items-center text-warn" title={`${g.behind} ${VCS_INFO[g.vcs].revision}(s) to ${g.vcs === "svn" ? "update" : "pull"}`}>
           <ArrowDown className="size-3" />
           {g.behind}
         </span>

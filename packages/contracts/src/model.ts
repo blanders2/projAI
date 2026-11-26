@@ -61,9 +61,9 @@ export type ProjectGroup = z.infer<typeof ProjectGroup>;
 
 /**
  * The version-control systems projAI works with (roadmap 16): each is implemented once in hostd (`vcs/<kind>.ts`)
- * behind one interface, so the hub and UI don't depend on which one a location uses. SVN comes in roadmap 18.
+ * behind one interface, so the hub and UI don't depend on which one a location uses. Subversion since roadmap 18.
  */
-export const VcsKind = z.enum(["git"]);
+export const VcsKind = z.enum(["git", "svn"]);
 export type VcsKind = z.infer<typeof VcsKind>;
 
 /** What a location is: a repository instance (a checkout of one of the `VcsKind`s) or a plain folder. */

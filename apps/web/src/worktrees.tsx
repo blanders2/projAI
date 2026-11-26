@@ -1,13 +1,14 @@
 import { validBranchName, workItemBranch, type Repo, type SessionLog, type Snapshot, type WorkItem, isVersioned } from "@projai/contracts";
 import { Download, FolderGit2, Loader2, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createWorktrees } from "./createWorktrees.ts";
 import { call, useHub } from "./hub.ts";
 import { hostLabel, timeAgo } from "./repo.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { attempt, Field, FormDialog, IconButton, Input, toast } from "./ui.tsx";
 
 /**
- * Worktrees (roadmap 17): git worktrees of a project's instances, for a work item or a session, and the logs kept of
+ * Worktrees (roadmap 17): separate checkouts of a project's instances (git worktrees, SVN checkouts), for a work item or a session, and the logs kept of
  * work items' sessions (on this computer, compressed, within the limits in Settings → Logs).
  */
 
@@ -81,15 +82,15 @@ export function CreateWorktreesDialog({ item, onClose }: { item: WorkItem; onClo
       description={
         <>
           For {item.ref === "local" ? "" : `${item.ref} `}
-          {item.title}: a git worktree of each instance you pick, on the item's branch, made on its computer from the
-          checkout already there (no download). Then start a session in them.
+          {item.title}: a worktree of each instance you pick, on the item's branch, made on its computer (git: from the
+          checkout already there, no download; SVN: a checkout of the branch). Then start a session in them.
         </>
       }
       submitLabel="Create worktrees"
       onSubmit={async () => {
         if (!picked.length) throw new Error("Pick at least one instance.");
         if (!validBranchName(branch.trim())) throw new Error(`"${branch}" isn't a valid branch name.`);
-        const r = await call("worktrees.create", { sourceRepoIds: picked, branch: branch.trim(), item });
+        const r = await createWorktrees(picked, branch.trim(), item);
         for (const f of r.failed) toast(`${snapshot?.repos.find((x) => x.id === f.repoId)?.name ?? "An instance"}: ${f.error}`, "error");
         goingOn.current = true;
         setMade(r.repos);
@@ -108,7 +109,7 @@ export function CreateWorktreesDialog({ item, onClose }: { item: WorkItem; onClo
               ))}
             </select>
           </Field>
-          <Field label="Branch" hint="Checked out if it already exists (locally or on the remote), otherwise created from the instance's current commit.">
+          <Field label="Branch" hint="Checked out if it already exists (locally or on the remote), otherwise created from the instance's current commit. SVN: under branches/ on the server, after asking you.">
             <Input value={branch} onChange={(e) => setBranch(e.target.value)} className="font-mono" />
           </Field>
           <div className="flex flex-col gap-1.5">

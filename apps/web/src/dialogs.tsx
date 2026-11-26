@@ -105,12 +105,12 @@ export function AddRepoDialog({
       title={folder ? "Add folder" : "Add repository instance"}
       description={
         folder
-          ? "A folder on any of your computers that isn't a git repository (documents, data, configs). You can open it and run sessions in it."
-          : "Pick a git checkout on any of your computers (clone it there first if needed). Another checkout of a repository already in this project, with the same git remote, joins it as one more instance."
+          ? "A folder on any of your computers that isn't a git or SVN checkout (documents, data, configs). You can open it and run sessions in it."
+          : "Pick a git or SVN checkout on any of your computers (clone or check it out there first). Another checkout of a repository already in this project (git: the same remote; SVN: the same repository) joins it as one more instance."
       }
       submitLabel={folder ? "Add folder" : "Add instance"}
       onSubmit={async () => {
-        if (!path) throw new Error(folder ? "Open the folder to add first." : "Select a git repository first (the green folders).");
+        if (!path) throw new Error(folder ? "Open the folder to add first." : "Select a checkout first (the green folders).");
         await call("repos.add", { projectId, hostId, path, name: name || null, kind });
       }}
     >

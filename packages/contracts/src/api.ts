@@ -148,9 +148,17 @@ export const HubMethods = {
    * the local branch if there is one, else the remote's, else a new one. With `item`, the worktrees are associated
    * with that work item. Each becomes an instance (`worktreeOf` its source). Failures are reported per instance.
    */
+  /**
+   * Worktrees (separate checkouts) of instances on `branch`. An SVN branch that doesn't exist yet is made on the server
+   * only with `serverBranch` (it's a commit everyone sees); without it that instance fails with `needsServerBranch`,
+   * the URL it would make, so you can be asked first.
+   */
   "worktrees.create": {
-    params: z.object({ sourceRepoIds: z.array(z.string()).min(1), branch: z.string().min(1), item: WorkItem.nullable() }),
-    result: z.object({ repos: z.array(Repo), failed: z.array(z.object({ repoId: z.string(), error: z.string() })) }),
+    params: z.object({ sourceRepoIds: z.array(z.string()).min(1), branch: z.string().min(1), item: WorkItem.nullable(), serverBranch: z.boolean().optional() }),
+    result: z.object({
+      repos: z.array(Repo),
+      failed: z.array(z.object({ repoId: z.string(), error: z.string(), needsServerBranch: z.string().nullable() })),
+    }),
   },
   /**
    * Removes a worktree (git worktree remove) and its instance. Without `force` it refuses, returning what would be lost,
@@ -531,10 +539,11 @@ export const HostdMethods = {
   },
   /**
    * A separate checkout of the checkout at `path`, with `branch` in `dir` (git: a worktree of the local branch, else
-   * the remote's, else a new one from the current commit).
+   * the remote's, else a new one from the current commit; SVN: a checkout of the branch's URL, a missing branch made
+   * on the server only with `serverBranch`, else it fails with "NEEDS_SERVER_BRANCH <url>: …").
    */
   "vcs.checkoutAdd": {
-    params: z.object({ vcs: VcsKind, path: z.string(), dir: z.string(), branch: z.string() }),
+    params: z.object({ vcs: VcsKind, path: z.string(), dir: z.string(), branch: z.string(), serverBranch: z.boolean().optional() }),
     result: z.object({ dir: z.string(), newBranch: z.boolean() }),
   },
   /** What removing a separate checkout would lose: uncommitted changes, and commits that are on no remote. */

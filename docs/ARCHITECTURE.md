@@ -600,28 +600,37 @@ Version control beyond git:
     after stage 14; see [Worktrees and session logs](#worktrees-and-session-logs). For SVN (stage 18) a "worktree"
     will simply be another checkout, behind stage 16's layer.
 
-18. **SVN.** Subversion locations work like git ones, through stage 16's layer (a `vcs/svn.ts` implementing `Vcs`, using the `svn`
-    command on each computer with `--xml` output, so hostd needs no new libraries; `--non-interactive`, like git
-    without prompts):
-    - *Status*: `svn info --xml` and `svn status --xml`; the "branch" is the path in the repository (`trunk`,
-      `branches/foo`), the revision is the working copy's; "behind" comes from `svn status -u` (asks the server,
-      the equivalent of fetch, on the same interval). There is no "ahead": SVN has no local commits.
-    - *Repositories*: instances are grouped by the repository's UUID (`svn info`), the same repository under any URL.
-    - *Session changes and Compare*: the revision at the session's start is recorded; changes come from
-      `svn diff --summarize -r N` and `svn status`, a file at that revision from `svn cat -r N`.
-    - *Separate checkouts* (stage 17's worktrees): `svn checkout` of the branch's URL. Making a new branch (`svn copy`) is a commit on the server,
-      so it is always confirmed first.
-    - *Agents*: they work in SVN checkouts as they are and run `svn` like any command; Claude's rewind uses its own
-      file checkpoints. An agent's `svn commit` goes straight to the server for everyone, so commits always ask
-      you first.
-    - *Signing in*: `svn+ssh://` uses the computer's SSH keys (as git does); `https://` uses SVN's cached
-      credentials (`~/.subversion/auth`), set up once on each computer.
-    - *Computers*: `svn` on PATH on each one (Linux/macOS packages; on Windows the command-line tools from
-      TortoiseSVN's installer, or SlikSVN). The agent installer (Settings → Agents) could offer it like the agents.
-    - `git svn` (git on top of an SVN repository) could be a stopgap, but it is slow on large repositories and
-      awkward with SVN branches.
-    Open questions: the repository layout (`trunk/branches/tags` or not), whether servers are `svn+ssh://` or
-    `https://`, and whether externals (`svn:externals`) need showing.
+18. **SVN (done).** Subversion checkouts are repository instances like git ones, through stage 16's layer:
+    `apps/hostd/src/vcs/svn.ts` implements `Vcs` with the `svn` command on each computer (`--xml` output, read by the
+    pure parsers in contracts `svn.ts`, so hostd needs no library), always `--non-interactive`.
+    - *Adding:* a checkout is detected (`svn info`) and joins the project with `kind: "svn"`. Its identity is the
+      repository's UUID (`svn:<uuid>`), so checkouts of the same repository group together whatever URL they use;
+      the remote shown is the repository's root URL, and its name comes from that.
+    - *Status:* the "branch" is the checkout's path in the repository (`trunk`, `branches/foo`, any layout). The
+      revision is the highest in the working copy (`svnversion`, since folders lag behind their files after a commit;
+      `svn info` if it's missing). Uncommitted changes come from `svn status` (externals ignored). There's no "ahead"
+      (no local commits); "behind" comes from asking the server on the fetch interval (`svn info` of the URL, then
+      `svn log` of the revisions we don't have) and is forgotten once you update.
+    - *Session changes and Compare:* the session's start revision (`Session.baseRevision`), `svn diff --summarize -r N`
+      (committed since, plus local changes) and `svn status` for new files and folders; a file at a revision from
+      `svn cat -r N`.
+    - *Worktrees* are other checkouts (`svn checkout` of the branch's URL), next to the instance like git's. A branch
+      that already exists is checked out (the name as a path, `branches/foo`, or under `branches/`, with "/" in the
+      name made "-": `fix/123-crash` → `branches/fix-123-crash`). A missing one would be a commit on the server
+      (`svn copy` of the checkout's URL at its revision), seen by everyone, so projAI asks first: hostd refuses without
+      `serverBranch`, `worktrees.create` reports `needsServerBranch` with the URL, and the UI confirms and tries again.
+      Removing one deletes the checkout's folder (only a checkout's top folder, and with uncommitted changes only once
+      you agree); the branch stays on the server.
+    - *Agents* work in SVN checkouts as they are and run `svn` like any command (an agent's `svn commit` goes to the
+      server, so it goes through the agent's permission prompts as usual); Claude's rewind uses its own checkpoints.
+    - *Signing in* is svn's own: `svn+ssh://` uses the computer's SSH keys (as git does), `https://` the credentials
+      svn has cached (`~/.subversion/auth`), set up once on each computer by running `svn` there. projAI stores none.
+    - *Computers* need `svn` on PATH (Linux/macOS packages; on Windows the command-line tools from TortoiseSVN's
+      installer, or SlikSVN). Without it, SVN checkouts there aren't recognized and calls say svn isn't installed.
+    Tested against real repositories made with `svnadmin create` over `file://` (`apps/hostd/test/vcs.test.ts`,
+    `apps/hub/test/svn.e2e.test.ts`; both skip where svn isn't installed) and the parsers in `svn.test.ts`.
+    Not yet: showing externals (`svn:externals`), updating or committing from projAI (agents or your own tools do
+    that), and installing svn from Settings → Agents.
 
 ## Worktrees and session logs
 

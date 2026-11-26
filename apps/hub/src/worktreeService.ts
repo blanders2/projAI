@@ -34,12 +34,12 @@ export class WorktreeService {
     private deps: WorktreeDeps,
   ) {}
 
-  async create(sourceRepoIds: string[], branchInput: string, item: WorkItem | null) {
+  async create(sourceRepoIds: string[], branchInput: string, item: WorkItem | null, serverBranch = false) {
     const branch = branchInput.trim();
     if (!validBranchName(branch)) throw new Error(`"${branch}" isn't a valid branch name`);
     const root = this.store.getHubSettings().worktreeRoot;
     const repos: Repo[] = [];
-    const failed: { repoId: string; error: string }[] = [];
+    const failed: { repoId: string; error: string; needsServerBranch: string | null }[] = [];
     for (const id of [...new Set(sourceRepoIds)]) {
       try {
         const src = this.store.getRepo(id);
@@ -50,7 +50,7 @@ export class WorktreeService {
         const parent = src.worktreeOf ? this.store.getRepo(src.worktreeOf) : undefined;
         const base = parent && isVersioned(parent) ? parent : src;
         const dir = worktreePath(base.path, base.name, branch, root, project?.name ?? "project");
-        const r = await (await this.hosts.peer(base.hostId)).call("vcs.checkoutAdd", { vcs: base.kind, path: base.path, dir, branch }, { timeoutMs: 180_000 });
+        const r = await (await this.hosts.peer(base.hostId)).call("vcs.checkoutAdd", { vcs: base.kind, path: base.path, dir, branch, serverBranch }, { timeoutMs: 30 * 60_000 });
         const repo = this.store.addRepo({
           projectId: base.projectId,
           hostId: base.hostId,
@@ -65,10 +65,14 @@ export class WorktreeService {
         repos.push(repo);
         this.log(`[worktrees] ${r.dir} on ${branch}${r.newBranch ? " (new branch)" : ""}`);
       } catch (err) {
-        failed.push({ repoId: id, error: err instanceof Error ? err.message : String(err) });
+        const message = err instanceof Error ? err.message : String(err);
+        // SVN: the branch would be a new commit on the server; the caller asks you, then tries again with serverBranch.
+        const needs = /NEEDS_SERVER_BRANCH (\S+): /.exec(message);
+        failed.push({ repoId: id, error: needs ? `The branch doesn't exist on the SVN server yet (${needs[1]})` : message, needsServerBranch: needs ? needs[1]! : null });
       }
     }
-    if (!repos.length) throw new Error(failed.map((f) => f.error).join("; ") || "No worktree was made");
+    if (!repos.length && !failed.some((f) => f.needsServerBranch)) throw new Error(failed.map((f) => f.error).join("; ") || "No worktree was made");
+    if (!repos.length) return { repos, failed };
     this.changed();
     this.deps.reposAdded(repos.map((r) => r.id));
     return { repos, failed };

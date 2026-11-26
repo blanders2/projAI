@@ -55,7 +55,10 @@ Version-control layer (roadmap 16): hostd talks to checkouts only through the `V
 git in `vcs/git.ts`; hostd methods `vcs.*` carry the `VcsKind`); `Repo.kind` is a `VcsKind` or `"folder"`, statuses are
 `VcsStatus` (`revision`, `identity`), and the hub and UI use `isVersioned`, `repositoryKey` and `VCS_INFO` (contracts
 `vcs.ts`) instead of checking for git. New systems are a `vcs/<kind>.ts` plus a `VcsKind`.
-Planned, not built (don't build unless asked): SVN support (roadmap 18). Decided: projAI
+SVN (roadmap 18): `vcs/svn.ts` (the `svn` command, `--non-interactive`, `--xml` read by contracts `svn.ts`); identity
+`svn:<uuid>`, branch = path in the repository, no "ahead"; a missing branch for a worktree is a server commit, made
+only with `serverBranch` after the UI asks (`needsServerBranch` from `worktrees.create`, `createWorktrees.ts`).
+Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
 instances and sessions can (optionally) be associated with their work items.
 
@@ -182,6 +185,7 @@ Don't build plugins unless asked.**
 ## Working in the cloud container
 
 - There is no `ssh` client here, so SSH hosts can only be tested with unit tests. Say so when reporting.
+- SVN tests need `svn`/`svnadmin` (`apt-get install -y subversion`); without them they're skipped, not failed.
 - Real agent CLIs can be installed in a scratch folder (`npm i @google/gemini-cli opencode-ai
   @anthropic-ai/claude-code`). Gemini/OpenCode have no credentials here, so they stop at the first model call.
   **Claude is different:** this container's environment and network give child processes working Claude access, so

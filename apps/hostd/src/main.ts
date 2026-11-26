@@ -14,7 +14,7 @@ import { readFiles } from "./compare.ts";
 import { sshCheck } from "./sshCheck.ts";
 import { detectVcs, vcsFor } from "./vcs/index.ts";
 
-export const HOSTD_VERSION = "0.16.0";
+export const HOSTD_VERSION = "0.18.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -47,7 +47,7 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
     "fs.readFiles": ({ root, files, maxBytes }) => readFiles(root, files, maxBytes),
     "skills.scan": ({ dir }) => scanSkills(dir),
     "skills.read": ({ dir }) => readSkills(dir),
-    "vcs.checkoutAdd": ({ vcs, path, dir, branch }) => vcsFor(vcs).checkoutAdd(path, dir, branch),
+    "vcs.checkoutAdd": ({ vcs, path, dir, branch, serverBranch }) => vcsFor(vcs).checkoutAdd(path, dir, branch, { serverBranch }),
     "vcs.checkoutState": ({ vcs, dir }) => vcsFor(vcs).checkoutState(dir),
     "vcs.checkoutRemove": async ({ vcs, path, dir, force }) => {
       await vcsFor(vcs).checkoutRemove(path, dir, force);
