@@ -96,7 +96,7 @@ Decided:
 | `packages/contracts` | Zod schemas for the data model, the RPC method tables (hub↔UI, hub↔hostd), a dependency-free RPC peer, and pure git/VS Code/shell helpers. Consumed as TypeScript source by everything else. |
 | `apps/hostd` | Per-machine daemon. Newline-delimited JSON-RPC on stdin/stdout, logs on stderr, exits when stdin closes. Bundled with esbuild into one `hostd.cjs` (Node 20+) so the hub can copy it anywhere. |
 | `apps/hub` | The brain. Owns the SQLite store, keeps one hostd connection per host (reconnects with backoff), polls repo status, runs open-in actions, serves the built UI and the WebSocket API. |
-| `apps/web` | The UI. Subscribes to the hub's snapshot and renders the T3-style sidebar (projects → repos → sessions) and views. |
+| `apps/web` | The UI. Subscribes to the hub's snapshot and renders the sidebar (active sessions of every project, then projects → repos) and views. |
 | `apps/desktop` | Electron shell. Runs the hub in-process on a random loopback port and loads the UI from it. Frameless, T3-style: no menu row, native window buttons drawn over the app's top bar. |
 | `packages/plugin-api` | Types for UI plugins: slots, contributions, the host API given to plugin components. |
 | `plugins/` | UI plugins, one folder each, enabled via `plugins/index.ts` (none yet). See `plugins/README.md`. |
@@ -677,12 +677,21 @@ ways, chosen in the New session dialog with the default in Settings → General 
 - **Start working**: the earlier behaviour ("Please work on this …"), with the "in progress" move offered.
 - **Don't send anything**: the session waits for your first message.
 
+## The sidebar: active sessions, then projects
+
+The sidebar has two sections, each folding up (`HubSettings.sidebar.collapsed`, so every device shows the same):
+
+- **Sessions**: every project's sessions that aren't completed, for quick access, ordered by `groupSessions` (pinned
+  first, then newest first), each with its project's name and status. Folded up, it shows an amber dot when an agent
+  is waiting for you. Completed sessions are on their project's page.
+- **Projects**: the project tree below (groups, projects, their instances and folders). A project is where you find
+  work items and associate them with sessions and instances; its page lists all its sessions, completed ones too.
+
 ## Project groups in the sidebar
 
 Projects can be put in named groups (the sidebar's + → New group, or a project's ⋯ → Move to group), shown first,
 then the projects without a group. Groups and projects fold up with their chevrons; the state is stored on the hub
-(`ProjectGroup.collapsed`, `Project.collapsed`), so the desktop and a paired phone show the same sidebar. A folded
-group or project with a session waiting for you (an approval or a question) shows an amber dot. Deleting a group
+(`ProjectGroup.collapsed`, `Project.collapsed`), so the desktop and a paired phone show the same sidebar. Deleting a group
 keeps its projects. Projects also move by dragging their row onto a group (its header works when it's folded up) or onto
 the "Drop here for no group" strip that appears while dragging (HTML drag and drop, so not on phones, where the ⋯ menu
 does the same).

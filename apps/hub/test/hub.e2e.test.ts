@@ -166,6 +166,7 @@ describe("hub end to end", () => {
       logs: { maxMB: 200, keepDays: 0 },
       skillDirs: [],
       sessionPanel: { open: true, collapsed: [] },
+      sidebar: { collapsed: [] },
       diffTool: null,
       notify: { approvals: true, turnEnd: false, failures: true },
     });

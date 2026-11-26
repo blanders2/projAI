@@ -399,6 +399,8 @@ export const HubSettings = z.object({
   diffTool: z.array(z.string().min(1)).min(1).nullable(),
   /** The session window's Details panel (left): shown or not on wide screens, and which sections are folded up. */
   sessionPanel: z.object({ open: z.boolean(), collapsed: z.array(z.string()) }),
+  /** The sidebar's sections ("sessions": active sessions of every project, "projects") that are folded up. */
+  sidebar: z.object({ collapsed: z.array(z.enum(["sessions", "projects"])) }),
   /** Skill directories given to every agent in every project (Settings → Skills). */
   skillDirs: z.array(SkillDir),
   notify: z.object({
@@ -420,6 +422,7 @@ export const DEFAULT_SETTINGS: HubSettings = {
   logs: { maxMB: 200, keepDays: 0 },
   skillDirs: [],
   sessionPanel: { open: true, collapsed: [] },
+  sidebar: { collapsed: [] },
   diffTool: null,
   notify: { approvals: true, turnEnd: false, failures: true },
 };

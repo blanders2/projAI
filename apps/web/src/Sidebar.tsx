@@ -2,7 +2,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { Menu } from "@base-ui/react/menu";
 import { Check, ChevronRight, Folder, FolderGit2, FolderPlus, Layers, MoreHorizontal, Pencil, Pin, Plus, Server, Settings, Trash2, X } from "lucide-react";
 import { createContext, useContext, useState } from "react";
-import { groupSessions, type Project, type ProjectGroup, type Session, type Snapshot, isVersioned } from "@projai/contracts";
+import { groupSessions, isVersioned, type HubSettings, type Project, type ProjectGroup, type Session, type Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
 import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
@@ -66,7 +66,12 @@ export function Sidebar() {
             Create your first project
           </button>
         )}
-        {snapshot && <ProjectTree snapshot={snapshot} />}
+        {snapshot && snapshot.projects.length > 0 && (
+          <>
+            <ActiveSessions snapshot={snapshot} />
+            <ProjectsSection snapshot={snapshot} />
+          </>
+        )}
       </nav>
 
       <SidebarPluginSections scope={{ project: snapshot?.projects.find((p) => p.id === params.projectId) ?? null, repo: null, session: null }} />
@@ -120,9 +125,70 @@ function newGroup(then?: (groupId: string) => Promise<unknown>) {
   });
 }
 
-/** Whether any of these projects has a session waiting for you (an approval or a question). */
-const needsYou = (snapshot: Snapshot, projectIds: string[]) =>
-  snapshot.sessions.some((s) => projectIds.includes(s.projectId) && s.status === "awaiting-approval");
+// ---- the sidebar's two sections: active sessions of every project, then the projects ------------------
+
+type SidebarSection = HubSettings["sidebar"]["collapsed"][number];
+const NO_FOLDS: SidebarSection[] = [];
+
+/** Whether a sidebar section is unfolded, and a toggle; kept on the hub like the other folds. */
+function useSectionFold(id: SidebarSection) {
+  const folded = useHub((s) => s.snapshot?.settings.sidebar.collapsed ?? NO_FOLDS);
+  const open = !folded.includes(id);
+  const toggle = () => void attempt(() => call("settings.update", { sidebar: { collapsed: open ? [...folded, id] : folded.filter((x) => x !== id) } }));
+  return [open, toggle] as const;
+}
+
+function SectionHeader({ label, count, open, onToggle, waiting }: { label: string; count: number; open: boolean; onToggle: () => void; waiting?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      title={open ? "Fold up" : "Unfold"}
+      className="flex h-7 w-full items-center gap-1 rounded-md px-1 text-left hover:bg-raised"
+    >
+      <ChevronRight className={cx("size-3.5 shrink-0 text-faint transition-transform", open && "rotate-90")} />
+      <span className="text-[11px] font-semibold tracking-wider text-faint uppercase">{label}</span>
+      <span className="text-[11px] text-faint">{count}</span>
+      {waiting && <span title="An agent is waiting for you" className="ml-1 size-1.5 shrink-0 rounded-full bg-warn" />}
+    </button>
+  );
+}
+
+/**
+ * Every project's sessions that aren't completed, for quick access: pinned first, then newest first. Completed ones
+ * are on their project's page.
+ */
+function ActiveSessions({ snapshot }: { snapshot: Snapshot }) {
+  const [open, toggle] = useSectionFold("sessions");
+  const { pinned, open: rest } = groupSessions(snapshot.sessions);
+  const list = [...pinned, ...rest];
+  const waiting = list.some((s) => s.status === "awaiting-approval");
+  return (
+    <section aria-label="Active sessions" className="mt-1.5">
+      <SectionHeader label="Sessions" count={list.length} open={open} onToggle={toggle} waiting={!open && waiting} />
+      {open && list.length === 0 && <p className="px-2.5 py-1 text-[12px] text-faint">No active sessions. Start one from a project (+).</p>}
+      {open &&
+        list.map((s) => (
+          <SessionRow
+            key={s.id}
+            session={s}
+            project={snapshot.projects.find((p) => p.id === s.projectId)?.name ?? ""}
+            repoName={snapshot.repos.find((r) => r.id === s.repoId)?.name ?? ""}
+          />
+        ))}
+    </section>
+  );
+}
+
+function ProjectsSection({ snapshot }: { snapshot: Snapshot }) {
+  const [open, toggle] = useSectionFold("projects");
+  return (
+    <section aria-label="Projects" className="mt-2 border-t border-line pt-1.5">
+      <SectionHeader label="Projects" count={snapshot.projects.length} open={open} onToggle={toggle} />
+      {open && <ProjectTree snapshot={snapshot} />}
+    </section>
+  );
+}
 
 /** Groups first (each can be folded up), then the projects that aren't in one. */
 // ---- drag and drop: a project onto a group (or out of groups) -------------------------------
@@ -199,7 +265,6 @@ function LooseProjects({ projects, snapshot, showDropStrip }: { projects: Projec
 
 function GroupSection({ group, projects, snapshot }: { group: ProjectGroup; projects: Project[]; snapshot: Snapshot }) {
   const open = !group.collapsed;
-  const waiting = !open && needsYou(snapshot, projects.map((p) => p.id));
   // The whole group (header and its projects) takes a dropped project, folded up or not.
   const { active, handlers } = useDropTarget(group.id);
   return (
@@ -214,7 +279,6 @@ function GroupSection({ group, projects, snapshot }: { group: ProjectGroup; proj
           <ChevronRight className={cx("size-3.5 shrink-0 text-faint transition-transform", open && "rotate-90")} />
           <span className="truncate text-[11.5px] font-semibold tracking-wide text-muted uppercase">{group.name}</span>
           <span className="shrink-0 text-[11px] text-faint">{projects.length}</span>
-          {waiting && <span title="An agent is waiting for you" className="ml-1 size-1.5 shrink-0 rounded-full bg-warn" />}
         </button>
         <Menu.Root>
           <Menu.Trigger
@@ -318,13 +382,9 @@ function ProjectItem({ project, snapshot }: { project: Project; snapshot: Snapsh
   const params = useParams({ strict: false });
   // Repository instances first, then folders.
   const repos = snapshot.repos.filter((r) => r.projectId === project.id && !r.archived).sort((a, b) => Number(!isVersioned(a)) - Number(!isVersioned(b)));
-  // Sessions belong to their project: each list only ever shows that project's sessions.
-  const { pinned, open: openSessions, completed } = groupSessions(snapshot.sessions.filter((s) => s.projectId === project.id));
-  const [showCompleted, setShowCompleted] = useState(false);
   const active = params.projectId === project.id;
   // Tracker projects carry their tracker's icon.
   const tracker = snapshot.projectTrackers.find((t) => t.id === project.nameTrackerId);
-  const row = (s: Session) => <SessionRow key={s.id} session={s} repoName={snapshot.repos.find((r) => r.id === s.repoId)?.name ?? ""} />;
 
   return (
     <div className="mt-1">
@@ -359,7 +419,6 @@ function ProjectItem({ project, snapshot }: { project: Project; snapshot: Snapsh
         >
           {tracker && <TrackerIcon kind={tracker.kind} className="text-faint" />}
           <span className="truncate">{project.name}</span>
-          {!open && needsYou(snapshot, [project.id]) && <span title="An agent is waiting for you" className="size-1.5 shrink-0 rounded-full bg-warn" />}
         </Link>
         <ProjectMenu project={project} groups={snapshot.projectGroups} />
         <IconButton
@@ -409,34 +468,19 @@ function ProjectItem({ project, snapshot }: { project: Project; snapshot: Snapsh
               </Link>
             );
           })}
-
-          {pinned.length + openSessions.length + completed.length > 0 && <div className="mx-2 my-1 border-t border-line" />}
-          {pinned.map(row)}
-          {openSessions.map(row)}
-          {completed.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowCompleted(!showCompleted)}
-              className="flex h-7 w-full items-center gap-1 rounded-md px-2 text-[11.5px] text-faint hover:bg-raised hover:text-muted"
-            >
-              <ChevronRight className={cx("size-3 transition-transform", showCompleted && "rotate-90")} />
-              Completed · {completed.length}
-            </button>
-          )}
-          {showCompleted && completed.map(row)}
         </div>
       )}
     </div>
   );
 }
 
-function SessionRow({ session: s, repoName }: { session: Session; repoName: string }) {
+function SessionRow({ session: s, project, repoName }: { session: Session; project: string; repoName: string }) {
   return (
     <div className="group/session relative">
       <Link
         to="/sessions/$sessionId"
         params={{ sessionId: s.id }}
-        title={`${s.title} — ${repoName}`}
+        title={`${s.title} — ${project} · ${repoName}`}
         className={cx(
           "flex h-7 items-center gap-2 rounded-md pr-1.5 pl-2 text-[12.5px] hover:bg-raised hover:text-fg [&.active]:bg-raised [&.active]:text-fg",
           s.completedAt ? "text-faint" : "text-muted",
@@ -444,6 +488,7 @@ function SessionRow({ session: s, repoName }: { session: Session; repoName: stri
       >
         <AgentBadge agent={s.agent} className={s.completedAt ? "opacity-60" : undefined} />
         <span className={cx("min-w-0 flex-1 truncate", s.completedAt && "line-through decoration-faint/60")}>{s.title}</span>
+        <span className="max-w-[84px] shrink-0 truncate text-[11px] text-faint group-hover/session:invisible">{project}</span>
         {s.pinnedAt && <Pin aria-label="Pinned" className="size-3 shrink-0 text-faint group-hover/session:invisible" />}
         <span className="flex w-6 shrink-0 justify-center group-hover/session:invisible">
           <SessionStatusIcon status={s.status} />

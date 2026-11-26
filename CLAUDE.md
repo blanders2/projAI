@@ -46,8 +46,9 @@ first to `HubSettings.logs` (Settings → Logs). Skill directories (Settings →
 agent computer by hostd `skills.ts` as a `projai-skills` plugin for Claude; ACP agents get `skillsContext` paths.
 Agents can be installed from projAI on Linux, macOS and Windows computers (`agents.install`, hostd `install.ts`,
 `installCommand` in contracts); hostd adds the login-shell/registry PATH and installer folders to its own PATH.
-Sidebar project groups (`projectGroups.*`, `Project.groupId`) and folding of groups and projects (`collapsed`) are kept
-on the hub, so every device shows the same sidebar.
+Sidebar: a Sessions section (active sessions of every project) above the Projects section; project groups
+(`projectGroups.*`, `Project.groupId`) and folding of sections (`HubSettings.sidebar`), groups and projects (`collapsed`)
+are kept on the hub, so every device shows the same sidebar.
 Compare in your diff tool (roadmap 15): `CompareService` (hub), `compare.*` (local-only), `Session.baseRevision`,
 `HubSettings.diffTool`, presets and placeholders in contracts `compare.ts`; tests use `fixtures/fake-diff.mjs`.
 Version-control layer (roadmap 16): hostd talks to checkouts only through the `Vcs` interface (`apps/hostd/src/vcs/`,
@@ -130,8 +131,9 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
   (a drawer on phones) with project, where it runs, other locations, work items, worktree and session info. New
   per-session features go in as a section in `DETAIL_SECTIONS` (return null to hide it); its open/folded state is
   `HubSettings.sessionPanel`.
-- **Session lists are per project** and ordered by `groupSessions` (contracts): pinned, open, then completed. Use
-  it for any new session list. `renamed` sessions keep their title; completing ends an idle agent and unpins.
+- **Session lists** are ordered by `groupSessions` (contracts): pinned, open, then completed. Use it for any new
+  session list. The sidebar's Sessions section lists every project's active (not completed) sessions; the project
+  tree below it shows projects, instances and folders only; a project's page lists all its sessions. `renamed` sessions keep their title; completing ends an idle agent and unpins.
 - **Attachments:** images are uploaded to the hub (`attachments.upload`, files in `<dataDir>/attachments`) and
   messages carry only references; the hub reads them at send time. `@path` mentions are parsed from the text
   (`parseMentions` in contracts) and read by hostd on the repo's machine. ACP agents only get image or embedded
