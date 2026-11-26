@@ -1,10 +1,12 @@
 import {
+  githubHostname,
   hoursToLog,
   parseItemReference,
   reduceTranscript,
   sessionTime,
   type LocalItemKind,
   type ProjectTracker,
+  type TrackerAuth,
   type TrackerKind,
   type TrackerSource,
   type TrackerStatus,
@@ -14,7 +16,8 @@ import {
   type WorkItemToolName,
 } from "@projai/contracts";
 import type { Store } from "./store.ts";
-import { githubApiBase, itemIdOf, planioBase, trackerClient, type TrackerClient } from "./trackerClients.ts";
+import { githubApiBase, itemIdOf, planioBase, trackerClient, type TokenSource, type TrackerClient } from "./trackerClients.ts";
+import { ghToken } from "./ghCli.ts";
 import { TrackerStore } from "./trackerStore.ts";
 
 const CACHE_MS = 60_000;
@@ -37,7 +40,7 @@ export class TrackerService {
     /** Current branch of a repository instance (from the status poller), recorded when it is associated. */
     private branchOf: (repoId: string) => string | null,
     /** Tests point clients at fake servers. */
-    private makeClient: (kind: TrackerKind, baseUrl: string, secret: string) => TrackerClient = trackerClient,
+    private makeClient: (kind: TrackerKind, baseUrl: string, secret: TokenSource) => TrackerClient = trackerClient,
     /** A session's associations changed (its agent may need the work-item tools). */
     private onSessionLinks: (sessionId: string) => void = () => {},
   ) {
@@ -56,15 +59,24 @@ export class TrackerService {
   private clientFor(accountId: string): TrackerClient {
     const a = this.data.getAccount(accountId);
     if (!a) throw new Error("That tracker account is no longer connected");
-    return this.makeClient(a.kind, a.baseUrl, a.secret);
+    // GitHub CLI accounts: the token comes from `gh` on this computer when needed, never from the database.
+    return this.makeClient(a.kind, a.baseUrl, a.auth === "gh-cli" ? () => ghToken(githubHostname(a.baseUrl)) : a.secret);
   }
 
   // ---- accounts and attaching ----------------------------------------------------
 
-  async addAccount(kind: TrackerKind, baseUrlInput: string | null, token: string) {
+  async addAccount(kind: TrackerKind, baseUrlInput: string | null, tokenInput: string | undefined, auth: TrackerAuth = "token") {
     const baseUrl = kind === "github" ? githubApiBase(baseUrlInput) : planioBase(baseUrlInput);
-    const who = await this.makeClient(kind, baseUrl, token.trim()).verify();
-    const account = this.data.addAccount({ kind, name: who.name, baseUrl, login: who.login, secret: token.trim() });
+    if (auth === "gh-cli" && kind !== "github") throw new Error("Only GitHub accounts can use the GitHub CLI's login");
+    const token = tokenInput?.trim() ?? "";
+    if (auth === "token" && !token) throw new Error(kind === "github" ? "Enter a personal access token" : "Enter your API access key");
+    const hostname = githubHostname(baseUrl);
+    const who = await this.makeClient(kind, baseUrl, auth === "gh-cli" ? () => ghToken(hostname) : token).verify();
+    if (auth === "gh-cli" && this.data.listAccounts().some((a) => a.auth === "gh-cli" && a.baseUrl === baseUrl)) {
+      throw new Error(`The GitHub CLI's login for ${hostname} is already connected`);
+    }
+    // A CLI account stores no secret: `gh` is asked each time.
+    const account = this.data.addAccount({ kind, name: who.name, baseUrl, login: who.login, auth, secret: auth === "gh-cli" ? "" : token });
     this.changed();
     return account;
   }

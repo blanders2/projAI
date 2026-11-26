@@ -11,3 +11,4 @@ export * from "./sessionList.ts";
 export * from "./repositories.ts";
 export * from "./trackers.ts";
 export * from "./artifacts.ts";
+export * from "./githubAuth.ts";

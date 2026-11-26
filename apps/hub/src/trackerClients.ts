@@ -91,15 +91,19 @@ function kindFromLabels(labels: string[]): string | null {
   return null;
 }
 
+/** A stored token, or a way to get one when needed (the GitHub CLI's login). */
+export type TokenSource = string | (() => Promise<string>);
+
 export class GitHubClient implements TrackerClient {
   constructor(
     private api: string,
-    private token: string,
+    private token: TokenSource,
   ) {}
 
-  private headers() {
+  private async headers() {
+    const token = typeof this.token === "string" ? this.token : await this.token();
     return {
-      authorization: `Bearer ${this.token}`,
+      authorization: `Bearer ${token}`,
       accept: "application/vnd.github+json",
       "x-github-api-version": "2022-11-28",
       "user-agent": "projAI",
@@ -107,13 +111,13 @@ export class GitHubClient implements TrackerClient {
   }
   readonly canLogTime = false;
 
-  private get<T>(path: string): Promise<T> {
-    return request(`${this.api}${path}`, { headers: this.headers() }, "GitHub") as Promise<T>;
+  private async get<T>(path: string): Promise<T> {
+    return request(`${this.api}${path}`, { headers: await this.headers() }, "GitHub") as Promise<T>;
   }
-  private send<T>(method: string, path: string, body: unknown): Promise<T> {
+  private async send<T>(method: string, path: string, body: unknown): Promise<T> {
     return request(
       `${this.api}${path}`,
-      { method, headers: { ...this.headers(), "content-type": "application/json" }, body: JSON.stringify(body) },
+      { method, headers: { ...(await this.headers()), "content-type": "application/json" }, body: JSON.stringify(body) },
       "GitHub",
     ) as Promise<T>;
   }
@@ -171,7 +175,7 @@ export class GitHubClient implements TrackerClient {
   private async graphql<T>(query: string, variables: Obj = {}): Promise<T> {
     const r = (await request(
       githubGraphql(this.api),
-      { method: "POST", headers: { ...this.headers(), "content-type": "application/json" }, body: JSON.stringify({ query, variables }) },
+      { method: "POST", headers: { ...(await this.headers()), "content-type": "application/json" }, body: JSON.stringify({ query, variables }) },
       "GitHub",
     )) as { data?: T; errors?: { message: string }[] };
     if (r.errors?.length) throw new Error(`GitHub: ${r.errors.map((e) => e.message).join("; ")}`);
@@ -440,6 +444,8 @@ export class PlanioClient implements TrackerClient {
   }
 }
 
-export function trackerClient(kind: TrackerKind, baseUrl: string, secret: string): TrackerClient {
-  return kind === "github" ? new GitHubClient(baseUrl, secret) : new PlanioClient(baseUrl, secret);
+export function trackerClient(kind: TrackerKind, baseUrl: string, secret: TokenSource): TrackerClient {
+  if (kind === "github") return new GitHubClient(baseUrl, secret);
+  if (typeof secret !== "string") throw new Error("Plan.io needs an API key");
+  return new PlanioClient(baseUrl, secret);
 }

@@ -28,6 +28,7 @@ import {
   StoredEvent,
 } from "./model.ts";
 import { Artifact, ArtifactCommand, ArtifactRule } from "./artifacts.ts";
+import { GitSshCheck, TrackerAuth } from "./githubAuth.ts";
 import {
   LocalItemKind,
   ProjectTracker,
@@ -96,6 +97,8 @@ export const HubMethods = {
   "hosts.connect": { params: z.object({ hostId: z.string() }), result: Ok },
   /** Browse folders on a host. `path: null` starts at the host's home directory. */
   "hosts.listDir": { params: z.object({ hostId: z.string(), path: z.string().nullable() }), result: DirListing },
+  /** Whether a git server (default github.com) accepts this computer's SSH key, as git would use it. */
+  "hosts.checkGitSsh": { params: z.object({ hostId: z.string(), server: z.string().optional() }), result: GitSshCheck },
 
   "projects.create": { params: z.object({ name: z.string().min(1) }), result: Project },
   "projects.rename": { params: z.object({ projectId: z.string(), name: z.string().min(1) }), result: Project },
@@ -104,11 +107,13 @@ export const HubMethods = {
   /** Adds a location: a repository instance (default; must be a git checkout) or a folder (must not be one). */
   // ---- trackers (read-only for now) -----------------------------------------
   /**
-   * Connects a tracker account after checking the credentials. GitHub: a token (`baseUrl` defaults to
-   * https://api.github.com). Plan.io: the site URL and your API key. The secret stays on the hub.
+   * Connects a tracker account after checking the credentials. GitHub: a token, or the GitHub CLI's login on this
+   * computer (`baseUrl` defaults to https://api.github.com). Plan.io: the site URL and your API key. Secrets stay on
+   * the hub.
    */
   "trackers.addAccount": {
-    params: z.object({ kind: TrackerKind, baseUrl: z.string().nullable(), token: z.string().min(1) }),
+    /** `auth: "gh-cli"` uses the GitHub CLI's login on this computer instead of a token (GitHub only). */
+    params: z.object({ kind: TrackerKind, baseUrl: z.string().nullable(), token: z.string().optional(), auth: TrackerAuth.optional() }),
     result: TrackerAccount,
   },
   /** Disconnects an account; projects keep their names but lose the trackers that used it. */
@@ -426,6 +431,11 @@ export const HostdMethods = {
     result: z.object({ files: z.array(z.object({ rel: z.string(), sha256: z.string() })) }),
   },
   /** Writes files (relative paths, which must stay inside `dir`). */
+  /** `ssh -T git@<server>` without prompts; the hub reads the answer (parseSshCheck). */
+  "git.sshCheck": {
+    params: z.object({ server: z.string() }),
+    result: z.object({ exitCode: z.number().nullable(), output: z.string(), missing: z.boolean() }),
+  },
   "fs.writeFiles": {
     params: z.object({ dir: z.string(), files: z.array(z.object({ rel: z.string(), data: z.string() })) }),
     result: Ok,

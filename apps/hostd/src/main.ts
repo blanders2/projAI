@@ -7,9 +7,9 @@ import { claudeHistory, claudeSessions } from "./claudeHistory.ts";
 import { workItemPlugin } from "./workItemTools.ts";
 import { hashTree, readTree, renderArtifact, scanArtifacts, writeFiles } from "./artifacts.ts";
 import { listDir } from "./fs.ts";
-import { gitStatus } from "./git.ts";
+import { gitStatus, sshCheck } from "./git.ts";
 
-export const HOSTD_VERSION = "0.8.0";
+export const HOSTD_VERSION = "0.9.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -33,6 +33,7 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
       home: os.homedir(),
     }),
     "git.status": ({ path, fetch }) => gitStatus(path, fetch),
+    "git.sshCheck": ({ server }) => sshCheck(server),
     "fs.list": ({ path }) => listDir(path),
     "fs.searchFiles": async ({ path, query, limit }) => ({ files: await searchFiles(path, query, limit) }),
     "claude.sessions": ({ cwd }) => claudeSessions(cwd),

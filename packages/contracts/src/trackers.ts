@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TrackerAuth } from "./githubAuth.ts";
 
 /**
  * Trackers: GitHub (a repository's issues, or a Projects board) and Plan.io (a project's issues), attached to
@@ -18,6 +19,8 @@ export const TrackerAccount = z.object({
   baseUrl: z.string(),
   /** Who the credentials belong to, as the tracker reported it. */
   login: z.string().nullable(),
+  /** A stored token, or the GitHub CLI's login on the hub computer (asked for each time, never stored). */
+  auth: TrackerAuth,
   createdAt: z.string(),
 });
 export type TrackerAccount = z.infer<typeof TrackerAccount>;

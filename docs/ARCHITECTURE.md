@@ -300,8 +300,9 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
     the terminal. What differs: no git status or sync dot on the folder, and no branch or worktree per session
     (stage 5); diffs come from the agent's edits, not from git. The New session dialog offers folders next to
     repository instances, and session rows show the folder in place of the repository.
-11. **Trackers (read-only) (done, first cut).** What's built: tracker accounts in Settings → Trackers (GitHub token,
-    with GitHub Enterprise via its address; Plan.io site + API key), stored in the hub's database (made readable by
+11. **Trackers (read-only) (done, first cut).** What's built: tracker accounts in Settings → Trackers (GitHub: a
+    token, or the GitHub CLI's login on the hub computer; GitHub Enterprise via its address; Plan.io site + API key),
+    stored in the hub's database (made readable by
     you only) and never sent to clients; adding and removing them is local-only. A picker lists an account's
     repositories and Projects boards (GraphQL; skipped if the token can't read projects) or Plan.io projects with
     their parents. "New project → From GitHub / Plan.io" creates a tracker project (`Project.nameTrackerId`) that
@@ -530,6 +531,22 @@ Working across computers:
     Files on other computers are first copied (scp) into a temporary folder, labelled with their computer and path,
     and changes made in the diff tool to those copies are not sent back automatically. Launching the diff tool is
     local-only, like opening VS Code.
+
+## Signing in to GitHub
+
+GitHub's API (issues, comments, Projects boards) accepts only tokens, never SSH keys; SSH keys are for git. So:
+
+- **Tracker accounts** can use the GitHub CLI instead of a pasted token (`TrackerAccount.auth: "gh-cli"`). The hub
+  runs `gh auth token --hostname <host>` when it needs a token (`apps/hub/src/ghCli.ts`; found on PATH or in the
+  usual install places, since apps started from a dock lack your shell's PATH), keeps it in memory for five minutes,
+  and stores nothing. `gh auth login` can also create and upload an SSH key for git.
+- **Git over SSH** already uses each computer's own `ssh` and keys, since projAI runs the system `git` there.
+  Settings → Computers checks it per computer (`hosts.checkGitSsh` → hostd `git.sshCheck`, `ssh -T git@github.com`
+  with `BatchMode=yes`; read by `parseSshCheck` in contracts): the GitHub user the key belongs to, or what to fix
+  (no key on the account, a passphrase without ssh-agent, an unknown host key), and the instances on that computer
+  whose remote is HTTPS (they use a credential helper, not the key), with the `git remote set-url` to switch.
+
+Tested with a fake `gh` and a fake `ssh` (`apps/hub/test/fixtures/fake-gh.mjs`, `fake-ssh.mjs`).
 
 ## Known limitations
 

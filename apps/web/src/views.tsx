@@ -3,13 +3,14 @@ import {
   compareInstances,
   groupRepositories,
   groupSessions,
+  type GitSshCheck,
   type Repo,
   type RepositoryGroup,
   type Session,
   type Snapshot,
   type WorkItemLink,
 } from "@projai/contracts";
-import { Bot, ChevronRight, Folder, FolderGit2, Link2, Monitor, Star, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
+import { Bot, ChevronRight, Folder, FolderGit2, KeyRound, Link2, Monitor, Star, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AddHostDialog, AddRepoDialog } from "./dialogs.tsx";
 import { call, useHub } from "./hub.ts";
@@ -429,6 +430,7 @@ export function ComputersSettings() {
                     {st?.hostdVersion ? ` · hostd ${st.hostdVersion}` : ""} · {repoCount} repository instance{repoCount === 1 ? "" : "s"}
                   </div>
                   {st?.error && <div className="mt-0.5 text-[11.5px] break-words text-bad">{st.error}</div>}
+                  {state === "connected" && <GitSshCheckRow hostId={h.id} />}
                 </div>
                 <IconButton label="Reconnect" onClick={() => void attempt(() => call("hosts.connect", { hostId: h.id }))}>
                   <RotateCw />
@@ -449,6 +451,51 @@ export function ComputersSettings() {
         </div>
       </div>
       <AddHostDialog open={addHost} onOpenChange={setAddHost} />
+    </div>
+  );
+}
+
+/** Whether GitHub accepts this computer's SSH key (what git uses to fetch and push over SSH). */
+function GitSshCheckRow({ hostId }: { hostId: string }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<GitSshCheck | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const check = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await call("hosts.checkGitSsh", { hostId }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="mt-1.5 text-[11.5px]">
+      <div className="flex flex-wrap items-center gap-2">
+        <KeyRound className="size-3.5 text-faint" />
+        {result ? (
+          <span className={result.ok ? "text-ok" : "text-warn"}>{result.message}</span>
+        ) : (
+          <span className="text-faint">GitHub over SSH: not checked</span>
+        )}
+        <button type="button" disabled={busy} onClick={() => void check()} className="text-accent hover:underline disabled:opacity-50">
+          {busy ? "Checking…" : result ? "Check again" : "Check"}
+        </button>
+      </div>
+      {error && <div className="mt-0.5 break-words text-bad">{error}</div>}
+      {result?.hint && <div className="mt-0.5 break-words text-muted">{result.hint}</div>}
+      {result && result.httpsInstances.length > 0 && (
+        <div className="mt-1 text-muted">
+          {result.httpsInstances.length === 1 ? "This instance fetches" : "These instances fetch"} from {result.server} over HTTPS, so git uses its
+          credential helper there, not the SSH key. To switch one, run this in it (use the remote's name if it isn't origin):
+          {result.httpsInstances.map((i) => (
+            <div key={i.repoId} className="mt-0.5 font-mono break-all text-faint">
+              {i.name}: git remote set-url origin {i.sshUrl}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

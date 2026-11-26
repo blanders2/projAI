@@ -11,6 +11,7 @@ const toAccount = (r: Row): TrackerAccount => ({
   name: String(r.name),
   baseUrl: String(r.base_url),
   login: s(r.login),
+  auth: r.auth === "gh-cli" ? "gh-cli" : "token",
   createdAt: String(r.created_at),
 });
 const toTracker = (r: Row): ProjectTracker => ({
@@ -74,10 +75,10 @@ export class TrackerStore {
     return r ? { ...toAccount(r), secret: String(r.secret) } : undefined;
   }
   addAccount(a: Omit<TrackerAccount, "id" | "createdAt"> & { secret: string }): TrackerAccount {
-    const account: TrackerAccount = { id: randomUUID(), kind: a.kind, name: a.name, baseUrl: a.baseUrl, login: a.login, createdAt: new Date().toISOString() };
+    const account: TrackerAccount = { id: randomUUID(), kind: a.kind, name: a.name, baseUrl: a.baseUrl, login: a.login, auth: a.auth, createdAt: new Date().toISOString() };
     this.db
-      .prepare("INSERT INTO tracker_accounts (id, kind, name, base_url, login, secret, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(account.id, account.kind, account.name, account.baseUrl, account.login, a.secret, account.createdAt);
+      .prepare("INSERT INTO tracker_accounts (id, kind, name, base_url, login, secret, auth, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(account.id, account.kind, account.name, account.baseUrl, account.login, a.secret, account.auth, account.createdAt);
     return account;
   }
   removeAccount(id: string) {

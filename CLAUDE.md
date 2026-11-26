@@ -29,6 +29,8 @@ Work items drive sessions (roadmap 12): writes to trackers (comment, status, Pla
 dialog or approved in a permission prompt; per-tracker workflow; `sessionTime` in contracts; Claude's work-item tools
 are an in-process MCP server in hostd (`workItemTools.ts`) whose calls go hostd → hub (`HubFromHostdMethods`,
 `workItem.tool`). Tests use fake GitHub / Plan.io servers (`apps/hub/test/fixtures/fakeTrackers.ts`).
+GitHub accounts can use the GitHub CLI's login instead of a token (`auth: "gh-cli"`, `ghCli.ts`, nothing stored), and
+Settings → Computers checks git over SSH per computer (`hosts.checkGitSsh`); see "Signing in to GitHub" in the docs.
 Artifacts (roadmap 13): rules in contracts (`artifacts.ts`, built-ins plus your own in Settings → Files), scanning and
 rendering in hostd (`apps/hostd/src/artifacts.ts`), `ArtifactService` on the hub (previews cached in
 `<dataDir>/previews`, served at `/api/previews` with a sandbox CSP; working copies of other computers' files in

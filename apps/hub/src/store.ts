@@ -142,6 +142,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["repos", "kind", "TEXT NOT NULL DEFAULT 'git'"],
   ["projects", "name_tracker_id", "TEXT"],
   ["project_trackers", "workflow", "TEXT"],
+  ["tracker_accounts", "auth", "TEXT NOT NULL DEFAULT 'token'"],
 ];
 
 type Row = Record<string, unknown>;

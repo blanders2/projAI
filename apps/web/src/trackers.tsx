@@ -5,6 +5,7 @@ import type {
   Session,
   Snapshot,
   TrackerAccount,
+  TrackerAuth,
   TrackerKind,
   TrackerSource,
   TrackerSourceKind,
@@ -78,10 +79,16 @@ export function TrackersSettings() {
   const [kind, setKind] = useState<TrackerKind>("github");
   const [baseUrl, setBaseUrl] = useState("");
   const [token, setToken] = useState("");
+  /** GitHub: the GitHub CLI's login on this computer (no token to paste), or a token. */
+  const [auth, setAuth] = useState<TrackerAuth>("gh-cli");
   const [busy, setBusy] = useState(false);
+  const useCli = kind === "github" && auth === "gh-cli";
   const connect = async () => {
     setBusy(true);
-    const a = await attempt(() => call("trackers.addAccount", { kind, baseUrl: baseUrl.trim() || null, token }), (x) => `Connected ${x.name}`);
+    const a = await attempt(
+      () => call("trackers.addAccount", { kind, baseUrl: baseUrl.trim() || null, ...(useCli ? { auth: "gh-cli" as const } : { token, auth: "token" as const }) }),
+      (x) => `Connected ${x.name}`,
+    );
     if (a) {
       setToken("");
       setBaseUrl("");
@@ -93,8 +100,8 @@ export function TrackersSettings() {
       <section className="rounded-xl border border-line bg-panel p-4">
         <h3 className="text-[13px] font-semibold">Connected accounts</h3>
         <p className="mt-0.5 mb-3 text-[12px] text-faint">
-          Read-only for now: projAI lists issues and links them to sessions; it doesn't change anything on the tracker. Tokens are
-          kept on this computer.
+          projAI lists issues and links them to sessions; changes to the tracker (comments, status, time) are always shown to you first.
+          Tokens are kept on this computer; GitHub CLI logins aren't stored at all.
         </p>
         {accounts.length === 0 ? (
           <p className="text-[12.5px] text-muted">None yet.</p>
@@ -105,7 +112,10 @@ export function TrackersSettings() {
                 <TrackerIcon kind={a.kind === "github" ? "github-repo" : "planio-project"} className="text-muted" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium">{a.name}</div>
-                  <div className="truncate font-mono text-[11.5px] text-faint">{a.baseUrl}</div>
+                  <div className="truncate text-[11.5px] text-faint">
+                    <span className="font-mono">{a.baseUrl}</span>
+                    {a.auth === "gh-cli" ? " · signed in through the GitHub CLI" : ""}
+                  </div>
                 </div>
                 {!remote && (
                   <IconButton
@@ -147,18 +157,48 @@ export function TrackersSettings() {
           >
             <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={kind === "github" ? "https://github.com" : "https://yourcompany.plan.io"} />
           </Field>
-          <Field
-            label={kind === "github" ? "Personal access token" : "API access key"}
-            hint={
-              kind === "github"
-                ? "Classic token with repo (for private repositories) and read:project (for Projects boards), or a fine-grained token with read access to issues and projects."
-                : "In Plan.io: your avatar → My account → API access key → Show."
-            }
-          >
-            <Input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} className="font-mono" />
-          </Field>
+          {kind === "github" && (
+            <Field
+              label="Sign in with"
+              hint={
+                useCli
+                  ? "Uses `gh auth login` on this computer: projAI asks gh for a token when it needs one and doesn't store it. If gh isn't set up, run `gh auth login` in a terminal first (it can also set up your SSH key for git). GitHub's API doesn't accept SSH keys, so this is how to skip pasting a token."
+                  : "A token you create on GitHub and paste here; projAI keeps it on this computer."
+              }
+            >
+              <div className="flex gap-2">
+                {(
+                  [
+                    ["gh-cli", "GitHub CLI login"],
+                    ["token", "Personal access token"],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setAuth(k)}
+                    className={cx("rounded-md border px-3 py-1.5 text-[12.5px]", auth === k ? "border-accent bg-accent/10" : "border-line hover:border-faint")}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </Field>
+          )}
+          {!useCli && (
+            <Field
+              label={kind === "github" ? "Personal access token" : "API access key"}
+              hint={
+                kind === "github"
+                  ? "Classic token with repo (for private repositories) and read:project (for Projects boards), or a fine-grained token with read access to issues and projects."
+                  : "In Plan.io: your avatar → My account → API access key → Show."
+              }
+            >
+              <Input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} className="font-mono" />
+            </Field>
+          )}
           <div>
-            <Button variant="primary" disabled={busy || !token.trim() || (kind === "planio" && !baseUrl.trim())} onClick={() => void connect()}>
+            <Button variant="primary" disabled={busy || (!useCli && !token.trim()) || (kind === "planio" && !baseUrl.trim())} onClick={() => void connect()}>
               {busy && <Loader2 className="size-3.5 animate-spin" />} Check and connect
             </Button>
           </div>

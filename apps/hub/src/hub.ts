@@ -9,6 +9,8 @@ import {
   HubSettings as HubSettingsSchema,
   LOCAL_ONLY_METHODS,
   RpcPeer,
+  parseSshCheck,
+  sshRemoteFor,
   type Handlers,
   type HubSettings,
   type TrackerKind,
@@ -25,7 +27,7 @@ import { besideThisFile } from "./hostConnection.ts";
 import { HostManager } from "./hostManager.ts";
 import { RepoStatusTracker, type PollIntervals } from "./repoStatus.ts";
 import { SessionManager } from "./sessions.ts";
-import type { TrackerClient } from "./trackerClients.ts";
+import type { TokenSource, TrackerClient } from "./trackerClients.ts";
 import { TrackerService } from "./trackerService.ts";
 import { ArtifactService } from "./artifactService.ts";
 import { Store } from "./store.ts";
@@ -44,7 +46,7 @@ export interface HubOptions {
   /** Tests only: HTTPS agent for push delivery (e.g. trusting a local fake push service). */
   pushAgent?: https.Agent;
   /** Tests only: tracker clients (e.g. pointed at fake GitHub / Plan.io servers). */
-  trackerClient?: (kind: TrackerKind, baseUrl: string, secret: string) => TrackerClient;
+  trackerClient?: (kind: TrackerKind, baseUrl: string, secret: TokenSource) => TrackerClient;
 }
 
 export interface RunningHub {
@@ -244,6 +246,20 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       const peer = await hosts.peer(hostId);
       return peer.call("fs.list", { path: dir });
     },
+    "hosts.checkGitSsh": async ({ hostId, server: serverInput }) => {
+      const server = (serverInput ?? "github.com").trim().toLowerCase();
+      const peer = await hosts.peer(hostId);
+      const answer = await peer.call("git.sshCheck", { server }, { timeoutMs: 45_000 });
+      // Instances on that computer fetching from this server over HTTPS don't use the SSH key at all.
+      const httpsInstances = store
+        .listRepos()
+        .filter((r) => r.hostId === hostId && r.kind === "git" && r.remoteUrl)
+        .flatMap((r) => {
+          const sshUrl = sshRemoteFor(r.remoteUrl!, server);
+          return sshUrl ? [{ repoId: r.id, name: r.name, remoteUrl: r.remoteUrl!, sshUrl }] : [];
+        });
+      return { ...parseSshCheck(server, answer), httpsInstances };
+    },
     "projects.create": ({ name }) => {
       const p = store.createProject(name.trim());
       changed();
@@ -262,7 +278,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       changed();
       return { ok: true as const };
     },
-    "trackers.addAccount": ({ kind, baseUrl, token }) => trackers.addAccount(kind, baseUrl, token),
+    "trackers.addAccount": ({ kind, baseUrl, token, auth }) => trackers.addAccount(kind, baseUrl, token, auth),
     "trackers.removeAccount": ({ accountId }) => {
       trackers.removeAccount(accountId);
       return { ok: true as const };
