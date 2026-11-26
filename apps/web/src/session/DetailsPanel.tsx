@@ -11,7 +11,7 @@ import { removeWorktree, SessionLogLine } from "../worktrees.tsx";
 import type { SessionLocationView } from "./locations.tsx";
 
 /**
- * The session window's Details panel (left of the transcript): where the session is and what it's about, in
+ * The session window's Details panel (right of the transcript): where the session is and what it's about, in
  * sections that fold up. Add a section to DETAIL_SECTIONS for new features; its open/folded state is kept on the hub
  * (`HubSettings.sessionPanel`), like the panel itself.
  */
@@ -82,14 +82,14 @@ export function DetailsPanel({ session, locations, onEditLocations, phoneOpen, o
   return (
     <>
       {panel.open && (
-        <aside className="hidden w-[272px] shrink-0 overflow-y-auto border-r border-line bg-panel md:block" aria-label="Session details">
+        <aside className="hidden w-[272px] shrink-0 overflow-y-auto border-l border-line bg-panel md:block" aria-label="Session details">
           {body}
         </aside>
       )}
       {phoneOpen && (
         <div className="fixed inset-0 z-40 md:hidden">
           <div className="absolute inset-0 bg-black/50" onClick={onPhoneClose} />
-          <aside className="absolute inset-y-0 left-0 w-[86vw] max-w-[320px] overflow-y-auto border-r border-line bg-panel" aria-label="Session details">
+          <aside className="absolute inset-y-0 right-0 w-[86vw] max-w-[320px] overflow-y-auto border-l border-line bg-panel" aria-label="Session details">
             <div className="flex h-11 items-center justify-between border-b border-line px-3">
               <span className="text-[13px] font-semibold">Details</span>
               <IconButton label="Close" onClick={onPhoneClose}>

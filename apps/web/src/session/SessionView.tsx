@@ -1,6 +1,6 @@
 import { activeMention, IMAGE_TYPES, mentionText, reduceTranscript, type Attachment } from "@projai/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowUp, CircleCheck, ImageIcon, Pin, ListPlus, Loader2, PanelLeftClose, PanelLeftOpen, Paperclip, Send, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, CircleCheck, ImageIcon, Pin, ListPlus, Loader2, PanelRightClose, PanelRightOpen, Paperclip, Send, Square, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { attachmentUrl, call, useHub, useTranscript } from "../hub.ts";
 import { clearSessionNotifications } from "../notifications.ts";
@@ -73,17 +73,6 @@ export function SessionView() {
     <div className="flex h-full flex-col">
       <header className="titlebar titlebar-trailing flex h-11 shrink-0 items-center gap-2.5 border-b border-line px-5">
         <MenuButton />
-        {/* The Details panel: a column on wide screens (remembered on the hub), a drawer on phones. */}
-        <IconButton
-          label={panel.open ? "Hide details" : "Show details"}
-          className="hidden md:inline-flex"
-          onClick={() => panel.setOpen(!panel.open)}
-        >
-          {panel.open ? <PanelLeftClose /> : <PanelLeftOpen />}
-        </IconButton>
-        <IconButton label="Details" className="md:hidden" onClick={() => setPhoneDetails(true)}>
-          <PanelLeftOpen />
-        </IconButton>
         <AgentBadge agent={session.agent} />
         <h1
           className="min-w-0 truncate text-[14px] font-semibold"
@@ -122,17 +111,21 @@ export function SessionView() {
         >
           <Trash2 className="size-3.5" />
         </Button>
+        {/* The Details panel, on the right: a column on wide screens (remembered on the hub), a drawer on phones. */}
+        <IconButton
+          label={panel.open ? "Hide details" : "Show details"}
+          className="hidden md:inline-flex"
+          onClick={() => panel.setOpen(!panel.open)}
+        >
+          {panel.open ? <PanelRightClose /> : <PanelRightOpen />}
+        </IconButton>
+        <IconButton label="Details" className="md:hidden" onClick={() => setPhoneDetails(true)}>
+          <PanelRightOpen />
+        </IconButton>
         <RenameSessionDialog session={session} open={renaming} onOpenChange={setRenaming} />
       </header>
 
       <div className="flex min-h-0 flex-1">
-      <DetailsPanel
-        session={session}
-        locations={locations}
-        onEditLocations={() => setEditingLocations(true)}
-        phoneOpen={phoneDetails}
-        onPhoneClose={() => setPhoneDetails(false)}
-      />
       <div className="flex min-w-0 flex-1 flex-col">
       <AgentWorkbench scope={{ project, repo, session }}>
         <div className="flex h-full flex-col">
@@ -190,6 +183,13 @@ export function SessionView() {
         </div>
       </AgentWorkbench>
       </div>
+      <DetailsPanel
+        session={session}
+        locations={locations}
+        onEditLocations={() => setEditingLocations(true)}
+        phoneOpen={phoneDetails}
+        onPhoneClose={() => setPhoneDetails(false)}
+      />
       </div>
     </div>
   );
