@@ -1,6 +1,6 @@
 import { activeMention, IMAGE_TYPES, mentionText, reduceTranscript, type Attachment } from "@projai/contracts";
-import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowUp, CircleCheck, ImageIcon, Pin, ListPlus, Loader2, Paperclip, Send, Square, Trash2, X } from "lucide-react";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { ArrowUp, Boxes, ChevronRight, CircleCheck, Folder, FolderGit2, ImageIcon, Pin, ListPlus, Loader2, Monitor, Paperclip, Plus, Send, Server, Square, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { attachmentUrl, call, useHub, useTranscript } from "../hub.ts";
 import { clearSessionNotifications } from "../notifications.ts";
@@ -11,7 +11,7 @@ import { attempt, Button, cx, MenuButton, toast } from "../ui.tsx";
 import { create } from "zustand";
 import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
 import type { QueuedMessage, Session, SessionControls, SessionUsage } from "@projai/contracts";
-import { LinkChips, useSessionLinks } from "../trackers.tsx";
+import { LinkChips, TrackerIcon, useSessionLinks } from "../trackers.tsx";
 import { ControlsBar, cycleModes, setMode } from "./ControlsBar.tsx";
 import { RewindDialog } from "./RewindDialog.tsx";
 import { RenameSessionDialog, SessionMenu } from "./SessionMenu.tsx";
@@ -94,16 +94,7 @@ export function SessionView() {
             <SessionStatusPill status={session.status} />
           )}
         </span>
-        {locations.length > 1 ? (
-          <span className="ml-auto hidden min-w-0 md:flex">
-            <LocationChips locations={locations} onEdit={() => setEditingLocations(true)} />
-          </span>
-        ) : (
-          <span className="ml-auto hidden truncate text-[11.5px] text-faint md:block">
-            {repo?.name} · {hostLabel(host)}
-          </span>
-        )}
-        <SessionMenu session={session} className="ml-auto md:ml-0" />
+        <SessionMenu session={session} className="ml-auto" />
         {stoppable && (
           <Button variant="ghost" title="End the agent process (the transcript is kept)" onClick={() => void attempt(() => call("sessions.stop", { sessionId }))}>
             End
@@ -123,7 +114,7 @@ export function SessionView() {
         <RenameSessionDialog session={session} open={renaming} onOpenChange={setRenaming} />
       </header>
 
-      <SessionItemsBar session={session} />
+      <SessionContextBar session={session} locations={locations} onEditLocations={() => setEditingLocations(true)} />
       <AgentWorkbench scope={{ project, repo, session }}>
         <div className="flex h-full flex-col">
           <div
@@ -184,14 +175,55 @@ export function SessionView() {
 }
 
 /** The work items this session is associated with (main one starred), under the header. */
-function SessionItemsBar({ session }: { session: Session }) {
+/**
+ * Where this session is, always in view under the header: its project, the repository or folder it runs in (with
+ * branch, computer and path), the other locations it also works in, and its work items.
+ */
+function SessionContextBar({ session, locations, onEditLocations }: { session: Session; locations: SessionLocationView[]; onEditLocations: () => void }) {
   const links = useSessionLinks(session.id);
   const snapshot = useHub((s) => s.snapshot);
-  if (!links.length || !snapshot) return null;
+  if (!snapshot) return null;
+  const project = snapshot.projects.find((p) => p.id === session.projectId);
+  const tracker = project?.nameTrackerId ? snapshot.projectTrackers.find((t) => t.id === project.nameTrackerId) : undefined;
+  const main = locations.find((l) => l.main);
+  const others = locations.filter((l) => !l.main);
+  const branch = main ? snapshot.repoStatuses.find((st) => st.repoId === main.repo.id)?.git?.branch : null;
+  const HostIcon = main?.host?.kind === "ssh" ? Server : Monitor;
   return (
-    <div className="flex shrink-0 items-center gap-2 border-b border-line px-5 pb-1.5 pt-1">
-      <span className="text-[11px] text-faint">Work items</span>
-      <LinkChips links={links} snapshot={snapshot} show="items" />
+    <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-5 py-1.5 text-[12px]">
+      {project && (
+        <Link to="/projects/$projectId" params={{ projectId: project.id }} className="inline-flex min-w-0 items-center gap-1 font-medium text-muted hover:text-fg" title="Project">
+          {tracker ? <TrackerIcon kind={tracker.kind} /> : <Boxes className="size-3.5 shrink-0" />}
+          <span className="max-w-[200px] truncate">{project.name}</span>
+        </Link>
+      )}
+      {main && (
+        <>
+          <ChevronRight className="size-3 shrink-0 text-faint" />
+          <span className="inline-flex min-w-0 items-center gap-1 text-fg" title={main.repo.kind === "folder" ? "Folder" : "Repository instance"}>
+            {main.repo.kind === "folder" ? <Folder className="size-3.5 shrink-0 text-faint" /> : <FolderGit2 className="size-3.5 shrink-0 text-faint" />}
+            <span className="max-w-[180px] truncate">{main.repo.name}</span>
+          </span>
+          {branch && <span className="max-w-[160px] truncate rounded bg-raised px-1.5 font-mono text-[11px] text-muted">{branch}</span>}
+          <span className="inline-flex min-w-0 items-center gap-1 text-muted" title={`${main.repo.path} on ${hostLabel(main.host)}`}>
+            <HostIcon className="size-3.5 shrink-0 text-faint" />
+            {hostLabel(main.host)}
+            <span className="hidden max-w-[320px] truncate font-mono text-[11px] text-faint sm:inline">{main.repo.path}</span>
+          </span>
+        </>
+      )}
+      {others.length > 0 && (
+        <span className="inline-flex min-w-0 items-center gap-1 text-faint" title="Other locations this session works in (click to change)">
+          <Plus className="size-3 shrink-0" />
+          <LocationChips locations={others} onEdit={onEditLocations} />
+        </span>
+      )}
+      {links.length > 0 && (
+        <span className="inline-flex min-w-0 items-center gap-1.5 md:ml-auto">
+          <span className="text-[11px] text-faint">Work item{links.length === 1 ? "" : "s"}</span>
+          <LinkChips links={links} snapshot={snapshot} show="items" />
+        </span>
+      )}
     </div>
   );
 }
