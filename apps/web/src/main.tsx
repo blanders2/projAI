@@ -7,7 +7,7 @@ import { PairPage } from "./PairPage.tsx";
 import { applyShellClasses } from "./shell.ts";
 import { SessionView } from "./session/SessionView.tsx";
 import { Sidebar } from "./Sidebar.tsx";
-import { cx, Toaster, useDrawer } from "./ui.tsx";
+import { cx, Toaster, TextAskHost, useDrawer } from "./ui.tsx";
 import { SettingsView } from "./SettingsView.tsx";
 import { HomeView, ProjectView } from "./views.tsx";
 import "./styles.css";
@@ -40,6 +40,7 @@ function Shell() {
         <Outlet />
       </main>
       <Toaster />
+      <TextAskHost />
     </div>
   );
 }

@@ -22,7 +22,7 @@ import { AssociateItemDialog, LinkChips, TrackerIcon, WorkItemsSection } from ".
 import { FilesSection } from "./artifacts.tsx";
 import { WorkspacesSection } from "./workspaces.tsx";
 import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "./repo.tsx";
-import { attempt, Button, cx, IconButton, MenuButton } from "./ui.tsx";
+import { askText, attempt, Button, cx, IconButton, MenuButton } from "./ui.tsx";
 
 function Header({ title, children }: { title: ReactNode; children?: ReactNode }) {
   return (
@@ -165,10 +165,17 @@ export function ProjectView() {
           variant="ghost"
           disabled={!!nameTracker}
           title={nameTracker ? "Named after its tracker: rename it there, and projAI follows" : undefined}
-          onClick={async () => {
-            const name = prompt("Rename project", project.name)?.trim();
-            if (name && name !== project.name) await attempt(() => call("projects.rename", { projectId, name }));
-          }}
+          onClick={() =>
+            askText({
+              title: "Rename project",
+              label: "Name",
+              value: project.name,
+              submitLabel: "Rename",
+              onSubmit: async (name) => {
+                if (name !== project.name) await call("projects.rename", { projectId, name });
+              },
+            })
+          }
         >
           Rename
         </Button>

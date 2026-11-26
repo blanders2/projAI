@@ -11,7 +11,7 @@ import { TrackerIcon } from "./trackers.tsx";
 import { SidebarPluginSections } from "./plugins.tsx";
 import { call, useHub } from "./hub.ts";
 import { RepoActions, repoSync, SyncCounts, SyncDot } from "./repo.tsx";
-import { attempt, cx, IconButton } from "./ui.tsx";
+import { askText, attempt, cx, IconButton } from "./ui.tsx";
 
 export function Sidebar() {
   const snapshot = useHub((s) => s.snapshot);
@@ -47,7 +47,7 @@ export function Sidebar() {
                 <Menu.Item className={menuItem} onClick={() => setNewProject(true)}>
                   <FolderPlus /> New project…
                 </Menu.Item>
-                <Menu.Item className={menuItem} onClick={() => void newGroup()}>
+                <Menu.Item className={menuItem} onClick={() => newGroup()}>
                   <Layers /> New group…
                 </Menu.Item>
               </Menu.Popup>
@@ -106,12 +106,18 @@ export function Sidebar() {
 const menuItem =
   "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised [&_svg]:size-3.5 [&_svg]:text-muted";
 
-/** Asks for a name and makes a sidebar group; returns its id. */
-async function newGroup(): Promise<string | null> {
-  const name = prompt("Name of the new group")?.trim();
-  if (!name) return null;
-  const g = await attempt(() => call("projectGroups.create", { name }));
-  return g ? g.id : null;
+/** Asks for a name and makes a sidebar group, then (optionally) does something with it, e.g. moves a project in. */
+function newGroup(then?: (groupId: string) => Promise<unknown>) {
+  askText({
+    title: "New group",
+    label: "Name",
+    value: "",
+    submitLabel: "Create group",
+    onSubmit: async (name) => {
+      const g = await call("projectGroups.create", { name });
+      if (then) await then(g.id);
+    },
+  });
 }
 
 /** Whether any of these projects has a session waiting for you (an approval or a question). */
@@ -222,10 +228,17 @@ function GroupSection({ group, projects, snapshot }: { group: ProjectGroup; proj
               <Menu.Popup className="no-drag w-[200px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
                 <Menu.Item
                   className={menuItem}
-                  onClick={() => {
-                    const name = prompt("Rename group", group.name)?.trim();
-                    if (name && name !== group.name) void attempt(() => call("projectGroups.rename", { groupId: group.id, name }));
-                  }}
+                  onClick={() =>
+                    askText({
+                      title: "Rename group",
+                      label: "Name",
+                      value: group.name,
+                      submitLabel: "Rename",
+                      onSubmit: async (name) => {
+                        if (name !== group.name) await call("projectGroups.rename", { groupId: group.id, name });
+                      },
+                    })
+                  }
                 >
                   <Pencil /> Rename…
                 </Menu.Item>
@@ -277,10 +290,7 @@ function ProjectMenu({ project, groups }: { project: Project; groups: ProjectGro
             ))}
             <Menu.Item
               className={menuItem}
-              onClick={async () => {
-                const id = await newGroup();
-                if (id) move(id);
-              }}
+              onClick={() => newGroup((groupId) => call("projects.setGroup", { projectId: project.id, groupId }))}
             >
               <Plus /> New group…
             </Menu.Item>

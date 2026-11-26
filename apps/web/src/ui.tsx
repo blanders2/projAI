@@ -183,3 +183,48 @@ export function MenuButton() {
     </IconButton>
   );
 }
+
+// Asking for a name (new group, rename): an in-app dialog, since Electron doesn't implement window.prompt().
+type TextAsk = {
+  title: string;
+  label?: string;
+  value: string;
+  submitLabel: string;
+  /** Does the work; may throw to show an error in the dialog. */
+  onSubmit: (text: string) => Promise<void>;
+};
+const useTextAsk = create<{ ask: TextAsk | null }>(() => ({ ask: null }));
+
+/** Opens a dialog asking for one line of text; `onSubmit` gets it (trimmed, not empty). */
+export function askText(ask: TextAsk) {
+  useTextAsk.setState({ ask });
+}
+
+/** Mounted once at the app's root. */
+export function TextAskHost() {
+  const ask = useTextAsk((s) => s.ask);
+  const [text, setText] = useState("");
+  const [shown, setShown] = useState<TextAsk | null>(null);
+  if (ask !== shown) {
+    setShown(ask);
+    setText(ask?.value ?? "");
+  }
+  return (
+    <FormDialog
+      open={!!ask}
+      onOpenChange={(o) => !o && useTextAsk.setState({ ask: null })}
+      title={ask?.title ?? ""}
+      submitLabel={ask?.submitLabel ?? "OK"}
+      onSubmit={async () => {
+        const v = text.trim();
+        if (!v) throw new Error("Enter a name.");
+        await ask?.onSubmit(v);
+      }}
+    >
+      <label className="flex flex-col gap-1.5">
+        {ask?.label && <span className="text-[12px] font-medium text-muted">{ask.label}</span>}
+        <Input autoFocus value={text} maxLength={100} onChange={(e) => setText(e.target.value)} onFocus={(e) => e.currentTarget.select()} />
+      </label>
+    </FormDialog>
+  );
+}

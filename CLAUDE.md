@@ -131,6 +131,8 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
 - **Remote access is a separate listener.** Never relax the local listener's checks to make remote work. New hub
   methods are available to paired devices by default; add them to `LOCAL_ONLY_METHODS` if they change remote access
   or act on the desktop itself (launching programs). UI for such features is hidden when `client.remote` is true.
+- **No `window.prompt()`**: Electron doesn't implement it (it throws "prompt() is not supported"). Ask for text with
+  `askText` (ui.tsx, an in-app dialog); `confirm()` works.
 - **Phone layout.** Every top bar starts with `<MenuButton />` (opens the sidebar drawer below the `md`
   breakpoint). Keep views usable at 360px wide.
 - **hostd stays small and dependency-light.** It is uploaded to every remote host. Anything platform-specific
