@@ -579,6 +579,22 @@ the item is done (built after roadmap 14, covering roadmap 12's "a branch per wo
 
 Tested end to end with bare repositories on disk standing in for remotes (`apps/hub/test/workspaces.e2e.test.ts`).
 
+## Skill directories
+
+Settings → Skills lists folders of agent skills (each skill a folder with a `SKILL.md` whose front matter has `name`
+and `description`, or a folder that is itself one skill) on any computer (`HubSettings.skillDirs`). Every session
+gets them, in every project and with every agent:
+
+- The hub reads them on the computers that hold them (hostd `skills.read`, files up to 1 MB, 8 MB in all; skills
+  with a name already taken are left out and noted) into one bundle, cached for 20 s (`SkillService` in `skills.ts`).
+- `agent.start` carries the bundle; hostd installs it once per content hash in `~/.projai/skills/<hash>/`, laid out
+  as a Claude Code plugin (`.claude-plugin/plugin.json` named `projai-skills`, plus `skills/`).
+- Claude loads it with the Agent SDK's `plugins` option (next to the work-item plugin), so the skills work as
+  native skills (`/projai-skills:<name>` by hand). ACP agents have no common skill mechanism: they're told each
+  skill's name, description and SKILL.md path on their computer (`skillsContext`), with the locations note
+  (system prompt where supported, else with the next message), and read it with their own tools.
+- A directory that can't be read (computer offline, folder gone) is noted in the session's transcript.
+
 ## Signing in to GitHub
 
 GitHub's API (issues, comments, Projects boards) accepts only tokens, never SSH keys; SSH keys are for git. So:

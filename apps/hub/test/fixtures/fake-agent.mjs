@@ -5,7 +5,7 @@
 //   "crash"     -> exits mid-turn
 //   "describe…" -> lists the prompt's content blocks (images, files)
 //   "subagent"  -> a subagent tool card with steps and task progress, then a compaction notice
-//   "where"     -> the session's additional directories and the projAI locations note it was sent, if any
+//   "where"     -> the session's additional directories and the projAI context note it was sent, if any
 //   anything else -> streams "Hello world"
 // Session ids are persisted in $FAKE_AGENT_STATE so session/load works across restarts.
 import fs from "node:fs";
@@ -83,7 +83,7 @@ const app = agent({ name: "fake-agent" })
     const update = (u) => client.notify(methods.client.session.update, { sessionId, update: u });
 
     if (prompt === "where") {
-      const note = params.prompt.find((b) => b.type === "text" && b.text.startsWith("<projai-locations>"));
+      const note = params.prompt.find((b) => b.type === "text" && b.text.startsWith("<projai-context>"));
       const dirs = (s[sessionId]?.dirs ?? []).join(",") || "none";
       await update({ sessionUpdate: "agent_message_chunk", content: text(`dirs: ${dirs} | note: ${note ? note.text.split("\n").slice(1, -1).join(" / ") : "none"}`) });
       return { stopReason: "end_turn" };

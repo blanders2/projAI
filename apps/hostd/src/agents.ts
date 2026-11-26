@@ -195,7 +195,10 @@ export class AgentManager {
     kind: AgentKind,
     cwd: string,
     loadSessionId: string | null,
-    prefs: { model: string | null; mode: string | null; effort?: string | null; locations?: AgentLocations | null } = { model: null, mode: null },
+    prefs: { model: string | null; mode: string | null; effort?: string | null; locations?: AgentLocations | null; extraContext?: string } = {
+      model: null,
+      mode: null,
+    },
   ) {
     if (this.agents.has(key)) throw new Error("This session's agent is already running");
     if (!existsSync(cwd)) throw new Error(`Repository folder not found: ${cwd}`);
@@ -232,9 +235,11 @@ export class AgentManager {
       const loc = prefs.locations;
       const extra: Record<string, unknown> = {};
       if (loc?.directories.length && sessionCaps?.additionalDirectories) extra.additionalDirectories = loc.directories;
-      if (loc?.context) {
-        if (sessionCaps?.systemPrompt) extra.systemPrompt = { mode: "append", content: [{ type: "text", text: loc.context }] };
-        else agent.pendingContext = loc.context;
+      // What projAI tells the agent: its locations, and the skills it can use.
+      const context = [loc?.context, prefs.extraContext].filter(Boolean).join("\n\n");
+      if (context) {
+        if (sessionCaps?.systemPrompt) extra.systemPrompt = { mode: "append", content: [{ type: "text", text: context }] };
+        else agent.pendingContext = context;
       }
 
       let acpSessionId: string;
@@ -278,7 +283,7 @@ export class AgentManager {
     if (images.length && !a.promptCaps.image) throw new Error(`${AGENTS[a.kind].label} doesn't accept images`);
     const blocks = acpPrompt(text, images, mentions, a.promptCaps);
     // Agents without a system prompt option hear about the session's locations with the next message.
-    if (a.pendingContext) blocks.push({ type: "text", text: `<projai-locations>\n${a.pendingContext}\n</projai-locations>` });
+    if (a.pendingContext) blocks.push({ type: "text", text: `<projai-context>\n${a.pendingContext}\n</projai-context>` });
     const res = await a.conn.request<PromptResponse>("session/prompt", {
       sessionId: a.acpSessionId!,
       prompt: blocks as PromptRequest["prompt"],

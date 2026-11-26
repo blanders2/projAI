@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ProjectTracker, TrackerAccount, WorkItem, WorkItemLink } from "./trackers.ts";
 import { ArtifactCopy, ArtifactRule, LocationArtifacts } from "./artifacts.ts";
 import { Workspace } from "./workspaces.ts";
+import { SkillDir } from "./skills.ts";
 
 /** A machine that repositories live on. "local" is the machine running the hub. */
 export const HostKind = z.enum(["local", "ssh"]);
@@ -352,6 +353,8 @@ export const HubSettings = z.object({
   /** What sends a notification (push to paired devices, or this computer's own notifications). */
   /** Where work-item workspaces go on each computer ("~" is that computer's home); archived ones in `<root>/archive`. */
   workspaceRoot: z.string().min(1),
+  /** Skill directories given to every agent in every project (Settings → Skills). */
+  skillDirs: z.array(SkillDir),
   notify: z.object({
     /** An agent asks for permission or asks a question. */
     approvals: z.boolean(),
@@ -367,6 +370,7 @@ export const DEFAULT_SETTINGS: HubSettings = {
   fetchIntervalMin: 5,
   defaultAgent: null,
   workspaceRoot: "~/projai-work",
+  skillDirs: [],
   notify: { approvals: true, turnEnd: false, failures: true },
 };
 

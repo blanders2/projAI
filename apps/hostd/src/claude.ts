@@ -137,7 +137,15 @@ export function effortChoices(levels: readonly string[] | undefined): ControlCho
   ];
 }
 
-export type ClaudePrefs = { model: string | null; mode: string | null; effort?: string | null; workItemTools?: boolean; locations?: AgentLocations | null };
+export type ClaudePrefs = {
+  model: string | null;
+  mode: string | null;
+  effort?: string | null;
+  workItemTools?: boolean;
+  locations?: AgentLocations | null;
+  /** Skills from Settings → Skills, installed here as a plugin folder. */
+  skillsPlugin?: string | null;
+};
 
 /** Work-item tools: how calls reach the hub, and the plugin holding the work-item skill. */
 export interface WorkItemSupport {
@@ -207,6 +215,8 @@ class ClaudeSession {
     for (const l of this.locations?.remote ?? []) this.computers[l.label] = l.computer;
     const servers = this.mcpServers();
     const plugin = workItems?.plugin() ?? null;
+    this.skillsPlugin = prefs.skillsPlugin ?? null;
+    const plugins = [plugin, this.skillsPlugin].filter((p): p is string => !!p).map((p) => ({ type: "local" as const, path: p }));
     const mode = prefs.mode && CLAUDE_MODES.some((m) => m.id === prefs.mode) ? prefs.mode : "default";
     const effort = prefs.effort && EFFORT_LEVELS.includes(prefs.effort) ? prefs.effort : "default";
     this.controls = { models: [], model: prefs.model ?? "default", modes: CLAUDE_MODES, mode, efforts: [], effort };
@@ -235,7 +245,8 @@ class ClaudeSession {
         enableFileCheckpointing: true,
         canUseTool: (name, input, opts) => this.canUseTool(name, input, opts),
         // The work-item skill, and (in sessions with a work item) the tools it uses.
-        ...(plugin ? { plugins: [{ type: "local" as const, path: plugin }] } : {}),
+        // (And the skills from Settings → Skills.)
+        ...(plugins.length ? { plugins } : {}),
         ...(Object.keys(servers).length ? { mcpServers: servers } : {}),
         abortController: this.abort,
         env: { ...process.env },
@@ -346,6 +357,8 @@ class ClaudeSession {
     await this.q.setMcpServers(this.mcpServers());
   }
 
+  /** The skills plugin, as given at start (kept for a rewind's new process). */
+  skillsPlugin: string | null = null;
   /** The session's other locations, as given at start (kept for a rewind's new process). */
   locations: AgentLocations | null = null;
   /** label -> computer, for tool titles. */
@@ -798,6 +811,7 @@ export class ClaudeDriver {
       effort: current.controls.effort,
       workItemTools: current.workItemTools,
       locations: current.locations,
+      skillsPlugin: current.skillsPlugin,
     });
     return { acpSessionId: sessionId, filesChanged, codeError };
   }

@@ -621,6 +621,12 @@ describe("locations (Claude)", () => {
     locDriver.stop("l1");
   });
 
+  it("loads the skills from Settings → Skills as a plugin", async () => {
+    await locDriver.start("l3", tmp, null, { model: null, mode: null, skillsPlugin: "/home/me/.projai/skills/abc" });
+    expect(lastOptions.plugins).toEqual([{ type: "local", path: "/home/me/.projai/skills/abc" }]);
+    locDriver.stop("l3");
+  });
+
   it("leaves it all out without other locations", async () => {
     await locDriver.start("l2", tmp, null, { model: null, mode: null, locations: null });
     expect(lastOptions.additionalDirectories).toBeUndefined();

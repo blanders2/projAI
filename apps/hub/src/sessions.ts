@@ -17,6 +17,7 @@ import {
   type AgentLocations,
   type LocationToolName,
   type ReadMention,
+  type SkillBundle,
   type Repo,
   type SessionLocation,
   type ArtifactCommand,
@@ -70,6 +71,8 @@ export class SessionManager {
     private hasWorkItems: (sessionId: string) => boolean = () => false,
     /** What @-mentioned artifacts turn into for agents (from the artifact rules). */
     private mentionExports: () => { patterns: string[]; command: ArtifactCommand }[] = () => [],
+    /** Skills from Settings → Skills for agents that start, and what couldn't be included. */
+    private skills: () => Promise<{ bundle: SkillBundle | null; problems: string[] }> = async () => ({ bundle: null, problems: [] }),
   ) {
     // No agent survives a hub restart: questions and permission prompts left open can no longer be answered.
     for (const session of store.listSessions()) this.resolveOpenPermissions(session.id);
@@ -642,6 +645,8 @@ export class SessionManager {
     this.update(session.id, { status: "starting", error: null });
     this.starting.set(session.id, repo.hostId);
     try {
+      const skills = await this.skills().catch((err: unknown) => ({ bundle: null, problems: [`Skills couldn't be gathered: ${errorText(err)}`] }));
+      for (const p of skills.problems) this.record(session.id, { kind: "notice", message: p });
       const peer = await this.hosts.peer(repo.hostId);
       const res = await peer.call(
         "agent.start",
@@ -656,6 +661,7 @@ export class SessionManager {
           effort: session.controls?.effort ?? null,
           workItemTools: this.hasWorkItems(session.id),
           locations: this.agentLocations(session),
+          skills: skills.bundle,
         },
         { timeoutMs: START_TIMEOUT_MS },
       );

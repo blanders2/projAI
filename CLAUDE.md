@@ -40,7 +40,9 @@ extra directories, other computers' ones reach Claude through the `projai_locati
 (`locationTools.ts` → hub `location.tool` → hostd `locationFiles.ts` there); pure helpers in contracts `locations.ts`.
 Work-item workspaces: a folder per work item with fresh clones on the item's branch (`workspaces.*`, hostd
 `workspace.ts`, `WorkspaceService`), archived with session logs; archived instances have `Repo.archived` and are hidden
-from lists, polling and scans. Diff-tool compare and worktrees are planned; don't build them unless asked. Decided: projAI
+from lists, polling and scans. Skill directories (Settings → Skills, `HubSettings.skillDirs`): read on their computers by `SkillService`, installed per
+agent computer by hostd `skills.ts` as a `projai-skills` plugin for Claude; ACP agents get `skillsContext` paths.
+Diff-tool compare and worktrees are planned; don't build them unless asked. Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
 instances and sessions can (optionally) be associated with their work items.
 
@@ -108,7 +110,7 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
   messages as `task_update`; the reducer attaches both to the parent tool card (`steps`, `task`). Effort is an
   optional `efforts`/`effort` pair on `SessionControls` (Claude: `applyFlagSettings`; ACP: `thought_level` option).
 - **Settings** (gear, bottom left; `apps/web/src/SettingsView.tsx`) has sections General, Notifications, Computers,
-  Agents, Trackers, Files and Remote access. Hub-wide preferences are `HubSettings` in the snapshot (`settings.update` to change; the
+  Agents, Trackers, Files, Skills and Remote access. Hub-wide preferences are `HubSettings` in the snapshot (`settings.update` to change; the
   hub stores them in its `settings` table). Add new preferences there rather than in browser storage, and add a
   section to `SECTIONS` for new configuration UI. Zustand selectors must not return a fresh `[]`/`{}` (use a shared
   constant), or React re-renders forever.

@@ -30,6 +30,7 @@ import {
 import { Artifact, ArtifactCommand, ArtifactRule } from "./artifacts.ts";
 import { GitSshCheck, TrackerAuth } from "./githubAuth.ts";
 import { Workspace } from "./workspaces.ts";
+import { SkillBundle, SkillInfo } from "./skills.ts";
 import { AgentLocations, LocationToolName, ReadMention } from "./locations.ts";
 import {
   LocalItemKind,
@@ -99,6 +100,11 @@ export const HubMethods = {
   "hosts.connect": { params: z.object({ hostId: z.string() }), result: Ok },
   /** Browse folders on a host. `path: null` starts at the host's home directory. */
   "hosts.listDir": { params: z.object({ hostId: z.string(), path: z.string().nullable() }), result: DirListing },
+  /** The skills in each skill directory (Settings → Skills), read on the computer that holds it. */
+  "skills.list": {
+    params: z.object({}),
+    result: z.object({ dirs: z.array(z.object({ hostId: z.string(), path: z.string(), skills: z.array(SkillInfo), error: z.string().nullable() })) }),
+  },
   /** Whether a git server (default github.com) accepts this computer's SSH key, as git would use it. */
   "hosts.checkGitSsh": { params: z.object({ hostId: z.string(), server: z.string().optional() }), result: GitSshCheck },
 
@@ -483,6 +489,13 @@ export const HostdMethods = {
     params: z.object({ dir: z.string(), archiveDir: z.string(), files: z.array(z.object({ rel: z.string(), content: z.string() })) }),
     result: z.object({ path: z.string() }),
   },
+  /** The skills in a skill directory here ("~" = home). */
+  "skills.scan": { params: z.object({ dir: z.string() }), result: z.object({ dir: z.string(), skills: z.array(SkillInfo) }) },
+  /** Every skill's files in a skill directory here, for agents on any computer. */
+  "skills.read": {
+    params: z.object({ dir: z.string() }),
+    result: z.object({ skills: z.array(SkillInfo), files: z.array(z.object({ rel: z.string(), data: z.string() })) }),
+  },
   "fs.writeFiles": {
     params: z.object({ dir: z.string(), files: z.array(z.object({ rel: z.string(), data: z.string() })) }),
     result: Ok,
@@ -542,6 +555,8 @@ export const HostdMethods = {
       workItemTools: z.boolean().optional(),
       /** The session's other locations. */
       locations: AgentLocations.nullable().optional(),
+      /** Skills from Settings → Skills, copied to this computer for the agent. */
+      skills: SkillBundle.nullable().optional(),
     }),
     result: z.object({
       acpSessionId: z.string(),

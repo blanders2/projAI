@@ -31,6 +31,7 @@ import type { TokenSource, TrackerClient } from "./trackerClients.ts";
 import { TrackerService } from "./trackerService.ts";
 import { ArtifactService } from "./artifactService.ts";
 import { WorkspaceService } from "./workspaceService.ts";
+import { SkillService } from "./skills.ts";
 import { Store } from "./store.ts";
 
 export interface HubOptions {
@@ -168,7 +169,9 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     attachments,
     (sessionId) => trackers.sessionHasItems(sessionId),
     () => artifacts.exports(),
+    () => skills.bundle(),
   );
+  const skills = new SkillService(store, hosts, log);
   const workspaces: WorkspaceService = new WorkspaceService(store, hosts, changed, log, {
     sessions,
     associate: (item, repoId) => void trackers.associate(item, { sessionId: null, repoId }, null),
@@ -264,6 +267,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       const peer = await hosts.peer(hostId);
       return peer.call("fs.list", { path: dir });
     },
+    "skills.list": async () => ({ dirs: await skills.list() }),
     "hosts.checkGitSsh": async ({ hostId, server: serverInput }) => {
       const server = (serverInput ?? "github.com").trim().toLowerCase();
       const peer = await hosts.peer(hostId);

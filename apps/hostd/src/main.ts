@@ -1,5 +1,5 @@
 import os from "node:os";
-import { HostdMethods, HubFromHostdMethods, RpcPeer, createLineDecoder, type Platform } from "@projai/contracts";
+import { HostdMethods, HubFromHostdMethods, RpcPeer, createLineDecoder, skillsContext, type Platform } from "@projai/contracts";
 import { AgentManager, detectAgents, type AgentEvents } from "./agents.ts";
 import { readMentions, searchFiles } from "./attachments.ts";
 import { ClaudeDriver } from "./claude.ts";
@@ -9,9 +9,10 @@ import { hashTree, readTree, renderArtifact, scanArtifacts, writeFiles } from ".
 import { listDir } from "./fs.ts";
 import { inside, runLocationTool } from "./locationFiles.ts";
 import { archiveWorkspace, createWorkspace } from "./workspace.ts";
+import { installSkills, readSkills, scanSkills } from "./skills.ts";
 import { gitStatus, sshCheck } from "./git.ts";
 
-export const HOSTD_VERSION = "0.11.0";
+export const HOSTD_VERSION = "0.12.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -36,6 +37,8 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
     }),
     "git.status": ({ path, fetch }) => gitStatus(path, fetch),
     "git.sshCheck": ({ server }) => sshCheck(server),
+    "skills.scan": ({ dir }) => scanSkills(dir),
+    "skills.read": ({ dir }) => readSkills(dir),
     "workspace.create": ({ dir, branch, remotes }) => createWorkspace(dir, branch, remotes),
     "workspace.archive": ({ dir, archiveDir, files }) => archiveWorkspace(dir, archiveDir, files),
     "fs.list": ({ path }) => listDir(path),
@@ -66,8 +69,18 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
 
     "agent.detect": () => ({ agents: detectAgents() }),
     // Claude goes through the Agent SDK driver; every other agent through ACP.
-    "agent.start": ({ key, agent, cwd, loadSessionId, model, mode, effort, workItemTools, locations }) => {
-      const prefs = { model: model ?? null, mode: mode ?? null, effort: effort ?? null, workItemTools: workItemTools ?? false, locations: locations ?? null };
+    "agent.start": async ({ key, agent, cwd, loadSessionId, model, mode, effort, workItemTools, locations, skills }) => {
+      // Skills from Settings → Skills: Claude loads them as a plugin; other agents are told where they are.
+      const installed = skills?.files.length ? await installSkills(skills).catch((err: unknown) => (log(`could not install skills: ${String(err)}`), null)) : null;
+      const prefs = {
+        model: model ?? null,
+        mode: mode ?? null,
+        effort: effort ?? null,
+        workItemTools: workItemTools ?? false,
+        locations: locations ?? null,
+        skillsPlugin: installed?.pluginDir ?? null,
+        extraContext: installed ? skillsContext(installed.skills) : "",
+      };
       cwdOf.set(key, cwd);
       return agent === "claude" ? claude.start(key, cwd, loadSessionId, prefs) : agents.start(key, agent, cwd, loadSessionId, prefs);
     },
