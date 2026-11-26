@@ -1,6 +1,6 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { compareInstances, groupRepositories, groupSessions, type GitSshCheck, type Repo, type RepositoryGroup, type Session, type Snapshot, type WorkItemLink, shortRevision, VCS_INFO } from "@projai/contracts";
-import { Bot, ChevronRight, ExternalLink, Folder, FolderGit2, GitCompare, KeyRound, Link2, Monitor, Star, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
+import { Bot, ExternalLink, Folder, FolderGit2, GitCompare, KeyRound, Link2, Monitor, Star, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AddHostDialog, AddRepoDialog } from "./dialogs.tsx";
 import { call, useHub } from "./hub.ts";
@@ -50,6 +50,9 @@ export function HomeView() {
   );
 }
 
+/** Completed sessions shown on a project page before "Show … older". */
+const COMPLETED_SHOWN = 10;
+
 export function ProjectView() {
   const { projectId } = useParams({ from: "/projects/$projectId" });
   const snapshot = useHub((s) => s.snapshot);
@@ -57,6 +60,7 @@ export function ProjectView() {
   const [addRepo, setAddRepo] = useState(false);
   const [addFolder, setAddFolder] = useState(false);
   const [newSession, setNewSession] = useState(false);
+  const [allCompleted, setAllCompleted] = useState(false);
   const project = snapshot?.projects.find((p) => p.id === projectId);
   if (!snapshot) return null;
   if (!project) return <div className="p-6 text-muted">Project not found.</div>;
@@ -256,13 +260,18 @@ export function ProjectView() {
                 </div>
               )}
               {grouped.completed.length > 0 && (
-                <details className="group/completed">
-                  <summary className="flex cursor-default list-none items-center gap-1 text-[12px] text-faint hover:text-muted">
-                    <ChevronRight className="size-3 transition-transform group-open/completed:rotate-90" />
-                    Completed · {grouped.completed.length}
-                  </summary>
-                  <div className="mt-2 overflow-hidden rounded-lg border border-line">{grouped.completed.map(sessionRow)}</div>
-                </details>
+                <div className="flex flex-col gap-2">
+                  <h3 className="text-[12px] font-medium text-faint">Completed · {grouped.completed.length}</h3>
+                  {/* Latest first; a long history shows its most recent ones until you ask for the rest. */}
+                  <div className="overflow-hidden rounded-lg border border-line">
+                    {(allCompleted ? grouped.completed : grouped.completed.slice(0, COMPLETED_SHOWN)).map(sessionRow)}
+                  </div>
+                  {grouped.completed.length > COMPLETED_SHOWN && (
+                    <button type="button" onClick={() => setAllCompleted(!allCompleted)} className="self-start text-[12px] text-faint hover:text-muted">
+                      {allCompleted ? "Show fewer" : `Show ${grouped.completed.length - COMPLETED_SHOWN} older`}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
