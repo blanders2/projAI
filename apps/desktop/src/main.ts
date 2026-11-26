@@ -83,6 +83,8 @@ async function createWindow() {
     minHeight: 560,
     backgroundColor: "#1a1a1a",
     title: "projAI",
+    // The app icon (taskbar, window switcher) on Linux and Windows; macOS takes it from the app bundle.
+    icon: path.join(__dirname, "web", "icon-512.png"),
     autoHideMenuBar: true,
     ...titleBarOptions(),
     webPreferences: { contextIsolation: true, sandbox: true },

@@ -86,6 +86,8 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
 - `pnpm dev`: hub with reload on :4317 plus the Vite UI on :5317
 - `pnpm typecheck`: run before every commit
 - `pnpm service:install` / `service:uninstall` / `service:status`: the hub as a systemd user service (Linux)
+- `node scripts/icons.mjs`: renders the app icons (PWA, Apple touch, notifications, Linux menu, Electron window) from
+  `apps/web/public/icon.svg` (needs Playwright with Chromium)
 - `pnpm app:install` / `app:uninstall`: projAI in the Linux app menu (`scripts/app-entry.mjs`; the window's
   WM_CLASS `projAI` is set in `apps/desktop/src/main.ts` and must match `StartupWMClass`)
 - `pnpm test`: vitest; end-to-end tests run a real hub and hostd against temp git repos, and drive a scripted ACP
