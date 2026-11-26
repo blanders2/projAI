@@ -10,7 +10,8 @@ function quoteForDisplay(a: string) {
   return /^[\w@%+=:,./\\-]+$/.test(a) ? a : JSON.stringify(a);
 }
 
-function launch(cmd: string, args: string[], opts: { cwd?: string } = {}): Promise<string> {
+/** Starts a program on this computer, detached; resolves with the command as you could type it. */
+export function launch(cmd: string, args: string[], opts: { cwd?: string } = {}): Promise<string> {
   const display = [cmd, ...args].map(quoteForDisplay).join(" ");
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {

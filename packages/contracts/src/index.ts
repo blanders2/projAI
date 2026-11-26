@@ -15,3 +15,4 @@ export * from "./githubAuth.ts";
 export * from "./locations.ts";
 export * from "./workspaces.ts";
 export * from "./skills.ts";
+export * from "./compare.ts";

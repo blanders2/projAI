@@ -11,9 +11,10 @@ import { inside, runLocationTool } from "./locationFiles.ts";
 import { archiveWorkspace, createWorkspace } from "./workspace.ts";
 import { installSkills, readSkills, scanSkills } from "./skills.ts";
 import { augmentPath, installAgent } from "./install.ts";
+import { gitChanges, gitShow, readFiles } from "./compare.ts";
 import { gitStatus, sshCheck } from "./git.ts";
 
-export const HOSTD_VERSION = "0.13.0";
+export const HOSTD_VERSION = "0.14.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -40,6 +41,9 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
     }),
     "git.status": ({ path, fetch }) => gitStatus(path, fetch),
     "git.sshCheck": ({ server }) => sshCheck(server),
+    "git.changes": ({ path, base }) => gitChanges(path, base),
+    "git.show": ({ path, rev, files }) => gitShow(path, rev, files),
+    "fs.readFiles": ({ root, files, maxBytes }) => readFiles(root, files, maxBytes),
     "skills.scan": ({ dir }) => scanSkills(dir),
     "skills.read": ({ dir }) => readSkills(dir),
     "workspace.create": ({ dir, branch, remotes }) => createWorkspace(dir, branch, remotes),

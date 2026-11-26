@@ -31,6 +31,7 @@ import {
 import { Artifact, ArtifactCommand, ArtifactRule } from "./artifacts.ts";
 import { GitSshCheck, TrackerAuth } from "./githubAuth.ts";
 import { Workspace } from "./workspaces.ts";
+import { ChangedFile } from "./compare.ts";
 import { SkillBundle, SkillInfo } from "./skills.ts";
 import { AgentLocations, LocationToolName, ReadMention } from "./locations.ts";
 import {
@@ -123,6 +124,24 @@ export const HubMethods = {
   "projectGroups.setCollapsed": { params: z.object({ groupId: z.string(), collapsed: z.boolean() }), result: Ok },
 
   /** Adds a location: a repository instance (default; must be a git checkout) or a folder (must not be one). */
+  // ---- compare in your diff tool (roadmap 15) --------------------------------------------
+  /** What changed in a session's main location since it started (or the last commit): git's view, untracked included. */
+  "compare.changes": {
+    params: z.object({ sessionId: z.string() }),
+    result: z.object({ base: z.string().nullable(), baseLabel: z.string(), files: z.array(ChangedFile), error: z.string().nullable() }),
+  },
+  /** Opens a session's changes in the diff tool: one file (its version at the start against now), or all of them. */
+  "compare.session": { params: z.object({ sessionId: z.string(), file: z.string().nullable() }), result: z.object({ command: z.string() }) },
+  /** Opens two instances of a repository (whole folders, or one file in both) in the diff tool. */
+  "compare.instances": {
+    params: z.object({ leftRepoId: z.string(), rightRepoId: z.string(), file: z.string().nullable() }),
+    result: z.object({ command: z.string() }),
+  },
+  /** Opens an artifact's local working copy against the original on its computer. */
+  "compare.artifactCopy": { params: z.object({ repoId: z.string(), artifactId: z.string() }), result: z.object({ command: z.string() }) },
+  /** Which known diff tools are installed on the computer running projAI. */
+  "compare.tools": { params: z.object({}), result: z.object({ installed: z.array(z.string()) }) },
+
   // ---- work-item workspaces ---------------------------------------------------
   /**
    * Makes a directory for a work item on a computer and clones repositories into it on the item's branch (checked
@@ -430,6 +449,10 @@ export const LOCAL_ONLY_METHODS: readonly (keyof typeof HubMethods)[] = [
   "artifacts.open",
   "artifacts.sendBack",
   "artifacts.dropCopy",
+  // The diff tool opens on this computer's desktop.
+  "compare.session",
+  "compare.instances",
+  "compare.artifactCopy",
   "remote.status",
   "remote.configure",
   "remote.createPairing",
@@ -513,6 +536,21 @@ export const HostdMethods = {
   "skills.read": {
     params: z.object({ dir: z.string() }),
     result: z.object({ skills: z.array(SkillInfo), files: z.array(z.object({ rel: z.string(), data: z.string() })) }),
+  },
+  /** Files changed since `base` (default HEAD) in a checkout here, untracked ones included; `base` comes back resolved. */
+  "git.changes": {
+    params: z.object({ path: z.string(), base: z.string().nullable() }),
+    result: z.object({ base: z.string().nullable(), files: z.array(ChangedFile) }),
+  },
+  /** Files as they were at a revision (null data: not there at that revision). */
+  "git.show": {
+    params: z.object({ path: z.string(), rev: z.string(), files: z.array(z.string()) }),
+    result: z.object({ files: z.array(z.object({ rel: z.string(), data: z.string().nullable() })) }),
+  },
+  /** Files under `root` (`files` null: every file git lists, or all for a folder), base64, up to `maxBytes` in all. */
+  "fs.readFiles": {
+    params: z.object({ root: z.string(), files: z.array(z.string()).nullable(), maxBytes: z.number() }),
+    result: z.object({ files: z.array(z.object({ rel: z.string(), data: z.string().nullable() })) }),
   },
   "fs.writeFiles": {
     params: z.object({ dir: z.string(), files: z.array(z.object({ rel: z.string(), data: z.string() })) }),

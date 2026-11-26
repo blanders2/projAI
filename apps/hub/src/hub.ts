@@ -32,6 +32,7 @@ import { TrackerService } from "./trackerService.ts";
 import { ArtifactService } from "./artifactService.ts";
 import { WorkspaceService } from "./workspaceService.ts";
 import { SkillService } from "./skills.ts";
+import { CompareService } from "./compareService.ts";
 import { Store } from "./store.ts";
 
 export interface HubOptions {
@@ -173,6 +174,19 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     () => skills.bundle(),
   );
   const skills = new SkillService(store, hosts, log);
+  const compare = new CompareService(store, hosts, dataDir, log, artifacts);
+  /** A git location's current commit (from the poller, else asked), so a session's changes can be compared later. */
+  const headOf = async (repoId: string): Promise<string | null> => {
+    const repo = store.getRepo(repoId);
+    if (!repo || repo.kind !== "git") return null;
+    const known = statuses.list().find((x) => x.repoId === repoId)?.git?.head;
+    if (known) return known;
+    try {
+      return (await (await hosts.peer(repo.hostId)).call("git.status", { path: repo.path, fetch: false })).head ?? null;
+    } catch {
+      return null;
+    }
+  };
   const workspaces: WorkspaceService = new WorkspaceService(store, hosts, changed, log, {
     sessions,
     associate: (item, repoId) => void trackers.associate(item, { sessionId: null, repoId }, null),
@@ -331,6 +345,11 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       changed();
       return { ok: true as const };
     },
+    "compare.changes": ({ sessionId }) => compare.changes(sessionId),
+    "compare.session": ({ sessionId, file }) => compare.session(sessionId, file),
+    "compare.instances": ({ leftRepoId, rightRepoId, file }) => compare.instances(leftRepoId, rightRepoId, file),
+    "compare.artifactCopy": ({ repoId, artifactId }) => compare.artifactCopy(repoId, artifactId),
+    "compare.tools": () => ({ installed: compare.tools() }),
     "workspaces.create": (p) => workspaces.create(p),
     "workspaces.archive": ({ workspaceId }) => workspaces.archive(workspaceId),
     "trackers.addAccount": ({ kind, baseUrl, token, auth }) => trackers.addAccount(kind, baseUrl, token, auth),
@@ -435,7 +454,16 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       log(`[agents] install ${agent} on ${store.getHost(hostId)?.name ?? hostId}: ${r.ok ? "ok" : "failed"}`);
       return r;
     },
-    "sessions.create": ({ repoId, agent, locations }) => sessions.create(repoId, agent, locations ?? []),
+    "sessions.create": async ({ repoId, agent, locations }) => {
+      // Before the agent starts: the commit its changes are compared against.
+      const base = await headOf(repoId);
+      const s = await sessions.create(repoId, agent, locations ?? []);
+      if (base) {
+        store.updateSession(s.id, { baseCommit: base });
+        changed();
+      }
+      return store.getSession(s.id) ?? s;
+    },
     "sessions.setLocations": ({ sessionId, repoIds }) => sessions.setLocations(sessionId, repoIds),
     "sessions.prompt": ({ sessionId, text, attachments: images }) => sessions.prompt(sessionId, text, images ?? []),
     "sessions.claudeHistory": async ({ repoId }) => ({ sessions: await sessions.claudeHistory(repoId) }),

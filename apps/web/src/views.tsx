@@ -10,7 +10,7 @@ import {
   type Snapshot,
   type WorkItemLink,
 } from "@projai/contracts";
-import { Bot, ChevronRight, ExternalLink, Folder, FolderGit2, KeyRound, Link2, Monitor, Star, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
+import { Bot, ChevronRight, ExternalLink, Folder, FolderGit2, GitCompare, KeyRound, Link2, Monitor, Star, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AddHostDialog, AddRepoDialog } from "./dialogs.tsx";
 import { call, useHub } from "./hub.ts";
@@ -22,7 +22,7 @@ import { AssociateItemDialog, LinkChips, TrackerIcon, WorkItemsSection } from ".
 import { FilesSection } from "./artifacts.tsx";
 import { WorkspacesSection } from "./workspaces.tsx";
 import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "./repo.tsx";
-import { askText, attempt, Button, cx, IconButton, MenuButton } from "./ui.tsx";
+import { askText, attempt, Button, cx, Field, FormDialog, IconButton, Input, MenuButton, toast } from "./ui.tsx";
 
 function Header({ title, children }: { title: ReactNode; children?: ReactNode }) {
   return (
@@ -310,6 +310,7 @@ function RepositoryCard({ group, snapshot }: { group: RepositoryGroup; snapshot:
             {cmp.text}
           </span>
         )}
+        {group.instances.length > 1 && <CompareInstancesButton group={group} snapshot={snapshot} />}
       </div>
       {group.instances.map((r) => (
         <InstanceRow key={r.id} repo={r} groupName={group.name} snapshot={snapshot} />
@@ -318,6 +319,60 @@ function RepositoryCard({ group, snapshot }: { group: RepositoryGroup; snapshot:
   );
 }
 
+/** Two instances of a repository (whole, or one file in both) in your diff tool, on this computer. */
+function CompareInstancesButton({ group, snapshot }: { group: RepositoryGroup; snapshot: Snapshot }) {
+  const local = useHub((s) => s.client?.remote === false);
+  const [open, setOpen] = useState(false);
+  const [left, setLeft] = useState(group.instances[0]!.id);
+  const [right, setRight] = useState(group.instances[1]!.id);
+  const [file, setFile] = useState("");
+  if (!local) return null;
+  const name = (id: string) => {
+    const r = group.instances.find((x) => x.id === id)!;
+    const branch = snapshot.repoStatuses.find((s) => s.repoId === id)?.git?.branch;
+    return `${hostLabel(snapshot.hosts.find((h) => h.id === r.hostId))}${r.name !== group.name ? ` · ${r.name}` : ""}${branch ? ` (${branch})` : ""}`;
+  };
+  const select = "h-8 w-full rounded-md border border-line bg-bg px-2 text-[13px] text-fg outline-none focus:border-accent";
+  return (
+    <>
+      {/* Right of the comparison text (with two or more instances there always is one; on phones it's hidden). */}
+      <IconButton label="Compare instances in your diff tool" className="ml-auto shrink-0 sm:ml-0" onClick={() => setOpen(true)}>
+        <GitCompare />
+      </IconButton>
+      <FormDialog
+        open={open}
+        onOpenChange={setOpen}
+        title={`Compare ${group.name}`}
+        description="Opens both in your diff tool (Settings → General). Instances on other computers are copied here first; changes to those copies aren't sent back."
+        submitLabel="Compare"
+        onSubmit={async () => {
+          const r = await call("compare.instances", { leftRepoId: left, rightRepoId: right, file: file.trim() || null });
+          toast(`Opened: ${r.command}`);
+        }}
+      >
+        {(
+          [
+            ["Left", left, setLeft],
+            ["Right", right, setRight],
+          ] as const
+        ).map(([label, value, set]) => (
+          <Field key={label} label={label}>
+            <select value={value} onChange={(e) => set(e.target.value)} className={select}>
+              {group.instances.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {name(r.id)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ))}
+        <Field label="File (optional)" hint="A path inside the repository; leave empty to compare the whole folders.">
+          <Input value={file} onChange={(e) => setFile(e.target.value)} placeholder="src/main.c" className="font-mono" />
+        </Field>
+      </FormDialog>
+    </>
+  );
+}
 /** Work items a repository instance or folder is associated with. */
 function LocationItems({ repo, snapshot }: { repo: Repo; snapshot: Snapshot }) {
   const links = snapshot.workItemLinks.filter((l) => l.repoId === repo.id);

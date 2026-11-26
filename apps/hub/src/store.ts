@@ -153,6 +153,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["repos", "archived", "INTEGER NOT NULL DEFAULT 0"],
   ["projects", "group_id", "TEXT"],
   ["projects", "collapsed", "INTEGER NOT NULL DEFAULT 0"],
+  ["sessions", "base_commit", "TEXT"],
 ];
 
 type Row = Record<string, unknown>;
@@ -190,6 +191,7 @@ const toSession = (r: Row): Session => ({
   projectId: String(r.project_id),
   repoId: String(r.repo_id),
   locations: r.locations ? (JSON.parse(String(r.locations)) as string[]) : [],
+  baseCommit: s(r.base_commit),
   agent: r.agent as Session["agent"],
   title: String(r.title),
   status: r.status as Session["status"],
@@ -210,12 +212,13 @@ const toSession = (r: Row): Session => ({
 });
 
 export type SessionPatch = Partial<
-  Pick<Session, "title" | "locations" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "acceptsImages" | "error" | "controls" | "usage" | "queue" | "queuePaused" | "renamed" | "pinnedAt" | "completedAt">
+  Pick<Session, "title" | "locations" | "baseCommit" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "acceptsImages" | "error" | "controls" | "usage" | "queue" | "queuePaused" | "renamed" | "pinnedAt" | "completedAt">
 >;
 
 const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
   title: "title",
   locations: "locations",
+  baseCommit: "base_commit",
   status: "status",
   acpSessionId: "acp_session_id",
   agentInfo: "agent_info",

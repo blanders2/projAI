@@ -544,7 +544,24 @@ Working across computers:
     - Rewind of code covers the main location only (Claude's file checkpoints live there), which the rewind dialog
       says when a session has others.
 
-15. **Open and compare, don't edit.** projAI never edits files itself: you open them in VS Code (Remote - SSH for
+15. **Open and compare, don't edit (done).** What's built:
+    - *Diff tool* (Settings → General, `HubSettings.diffTool`): presets for Beyond Compare, Meld, WinMerge, KDiff3 and
+      VS Code (files only), or your own command with `{left} {right} {leftLabel} {rightLabel}`; "Automatic" uses
+      the first preset found on PATH. It runs on the computer running projAI (`compare.*` are local-only).
+    - *A session's changes* (Details panel → Changes): the main location's commit is recorded when the session
+      starts (`Session.baseCommit`); hostd lists what changed since (`git.changes`, untracked included, commits made
+      during the session too). Compare one file (its version at the start, from `git.show`, against now: the real
+      file on this computer) or all of them (two folders with just the changed files). Sessions from before this, or
+      without a recorded commit, compare against the last commit.
+    - *Two instances of a repository* (the compare button on a repository with several instances): whole folders
+      or one file; instances on this computer in place, others copied here (`fs.readFiles`, git-listed files, at most
+      200 MB).
+    - *An artifact's local copy against its original* (the compare button on a local copy).
+    - Copies go in `<dataDir>/compare/<run>/`, folders named after their location and computer, removed after a
+      day; the diff tool's titles say what each side is ("api/src/a.ts (at abc1234) on lab-server"). Edits to those
+      copies aren't sent back. (`CompareService` in the hub, `compare.ts` in hostd and contracts.)
+    Tested with a stand-in diff tool that records what it was given, and a stand-in for the other computer.
+    Original plan: projAI never edits files itself: you open them in VS Code (Remote - SSH for
     other computers, as today) or compare them in a diff tool you choose: Beyond Compare (`bcompare`), Meld,
     WinMerge, `code --diff`, or any command with `{left}` / `{right}` placeholders, set per computer you run projAI
     on. Compare actions:

@@ -226,6 +226,8 @@ export const Session = z.object({
   repoId: z.string(),
   /** Other locations of the project this session also works in (repository instances or folders), in order. */
   locations: z.array(z.string()),
+  /** The main location's commit when the session started: its changes are compared against this (null: the last commit). */
+  baseCommit: z.string().nullable(),
   agent: AgentKind,
   title: z.string(),
   status: SessionStatus,
@@ -368,6 +370,8 @@ export const HubSettings = z.object({
   /** What sends a notification (push to paired devices, or this computer's own notifications). */
   /** Where work-item workspaces go on each computer ("~" is that computer's home); archived ones in `<root>/archive`. */
   workspaceRoot: z.string().min(1),
+  /** Your diff tool on the computer running projAI, with {left} {right} {leftLabel} {rightLabel}; null: the first found. */
+  diffTool: z.array(z.string().min(1)).min(1).nullable(),
   /** The session window's Details panel (left): shown or not on wide screens, and which sections are folded up. */
   sessionPanel: z.object({ open: z.boolean(), collapsed: z.array(z.string()) }),
   /** Skill directories given to every agent in every project (Settings → Skills). */
@@ -390,6 +394,7 @@ export const DEFAULT_SETTINGS: HubSettings = {
   workspaceRoot: "~/projai-work",
   skillDirs: [],
   sessionPanel: { open: true, collapsed: [] },
+  diffTool: null,
   notify: { approvals: true, turnEnd: false, failures: true },
 };
 

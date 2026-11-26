@@ -1,5 +1,5 @@
 import type { Artifact, ArtifactCommand, ArtifactIcon, ArtifactRule, Snapshot } from "@projai/contracts";
-import { Activity, CircuitBoard, Cpu, Eye, FileText, Loader2, Plus, RefreshCw, Trash2, Undo2, Upload, X, type LucideIcon } from "lucide-react";
+import { GitCompare, Activity, CircuitBoard, Cpu, Eye, FileText, Loader2, Plus, RefreshCw, Trash2, Undo2, Upload, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { call, useHub } from "./hub.ts";
 import { hostLabel } from "./repo.tsx";
@@ -97,6 +97,12 @@ export function FilesSection({ projectId, snapshot }: { projectId: string; snaps
                 )}
                 {local && copy && (
                   <>
+                    <IconButton
+                      label="Compare your copy with the original (in your diff tool)"
+                      onClick={() => void attempt(() => call("compare.artifactCopy", { repoId: repo.id, artifactId: artifact.id }), (r) => `Opened: ${r.command}`)}
+                    >
+                      <GitCompare />
+                    </IconButton>
                     <IconButton label="Send your changes back to the original" onClick={() => void sendBack(repo.id, artifact.id, hostLabel(host))}>
                       <Upload />
                     </IconButton>

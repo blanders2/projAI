@@ -1,5 +1,5 @@
 import type { Host } from "@projai/contracts";
-import { AGENT_KINDS, AGENTS, type AgentAvailability, type AgentKind, type HubSettings } from "@projai/contracts";
+import { AGENT_KINDS, AGENTS, DIFF_TOOLS, diffPresetOf, parseCommandOverride, type AgentAvailability, type AgentKind, type HubSettings } from "@projai/contracts";
 import { Link, useParams } from "@tanstack/react-router";
 import { Bell, Bot, CircuitBoard, ClipboardList, Loader2, Server, SlidersHorizontal, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -8,7 +8,7 @@ import { NotificationsSettings } from "./NotificationsControl.tsx";
 import { hostLabel } from "./repo.tsx";
 import { RemoteSettings } from "./RemoteView.tsx";
 import { AgentBadge } from "./session/meta.tsx";
-import { attempt, cx, Input, MenuButton } from "./ui.tsx";
+import { attempt, cx, Input, MenuButton, toast } from "./ui.tsx";
 import { TrackersSettings } from "./trackers.tsx";
 import { ArtifactRulesSettings } from "./artifacts.tsx";
 import { ComputersSettings } from "./views.tsx";
@@ -104,6 +104,72 @@ function WorkspaceRootInput({ value }: { value: string }) {
   );
 }
 
+function DiffToolSetting({ value }: { value: string[] | null }) {
+  const conn = useHub((s) => s.conn);
+  const remote = useHub((s) => s.client?.remote ?? true);
+  const [installed, setInstalled] = useState<string[] | null>(null);
+  const preset = diffPresetOf(value);
+  const [custom, setCustom] = useState(value && !preset ? value.join(" ") : "");
+  useEffect(() => {
+    if (conn !== "open") return;
+    void call("compare.tools", {})
+      .then((r) => setInstalled(r.installed))
+      .catch(() => setInstalled([]));
+  }, [conn]);
+  const choice = value === null ? "auto" : preset ? preset.id : "custom";
+  const first = DIFF_TOOLS.find((t) => installed?.includes(t.id));
+  return (
+    <div className="flex flex-col gap-2 text-[13px]">
+      <select
+        value={choice}
+        disabled={remote}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v === "auto") save({ diffTool: null });
+          else if (v !== "custom") save({ diffTool: DIFF_TOOLS.find((t) => t.id === v)!.command });
+          else setCustom(custom || "mytool {left} {right}");
+        }}
+        className={select}
+      >
+        <option value="auto">Automatic{installed ? (first ? ` (${first.label})` : " (none found)") : ""}</option>
+        {DIFF_TOOLS.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.label}
+            {installed && !installed.includes(t.id) ? " (not found)" : ""}
+            {t.folders ? "" : " (files only)"}
+          </option>
+        ))}
+        <option value="custom">Your own command…</option>
+      </select>
+      {(choice === "custom" || (custom && choice !== "auto" && !preset)) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={custom}
+            onChange={(e) => setCustom(e.target.value)}
+            placeholder="mytool {left} {right}"
+            className="min-w-[260px] flex-1 font-mono"
+          />
+          <button
+            type="button"
+            className="rounded-md border border-line px-2.5 py-1 text-[12.5px] hover:border-faint"
+            onClick={() => {
+              const cmd = parseCommandOverride(custom);
+              if (cmd && cmd.some((a) => a.includes("{left}")) && cmd.some((a) => a.includes("{right}"))) save({ diffTool: cmd });
+              else toast("The command needs {left} and {right}", "error");
+            }}
+          >
+            Save
+          </button>
+        </div>
+      )}
+      <p className="text-[12px] text-faint">
+        Placeholders: <code className="font-mono">{"{left} {right} {leftLabel} {rightLabel}"}</code>. Files on other computers are copied here first;
+        changes to those copies aren't sent back.
+      </p>
+    </div>
+  );
+}
+
 function GeneralSettings() {
   const settings = useHub((s) => s.snapshot?.settings);
   const conn = useHub((s) => s.conn);
@@ -126,6 +192,13 @@ function GeneralSettings() {
             </option>
           ))}
         </select>
+      </Card>
+
+      <Card
+        title="Diff tool"
+        hint="Compare opens two files or folders in it, on this computer: a session's changes, two instances of a repository, or a file's local copy against the original."
+      >
+        <DiffToolSetting value={settings.diffTool} />
       </Card>
 
       <Card title="Sessions from a work item" hint="How a session started from a work item begins; you can change it each time in the New session dialog.">

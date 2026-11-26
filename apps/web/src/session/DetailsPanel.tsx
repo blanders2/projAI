@@ -1,6 +1,6 @@
 import type { Session, Snapshot } from "@projai/contracts";
-import { Boxes, Bot, ChevronRight, ExternalLink, Folder, FolderGit2, FolderTree, Link2, MapPin, Monitor, Server, Star, X, type LucideIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Boxes, Bot, ChevronRight, ExternalLink, Folder, FolderGit2, FolderTree, GitCompare, Link2, MapPin, Monitor, RefreshCw, Server, Star, X, type LucideIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { call, useHub } from "../hub.ts";
 import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "../repo.tsx";
@@ -25,6 +25,8 @@ const DETAIL_SECTIONS: DetailSection[] = [
   { id: "project", title: "Project", icon: Boxes, render: (c) => <ProjectSection {...c} /> },
   { id: "location", title: "Runs in", icon: MapPin, render: (c) => <MainLocationSection {...c} /> },
   { id: "locations", title: "Other locations", icon: FolderTree, render: (c) => <OtherLocationsSection {...c} /> },
+  // A git location: what changed since the session started, to open in your diff tool.
+  { id: "changes", title: "Changes", icon: GitCompare, render: (c) => (mainRepo(c)?.kind === "git" ? <ChangesSection {...c} /> : null) },
   { id: "work-items", title: "Work items", icon: Star, render: (c) => <WorkItemsSection {...c} /> },
   // Only for sessions in a work-item workspace (a section returns null to be left out).
   { id: "workspace", title: "Workspace", icon: FolderTree, render: (c) => (workspaceOf(c) ? <WorkspaceSection {...c} /> : null) },
@@ -187,6 +189,71 @@ function OtherLocationsSection({ snapshot, locations, onEditLocations }: Ctx) {
       <button type="button" onClick={onEditLocations} className="self-start text-[12px] text-accent hover:underline">
         {others.length ? "Change locations…" : "Add locations…"}
       </button>
+    </>
+  );
+}
+
+const mainRepo = ({ session, snapshot }: Ctx) => snapshot.repos.find((r) => r.id === session.repoId);
+
+const STATUS: Record<string, { label: string; cls: string }> = {
+  M: { label: "M", cls: "text-warn" },
+  A: { label: "A", cls: "text-ok" },
+  "?": { label: "U", cls: "text-ok" },
+  D: { label: "D", cls: "text-bad" },
+  R: { label: "R", cls: "text-accent" },
+};
+
+/** Files changed since the session started (or the last commit), each openable in your diff tool. */
+function ChangesSection({ session }: Ctx) {
+  type Changes = Awaited<ReturnType<typeof load>>;
+  const load = () => call("compare.changes", { sessionId: session.id });
+  const [changes, setChanges] = useState<Changes | null>(null);
+  const [loading, setLoading] = useState(false);
+  const local = useHub((s) => s.client?.remote === false);
+  const refresh = () => {
+    setLoading(true);
+    void load()
+      .then(setChanges)
+      .catch((e: Error) => setChanges({ base: null, baseLabel: "", files: [], error: e.message }))
+      .finally(() => setLoading(false));
+  };
+  // Look again when the agent finishes a turn (it may have changed files).
+  useEffect(refresh, [session.id, session.status === "idle" || session.status === "stopped"]);
+  const open = (file: string | null) => void attempt(() => call("compare.session", { sessionId: session.id, file }), (r) => `Opened: ${r.command}`);
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 text-[11px] text-faint">{changes?.baseLabel ?? "…"}</span>
+        <IconButton label="Look again" onClick={refresh} disabled={loading}>
+          <RefreshCw className={cx(loading && "animate-spin")} />
+        </IconButton>
+      </div>
+      {changes?.error && <p className="text-[11.5px] break-words text-warn">{changes.error}</p>}
+      {changes && !changes.error && changes.files.length === 0 && <p className={label}>No changes.</p>}
+      {changes && changes.files.length > 0 && (
+        <ul className="flex flex-col">
+          {changes.files.map((f) => (
+            <li key={f.path} className="group/chg flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 hover:bg-raised">
+              <span className={cx("w-3 shrink-0 text-center font-mono text-[11px]", STATUS[f.status]?.cls ?? "text-muted")} title={f.status}>
+                {STATUS[f.status]?.label ?? f.status}
+              </span>
+              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]" title={f.path}>
+                {f.path}
+              </span>
+              {local && (
+                <button type="button" onClick={() => open(f.path)} className="shrink-0 text-[11px] text-accent opacity-0 group-hover/chg:opacity-100 hover:underline max-md:opacity-100">
+                  Compare
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {local && changes && changes.files.length > 0 && (
+        <button type="button" onClick={() => open(null)} className="inline-flex items-center gap-1 self-start text-[12px] text-accent hover:underline">
+          <GitCompare className="size-3" /> Compare all in your diff tool
+        </button>
+      )}
     </>
   );
 }

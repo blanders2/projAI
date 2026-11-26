@@ -160,6 +160,7 @@ describe("hub end to end", () => {
       workspaceRoot: "~/projai-work",
       skillDirs: [],
       sessionPanel: { open: true, collapsed: [] },
+      diffTool: null,
       notify: { approvals: true, turnEnd: false, failures: true },
     });
     const next = await client.call("settings.update", { fetchIntervalMin: 0, defaultAgent: "claude", notify: { turnEnd: true } });
