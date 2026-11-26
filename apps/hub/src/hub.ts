@@ -78,6 +78,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     hosts: store.listHosts(),
     hostStates: hosts.states(),
     projects: store.listProjects(),
+    projectGroups: store.listProjectGroups(),
     repos: store.listRepos(),
     repoStatuses: statuses.list(),
     sessions: store.listSessions(),
@@ -286,6 +287,36 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       const p = store.createProject(name.trim());
       changed();
       return p;
+    },
+    "projects.setGroup": ({ projectId, groupId }) => {
+      store.setProjectGroup(projectId, groupId);
+      changed();
+      return { ok: true as const };
+    },
+    "projects.setCollapsed": ({ projectId, collapsed }) => {
+      store.setProjectCollapsed(projectId, collapsed);
+      changed();
+      return { ok: true as const };
+    },
+    "projectGroups.create": ({ name }) => {
+      const g = store.createProjectGroup(name.trim());
+      changed();
+      return g;
+    },
+    "projectGroups.rename": ({ groupId, name }) => {
+      store.renameProjectGroup(groupId, name.trim());
+      changed();
+      return { ok: true as const };
+    },
+    "projectGroups.remove": ({ groupId }) => {
+      store.removeProjectGroup(groupId);
+      changed();
+      return { ok: true as const };
+    },
+    "projectGroups.setCollapsed": ({ groupId, collapsed }) => {
+      store.setProjectGroupCollapsed(groupId, collapsed);
+      changed();
+      return { ok: true as const };
     },
     "projects.rename": ({ projectId, name }) => {
       if (store.getProject(projectId)?.nameTrackerId) throw new Error("This project is named after its tracker: rename it on the tracker, and projAI follows.");

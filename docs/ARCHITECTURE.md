@@ -579,6 +579,14 @@ the item is done (built after roadmap 14, covering roadmap 12's "a branch per wo
 
 Tested end to end with bare repositories on disk standing in for remotes (`apps/hub/test/workspaces.e2e.test.ts`).
 
+## Project groups in the sidebar
+
+Projects can be put in named groups (the sidebar's + → New group, or a project's ⋯ → Move to group), shown first,
+then the projects without a group. Groups and projects fold up with their chevrons; the state is stored on the hub
+(`ProjectGroup.collapsed`, `Project.collapsed`), so the desktop and a paired phone show the same sidebar. A folded
+group or project with a session waiting for you (an approval or a question) shows an amber dot. Deleting a group
+keeps its projects.
+
 ## Installing agents
 
 "Not installed" agents have an Install button (New session dialog, Settings → Agents) that installs them on that

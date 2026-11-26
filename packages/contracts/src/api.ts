@@ -16,6 +16,7 @@ import {
   Platform,
   QuestionAnswers,
   Project,
+  ProjectGroup,
   PushSubscriptionInfo,
   RemoteMode,
   RemoteStatus,
@@ -111,6 +112,15 @@ export const HubMethods = {
   "projects.create": { params: z.object({ name: z.string().min(1) }), result: Project },
   "projects.rename": { params: z.object({ projectId: z.string(), name: z.string().min(1) }), result: Project },
   "projects.remove": { params: z.object({ projectId: z.string() }), result: Ok },
+  /** Puts a project in a sidebar group (null: no group). */
+  "projects.setGroup": { params: z.object({ projectId: z.string(), groupId: z.string().nullable() }), result: Ok },
+  /** Folds a project up (or out) in the sidebar. */
+  "projects.setCollapsed": { params: z.object({ projectId: z.string(), collapsed: z.boolean() }), result: Ok },
+  "projectGroups.create": { params: z.object({ name: z.string().trim().min(1).max(100) }), result: ProjectGroup },
+  "projectGroups.rename": { params: z.object({ groupId: z.string(), name: z.string().trim().min(1).max(100) }), result: Ok },
+  /** Deletes a group; its projects stay, without a group. */
+  "projectGroups.remove": { params: z.object({ groupId: z.string() }), result: Ok },
+  "projectGroups.setCollapsed": { params: z.object({ groupId: z.string(), collapsed: z.boolean() }), result: Ok },
 
   /** Adds a location: a repository instance (default; must be a git checkout) or a folder (must not be one). */
   // ---- work-item workspaces ---------------------------------------------------

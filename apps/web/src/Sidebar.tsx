@@ -1,16 +1,17 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { ChevronRight, Folder, FolderGit2, Pin, Plus, Server, Settings } from "lucide-react";
+import { Menu } from "@base-ui/react/menu";
+import { Check, ChevronRight, Folder, FolderGit2, FolderPlus, Layers, MoreHorizontal, Pencil, Pin, Plus, Server, Settings, Trash2, X } from "lucide-react";
 import { useState } from "react";
-import { groupSessions, type Project, type Session, type Snapshot } from "@projai/contracts";
+import { groupSessions, type Project, type ProjectGroup, type Session, type Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
 import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { SessionMenu } from "./session/SessionMenu.tsx";
 import { TrackerIcon } from "./trackers.tsx";
 import { SidebarPluginSections } from "./plugins.tsx";
-import { useHub } from "./hub.ts";
+import { call, useHub } from "./hub.ts";
 import { RepoActions, repoSync, SyncCounts, SyncDot } from "./repo.tsx";
-import { cx, IconButton } from "./ui.tsx";
+import { attempt, cx, IconButton } from "./ui.tsx";
 
 export function Sidebar() {
   const snapshot = useHub((s) => s.snapshot);
@@ -32,9 +33,27 @@ export function Sidebar() {
             className={cx("size-1.5 rounded-full", conn === "open" ? "bg-ok" : conn === "connecting" ? "bg-warn animate-pulse" : "bg-bad")}
           />
         </div>
-        <IconButton label="New project" onClick={() => setNewProject(true)}>
-          <Plus />
-        </IconButton>
+        <Menu.Root>
+          <Menu.Trigger
+            aria-label="New project or group"
+            title="New project or group"
+            className="inline-flex size-6 items-center justify-center rounded text-muted hover:bg-line hover:text-fg data-[popup-open]:bg-line [&_svg]:size-3.5"
+          >
+            <Plus />
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Positioner align="end" sideOffset={4} className="no-drag z-50">
+              <Menu.Popup className="no-drag w-[200px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
+                <Menu.Item className={menuItem} onClick={() => setNewProject(true)}>
+                  <FolderPlus /> New project…
+                </Menu.Item>
+                <Menu.Item className={menuItem} onClick={() => void newGroup()}>
+                  <Layers /> New group…
+                </Menu.Item>
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
       </div>
 
       <nav className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
@@ -47,7 +66,7 @@ export function Sidebar() {
             Create your first project
           </button>
         )}
-        {snapshot?.projects.map((p) => <ProjectGroup key={p.id} project={p} snapshot={snapshot} />)}
+        {snapshot && <ProjectTree snapshot={snapshot} />}
       </nav>
 
       <SidebarPluginSections scope={{ project: snapshot?.projects.find((p) => p.id === params.projectId) ?? null, repo: null, session: null }} />
@@ -84,8 +103,149 @@ export function Sidebar() {
   );
 }
 
-function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snapshot }) {
-  const [open, setOpen] = useState(true);
+const menuItem =
+  "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised [&_svg]:size-3.5 [&_svg]:text-muted";
+
+/** Asks for a name and makes a sidebar group; returns its id. */
+async function newGroup(): Promise<string | null> {
+  const name = prompt("Name of the new group")?.trim();
+  if (!name) return null;
+  const g = await attempt(() => call("projectGroups.create", { name }));
+  return g ? g.id : null;
+}
+
+/** Whether any of these projects has a session waiting for you (an approval or a question). */
+const needsYou = (snapshot: Snapshot, projectIds: string[]) =>
+  snapshot.sessions.some((s) => projectIds.includes(s.projectId) && s.status === "awaiting-approval");
+
+/** Groups first (each can be folded up), then the projects that aren't in one. */
+function ProjectTree({ snapshot }: { snapshot: Snapshot }) {
+  const groups = snapshot.projectGroups;
+  const grouped = new Set(groups.map((g) => g.id));
+  const loose = snapshot.projects.filter((p) => !p.groupId || !grouped.has(p.groupId));
+  return (
+    <>
+      {groups.map((g) => (
+        <GroupSection key={g.id} group={g} projects={snapshot.projects.filter((p) => p.groupId === g.id)} snapshot={snapshot} />
+      ))}
+      {groups.length > 0 && loose.length > 0 && <div className="mx-2 mt-2 border-t border-line" />}
+      {loose.map((p) => (
+        <ProjectItem key={p.id} project={p} snapshot={snapshot} />
+      ))}
+    </>
+  );
+}
+
+function GroupSection({ group, projects, snapshot }: { group: ProjectGroup; projects: Project[]; snapshot: Snapshot }) {
+  const open = !group.collapsed;
+  const waiting = !open && needsYou(snapshot, projects.map((p) => p.id));
+  return (
+    <div className="mt-2">
+      <div className="group/grp flex h-7 items-center gap-1 rounded-md pr-1 pl-1 hover:bg-raised">
+        <button
+          type="button"
+          onClick={() => void attempt(() => call("projectGroups.setCollapsed", { groupId: group.id, collapsed: open }))}
+          className="flex min-w-0 flex-1 items-center gap-1 text-left"
+          title={open ? "Fold up" : "Unfold"}
+        >
+          <ChevronRight className={cx("size-3.5 shrink-0 text-faint transition-transform", open && "rotate-90")} />
+          <span className="truncate text-[11.5px] font-semibold tracking-wide text-muted uppercase">{group.name}</span>
+          <span className="shrink-0 text-[11px] text-faint">{projects.length}</span>
+          {waiting && <span title="An agent is waiting for you" className="ml-1 size-1.5 shrink-0 rounded-full bg-warn" />}
+        </button>
+        <Menu.Root>
+          <Menu.Trigger
+            aria-label="Group options"
+            className="invisible inline-flex size-5 items-center justify-center rounded text-muted max-md:visible group-hover/grp:visible hover:bg-line hover:text-fg data-[popup-open]:visible data-[popup-open]:bg-line [&_svg]:size-3.5"
+          >
+            <MoreHorizontal />
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Positioner align="end" sideOffset={4} className="no-drag z-50">
+              <Menu.Popup className="no-drag w-[200px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
+                <Menu.Item
+                  className={menuItem}
+                  onClick={() => {
+                    const name = prompt("Rename group", group.name)?.trim();
+                    if (name && name !== group.name) void attempt(() => call("projectGroups.rename", { groupId: group.id, name }));
+                  }}
+                >
+                  <Pencil /> Rename…
+                </Menu.Item>
+                <Menu.Item
+                  className={menuItem}
+                  onClick={() => {
+                    if (confirm(`Delete the group "${group.name}"? Its projects stay, without a group.`))
+                      void attempt(() => call("projectGroups.remove", { groupId: group.id }));
+                  }}
+                >
+                  <Trash2 /> Delete group
+                </Menu.Item>
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
+      </div>
+      {open && (
+        <div className="pl-2">
+          {projects.length === 0 && <p className="px-2 py-1 text-[11.5px] text-faint">No projects. Move one here from its ⋯ menu.</p>}
+          {projects.map((p) => (
+            <ProjectItem key={p.id} project={p} snapshot={snapshot} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Move a project between groups. */
+function ProjectMenu({ project, groups }: { project: Project; groups: ProjectGroup[] }) {
+  const move = (groupId: string | null) => void attempt(() => call("projects.setGroup", { projectId: project.id, groupId }));
+  return (
+    <Menu.Root>
+      <Menu.Trigger
+        aria-label="Project options"
+        className="invisible inline-flex size-5 items-center justify-center rounded text-muted max-md:visible group-hover:visible hover:bg-line hover:text-fg data-[popup-open]:visible data-[popup-open]:bg-line [&_svg]:size-3.5"
+      >
+        <MoreHorizontal />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner align="end" sideOffset={4} className="no-drag z-50">
+          <Menu.Popup className="no-drag w-[220px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
+            <div className="px-2.5 pt-1 pb-0.5 text-[11px] text-faint">Move to group</div>
+            {groups.map((g) => (
+              <Menu.Item key={g.id} className={menuItem} disabled={project.groupId === g.id} onClick={() => move(g.id)}>
+                {project.groupId === g.id ? <Check /> : <Layers />} {g.name}
+              </Menu.Item>
+            ))}
+            <Menu.Item
+              className={menuItem}
+              onClick={async () => {
+                const id = await newGroup();
+                if (id) move(id);
+              }}
+            >
+              <Plus /> New group…
+            </Menu.Item>
+            {project.groupId && (
+              <>
+                <Menu.Separator className="my-1 h-px bg-line" />
+                <Menu.Item className={menuItem} onClick={() => move(null)}>
+                  <X /> Take out of its group
+                </Menu.Item>
+              </>
+            )}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+function ProjectItem({ project, snapshot }: { project: Project; snapshot: Snapshot }) {
+  // Folded up or not is kept on the hub, so it's the same on every device.
+  const open = !project.collapsed;
+  const setOpen = (o: boolean) => void attempt(() => call("projects.setCollapsed", { projectId: project.id, collapsed: !o }));
   const [newSession, setNewSession] = useState(false);
   const params = useParams({ strict: false });
   // Repository instances first, then folders.
@@ -116,7 +276,9 @@ function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snaps
         >
           {tracker && <TrackerIcon kind={tracker.kind} className="text-faint" />}
           <span className="truncate">{project.name}</span>
+          {!open && needsYou(snapshot, [project.id]) && <span title="An agent is waiting for you" className="size-1.5 shrink-0 rounded-full bg-warn" />}
         </Link>
+        <ProjectMenu project={project} groups={snapshot.projectGroups} />
         <IconButton
           label="New agent session"
           className="invisible size-5 group-hover:visible"

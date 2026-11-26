@@ -44,6 +44,8 @@ from lists, polling and scans. Skill directories (Settings → Skills, `HubSetti
 agent computer by hostd `skills.ts` as a `projai-skills` plugin for Claude; ACP agents get `skillsContext` paths.
 Agents can be installed from projAI on Linux, macOS and Windows computers (`agents.install`, hostd `install.ts`,
 `installCommand` in contracts); hostd adds the login-shell/registry PATH and installer folders to its own PATH.
+Sidebar project groups (`projectGroups.*`, `Project.groupId`) and folding of groups and projects (`collapsed`) are kept
+on the hub, so every device shows the same sidebar.
 Diff-tool compare and worktrees are planned; don't build them unless asked. Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
 instances and sessions can (optionally) be associated with their work items.

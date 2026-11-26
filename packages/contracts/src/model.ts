@@ -42,9 +42,22 @@ export const Project = z.object({
    * Null for custom projects, which you name yourself.
    */
   nameTrackerId: z.string().nullable(),
+  /** The sidebar group it's in, if any. */
+  groupId: z.string().nullable(),
+  /** Folded up in the sidebar (remembered on the hub, so every device shows the same). */
+  collapsed: z.boolean(),
   createdAt: z.string(),
 });
 export type Project = z.infer<typeof Project>;
+
+/** A named group of projects in the sidebar, which can be folded up. */
+export const ProjectGroup = z.object({
+  id: z.string(),
+  name: z.string(),
+  collapsed: z.boolean(),
+  createdAt: z.string(),
+});
+export type ProjectGroup = z.infer<typeof ProjectGroup>;
 
 /** What a location is: a repository instance (a git checkout) or a plain folder. */
 export const LocationKind = z.enum(["git", "folder"]);
@@ -378,6 +391,7 @@ export const Snapshot = z.object({
   hosts: z.array(Host),
   hostStates: z.array(HostState),
   projects: z.array(Project),
+  projectGroups: z.array(ProjectGroup),
   repos: z.array(Repo),
   repoStatuses: z.array(RepoStatus),
   sessions: z.array(Session),

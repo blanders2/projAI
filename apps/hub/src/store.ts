@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DEFAULT_SETTINGS, HubSettings as HubSettingsSchema } from "@projai/contracts";
-import type { Device, HubSettings, PushSubscriptionInfo, Host, Platform, Project, Repo, Session, SessionEvent, StoredEvent } from "@projai/contracts";
+import type { Device, HubSettings, PushSubscriptionInfo, Host, Platform, Project, ProjectGroup, Repo, Session, SessionEvent, StoredEvent } from "@projai/contracts";
 
 export const LOCAL_HOST_ID = "local";
 
@@ -19,6 +19,12 @@ CREATE TABLE IF NOT EXISTS hosts (
 CREATE TABLE IF NOT EXISTS projects (
   id          TEXT PRIMARY KEY,
   name        TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_groups (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  collapsed   INTEGER NOT NULL DEFAULT 0,
   created_at  TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS repos (
@@ -145,6 +151,8 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["tracker_accounts", "auth", "TEXT NOT NULL DEFAULT 'token'"],
   ["sessions", "locations", "TEXT NOT NULL DEFAULT '[]'"],
   ["repos", "archived", "INTEGER NOT NULL DEFAULT 0"],
+  ["projects", "group_id", "TEXT"],
+  ["projects", "collapsed", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 type Row = Record<string, unknown>;
@@ -162,6 +170,8 @@ const toProject = (r: Row): Project => ({
   id: String(r.id),
   name: String(r.name),
   nameTrackerId: s(r.name_tracker_id),
+  groupId: s(r.group_id),
+  collapsed: Number(r.collapsed) === 1,
   createdAt: String(r.created_at),
 });
 const toRepo = (r: Row): Repo => ({
@@ -297,7 +307,7 @@ export class Store {
     return (this.db.prepare("SELECT * FROM projects ORDER BY created_at").all() as Row[]).map(toProject);
   }
   createProject(name: string): Project {
-    const p: Project = { id: randomUUID(), name, nameTrackerId: null, createdAt: new Date().toISOString() };
+    const p: Project = { id: randomUUID(), name, nameTrackerId: null, groupId: null, collapsed: false, createdAt: new Date().toISOString() };
     this.db.prepare("INSERT INTO projects (id, name, created_at) VALUES (?, ?, ?)").run(p.id, p.name, p.createdAt);
     return p;
   }
@@ -311,6 +321,40 @@ export class Store {
     if (name !== undefined) this.db.prepare("UPDATE projects SET name = ?, name_tracker_id = ? WHERE id = ?").run(name, trackerId, id);
     else this.db.prepare("UPDATE projects SET name_tracker_id = ? WHERE id = ?").run(trackerId, id);
   }
+  setProjectGroup(id: string, groupId: string | null) {
+    if (groupId && !this.db.prepare("SELECT 1 FROM project_groups WHERE id = ?").get(groupId)) throw new Error("No such group");
+    if (Number(this.db.prepare("UPDATE projects SET group_id = ? WHERE id = ?").run(groupId, id).changes) === 0) throw new Error("No such project");
+  }
+  setProjectCollapsed(id: string, collapsed: boolean) {
+    this.db.prepare("UPDATE projects SET collapsed = ? WHERE id = ?").run(collapsed ? 1 : 0, id);
+  }
+
+  // sidebar groups of projects
+  listProjectGroups(): ProjectGroup[] {
+    return (this.db.prepare("SELECT * FROM project_groups ORDER BY name COLLATE NOCASE, created_at").all() as Row[]).map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      collapsed: Number(r.collapsed) === 1,
+      createdAt: String(r.created_at),
+    }));
+  }
+  createProjectGroup(name: string): ProjectGroup {
+    const g: ProjectGroup = { id: randomUUID(), name, collapsed: false, createdAt: new Date().toISOString() };
+    this.db.prepare("INSERT INTO project_groups (id, name, collapsed, created_at) VALUES (?, ?, 0, ?)").run(g.id, g.name, g.createdAt);
+    return g;
+  }
+  renameProjectGroup(id: string, name: string) {
+    if (Number(this.db.prepare("UPDATE project_groups SET name = ? WHERE id = ?").run(name, id).changes) === 0) throw new Error("No such group");
+  }
+  setProjectGroupCollapsed(id: string, collapsed: boolean) {
+    this.db.prepare("UPDATE project_groups SET collapsed = ? WHERE id = ?").run(collapsed ? 1 : 0, id);
+  }
+  /** Its projects stay, without a group. */
+  removeProjectGroup(id: string) {
+    this.db.prepare("UPDATE projects SET group_id = NULL WHERE group_id = ?").run(id);
+    this.db.prepare("DELETE FROM project_groups WHERE id = ?").run(id);
+  }
+
   getProject(id: string): Project | undefined {
     const r = this.db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as Row | undefined;
     return r ? toProject(r) : undefined;
