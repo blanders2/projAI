@@ -48,7 +48,8 @@ Sidebar project groups (`projectGroups.*`, `Project.groupId`) and folding of gro
 on the hub, so every device shows the same sidebar.
 Compare in your diff tool (roadmap 15): `CompareService` (hub), `compare.*` (local-only), `Session.baseCommit`,
 `HubSettings.diffTool`, presets and placeholders in contracts `compare.ts`; tests use `fixtures/fake-diff.mjs`.
-Worktrees are planned; don't build them unless asked. Decided: projAI
+Planned, not built (don't build unless asked): a version-control layer in hostd (roadmap 16), worktrees for sessions
+(17) and SVN support (18). Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
 instances and sessions can (optionally) be associated with their work items.
 

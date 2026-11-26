@@ -268,7 +268,10 @@ Session status: `starting → idle ⇄ running ⇄ awaiting-approval`, and `stop
    `session/list` where agents support it. Done: model and mode pickers, images and @-mentions. Still open: full
    markdown rendering, agents that keep running when the app closes.
 4. **Embedded terminal** (xterm.js over a hostd PTY: node-pty on Linux, ConPTY on Windows).
-5. **Worktrees per session**, diff review, commit/push/PR.
+5. **Worktrees per session**, diff review, commit/push/PR. Now split up: a branch and checkout per work item is
+   done by work-item workspaces (fresh clones, see below); diff review by stage 15 (in your diff tool); worktrees
+   for sessions are stage 17, behind the version-control layer of stage 16. Commit, push and pull requests from
+   projAI are still open (agents do them today, with your approval).
 6. **Phone access (done):** remote listener with device pairing, Tailscale HTTPS or direct, background service,
    phone layout, home-screen manifest, push notifications for approvals. Next: macOS/Windows background
    services, packaging and auto-update.
@@ -298,7 +301,7 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
     @-mentions (from a folder walk instead of `git ls-files`, which hostd already falls back to), Claude rewind
     (Claude Code's own file checkpoints don't need git), and opening Claude Code conversations had in that folder in
     the terminal. What differs: no git status or sync dot on the folder, and no branch or worktree per session
-    (stage 5); diffs come from the agent's edits, not from git. The New session dialog offers folders next to
+    (stage 17); diffs come from the agent's edits, not from git. The New session dialog offers folders next to
     repository instances, and session rows show the folder in place of the repository.
 11. **Trackers (read-only) (done, first cut).** What's built: tracker accounts in Settings → Trackers (GitHub: a
     token, or the GitHub CLI's login on the hub computer; GitHub Enterprise via its address; Plan.io site + API key),
@@ -384,8 +387,8 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
       permission prompt showing the exact text. A local Claude Code plugin (`~/.projai/claude-plugin`, skill
       `work-item`, invoked as `/projai:work-item`) tells Claude how to use them.
     - *Triage*: filters for assignee and "being worked on / no sessions yet", with each session's status on its chip.
-    Not yet: a branch and worktree per item (needs stage 5), the tools for ACP agents (they need a stdio MCP
-    server), and the time entry's own comment field separate from the comment.
+    A branch per item is now done by work-item workspaces (see below). Not yet: the tools for ACP agents (they
+    need a stdio MCP server), and the time entry's own comment field separate from the comment.
     Original plan: the loop from "someone filed a bug" to "it's fixed and the tracker says so",
     without leaving projAI. Built in steps, each useful on its own:
     1. *Start from a work item.* A "Start session" button on any work item opens the New session dialog with the
@@ -395,7 +398,7 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
        edit the message before it goes out.
     2. *Keep the link.* A session started from a work item is associated with it (as in stage 11), with that item
        as its main one. One work item can have several sessions (a first attempt, a follow-up).
-    3. *A branch per work item.* With worktrees (stage 5), a session started from an item gets its own branch and
+    3. *A branch per work item* (done by work-item workspaces, with clones). With worktrees (stage 17), a session started from an item gets its own branch and
        worktree, named from the item (e.g. `fix/123-login-timeout`), so parallel work on different items doesn't
        collide.
     4. *Report back.* From the session, post a comment to the item: a summary of what changed (written by the
@@ -572,6 +575,56 @@ Working across computers:
     Files on other computers are first copied (scp) into a temporary folder, labelled with their computer and path,
     and changes made in the diff tool to those copies are not sent back automatically. Launching the diff tool is
     local-only, like opening VS Code.
+
+Version control beyond git:
+
+16. **A version-control layer.** Today git is assumed in a few places; they move behind one interface in hostd
+    (`vcs/git.ts` now, `vcs/svn.ts` later), so the rest of projAI doesn't care which system a location uses:
+    - *status*: what the live status shows (branch or path, revision, changed files, behind/ahead where it applies,
+      the remote's identity);
+    - *changes since a revision* and *a file at a revision* (session Changes and Compare, stage 15);
+    - *a separate checkout* (workspaces now; worktrees in stage 17);
+    - *identity* (what groups instances into one repository: the normalized remote for git, the repository UUID
+      for SVN) and the *file list* (@-mentions, Files).
+    `Repo.kind` becomes `git | svn | folder`, detected when a location is added. `RepoStatus` is generalized (a
+    "branch" can be an SVN path like `branches/foo`; a revision can be a commit hash or a number).
+
+17. **Worktrees.** Sessions that aren't tied to a work item can get their own checkout too, so two sessions in the
+    same repository instance can work on different branches at once:
+    - "New session → in a new worktree": `git worktree add` from the instance on that computer (instant, no
+      download; it shares the instance's history), on a new or existing branch, in a folder next to the instance
+      (or a configured place). It joins the project as an instance linked to its parent instance.
+    - Finishing: remove it with `git worktree remove` (projAI warns about uncommitted or unpushed work first), or
+      keep it. Unlike workspaces, a worktree stays tied to its parent checkout, so it isn't moved to an archive;
+      its session logs can still be saved.
+    - Work-item workspaces could offer worktrees instead of clones when an instance already exists on that computer
+      and you don't need to archive the folder.
+    - Behind stage 16's "separate checkout": for SVN it is simply another checkout.
+    Open questions: where worktrees go by default; whether a session in a worktree should show its parent
+    instance; whether removing a session's worktree should be part of marking the session complete.
+
+18. **SVN.** Subversion locations work like git ones, through stage 16's layer (`vcs/svn.ts`, using the `svn`
+    command on each computer with `--xml` output, so hostd needs no new libraries; `--non-interactive`, like git
+    without prompts):
+    - *Status*: `svn info --xml` and `svn status --xml`; the "branch" is the path in the repository (`trunk`,
+      `branches/foo`), the revision is the working copy's; "behind" comes from `svn status -u` (asks the server,
+      the equivalent of fetch, on the same interval). There is no "ahead": SVN has no local commits.
+    - *Repositories*: instances are grouped by the repository's UUID (`svn info`), the same repository under any URL.
+    - *Session changes and Compare*: the revision at the session's start is recorded; changes come from
+      `svn diff --summarize -r N` and `svn status`, a file at that revision from `svn cat -r N`.
+    - *Workspaces*: `svn checkout` of the branch's URL. Making a new branch (`svn copy`) is a commit on the server,
+      so it is always confirmed first.
+    - *Agents*: they work in SVN checkouts as they are and run `svn` like any command; Claude's rewind uses its own
+      file checkpoints. An agent's `svn commit` goes straight to the server for everyone, so commits always ask
+      you first.
+    - *Signing in*: `svn+ssh://` uses the computer's SSH keys (as git does); `https://` uses SVN's cached
+      credentials (`~/.subversion/auth`), set up once on each computer.
+    - *Computers*: `svn` on PATH on each one (Linux/macOS packages; on Windows the command-line tools from
+      TortoiseSVN's installer, or SlikSVN). The agent installer (Settings → Agents) could offer it like the agents.
+    - `git svn` (git on top of an SVN repository) could be a stopgap, but it is slow on large repositories and
+      awkward with SVN branches.
+    Open questions: the repository layout (`trunk/branches/tags` or not), whether servers are `svn+ssh://` or
+    `https://`, and whether externals (`svn:externals`) need showing.
 
 ## Work-item workspaces
 
