@@ -118,6 +118,10 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
   hub stores them in its `settings` table). Add new preferences there rather than in browser storage, and add a
   section to `SECTIONS` for new configuration UI. Zustand selectors must not return a fresh `[]`/`{}` (use a shared
   constant), or React re-renders forever.
+- **Session Details panel** (`apps/web/src/session/DetailsPanel.tsx`): the collapsible column left of the transcript
+  (a drawer on phones) with project, where it runs, other locations, work items, workspace and session info. New
+  per-session features go in as a section in `DETAIL_SECTIONS` (return null to hide it); its open/folded state is
+  `HubSettings.sessionPanel`.
 - **Session lists are per project** and ordered by `groupSessions` (contracts): pinned, open, then completed. Use
   it for any new session list. `renamed` sessions keep their title; completing ends an idle agent and unpins.
 - **Attachments:** images are uploaded to the hub (`attachments.upload`, files in `<dataDir>/attachments`) and

@@ -159,6 +159,7 @@ describe("hub end to end", () => {
       workItemStart: "plan",
       workspaceRoot: "~/projai-work",
       skillDirs: [],
+      sessionPanel: { open: true, collapsed: [] },
       notify: { approvals: true, turnEnd: false, failures: true },
     });
     const next = await client.call("settings.update", { fetchIntervalMin: 0, defaultAgent: "claude", notify: { turnEnd: true } });

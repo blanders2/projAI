@@ -1,17 +1,16 @@
 import { activeMention, IMAGE_TYPES, mentionText, reduceTranscript, type Attachment } from "@projai/contracts";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowUp, Boxes, ChevronRight, CircleCheck, Folder, FolderGit2, ImageIcon, Pin, ListPlus, Loader2, Monitor, Paperclip, Plus, Send, Server, Square, Trash2, X } from "lucide-react";
+import { useNavigate, useParams } from "@tanstack/react-router";
+import { ArrowUp, CircleCheck, ImageIcon, Pin, ListPlus, Loader2, PanelLeftClose, PanelLeftOpen, Paperclip, Send, Square, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { attachmentUrl, call, useHub, useTranscript } from "../hub.ts";
 import { clearSessionNotifications } from "../notifications.ts";
 import { AgentWorkbench } from "../plugins.tsx";
-import { hostLabel } from "../repo.tsx";
-import { LocationChips, LocationsDialog, useSessionLocations, type SessionLocationView } from "./locations.tsx";
-import { attempt, Button, cx, MenuButton, toast } from "../ui.tsx";
+import { LocationsDialog, useSessionLocations, type SessionLocationView } from "./locations.tsx";
+import { DetailsPanel, useSessionPanel } from "./DetailsPanel.tsx";
+import { attempt, Button, cx, IconButton, MenuButton, toast } from "../ui.tsx";
 import { create } from "zustand";
 import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
 import type { QueuedMessage, Session, SessionControls, SessionUsage } from "@projai/contracts";
-import { LinkChips, TrackerIcon, useSessionLinks } from "../trackers.tsx";
 import { ControlsBar, cycleModes, setMode } from "./ControlsBar.tsx";
 import { RewindDialog } from "./RewindDialog.tsx";
 import { RenameSessionDialog, SessionMenu } from "./SessionMenu.tsx";
@@ -33,10 +32,11 @@ export function SessionView() {
   const session = snapshot?.sessions.find((s) => s.id === sessionId);
   const repo = snapshot?.repos.find((r) => r.id === session?.repoId) ?? null;
   const project = snapshot?.projects.find((p) => p.id === session?.projectId) ?? null;
-  const host = snapshot?.hosts.find((h) => h.id === repo?.hostId);
   const transcript = useMemo(() => reduceTranscript(events ?? []), [events]);
   const locations = useSessionLocations(session);
   const [editingLocations, setEditingLocations] = useState(false);
+  const panel = useSessionPanel();
+  const [phoneDetails, setPhoneDetails] = useState(false);
 
   // Looking at the session answers its notification.
   useEffect(() => {
@@ -73,6 +73,17 @@ export function SessionView() {
     <div className="flex h-full flex-col">
       <header className="titlebar titlebar-trailing flex h-11 shrink-0 items-center gap-2.5 border-b border-line px-5">
         <MenuButton />
+        {/* The Details panel: a column on wide screens (remembered on the hub), a drawer on phones. */}
+        <IconButton
+          label={panel.open ? "Hide details" : "Show details"}
+          className="hidden md:inline-flex"
+          onClick={() => panel.setOpen(!panel.open)}
+        >
+          {panel.open ? <PanelLeftClose /> : <PanelLeftOpen />}
+        </IconButton>
+        <IconButton label="Details" className="md:hidden" onClick={() => setPhoneDetails(true)}>
+          <PanelLeftOpen />
+        </IconButton>
         <AgentBadge agent={session.agent} />
         <h1
           className="min-w-0 truncate text-[14px] font-semibold"
@@ -114,7 +125,15 @@ export function SessionView() {
         <RenameSessionDialog session={session} open={renaming} onOpenChange={setRenaming} />
       </header>
 
-      <SessionContextBar session={session} locations={locations} onEditLocations={() => setEditingLocations(true)} />
+      <div className="flex min-h-0 flex-1">
+      <DetailsPanel
+        session={session}
+        locations={locations}
+        onEditLocations={() => setEditingLocations(true)}
+        phoneOpen={phoneDetails}
+        onPhoneClose={() => setPhoneDetails(false)}
+      />
+      <div className="flex min-w-0 flex-1 flex-col">
       <AgentWorkbench scope={{ project, repo, session }}>
         <div className="flex h-full flex-col">
           <div
@@ -170,64 +189,13 @@ export function SessionView() {
           <LocationsDialog session={session} open={editingLocations} onOpenChange={setEditingLocations} />
         </div>
       </AgentWorkbench>
+      </div>
+      </div>
     </div>
   );
 }
 
 /** The work items this session is associated with (main one starred), under the header. */
-/**
- * Where this session is, always in view under the header: its project, the repository or folder it runs in (with
- * branch, computer and path), the other locations it also works in, and its work items.
- */
-function SessionContextBar({ session, locations, onEditLocations }: { session: Session; locations: SessionLocationView[]; onEditLocations: () => void }) {
-  const links = useSessionLinks(session.id);
-  const snapshot = useHub((s) => s.snapshot);
-  if (!snapshot) return null;
-  const project = snapshot.projects.find((p) => p.id === session.projectId);
-  const tracker = project?.nameTrackerId ? snapshot.projectTrackers.find((t) => t.id === project.nameTrackerId) : undefined;
-  const main = locations.find((l) => l.main);
-  const others = locations.filter((l) => !l.main);
-  const branch = main ? snapshot.repoStatuses.find((st) => st.repoId === main.repo.id)?.git?.branch : null;
-  const HostIcon = main?.host?.kind === "ssh" ? Server : Monitor;
-  return (
-    <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-5 py-1.5 text-[12px]">
-      {project && (
-        <Link to="/projects/$projectId" params={{ projectId: project.id }} className="inline-flex min-w-0 items-center gap-1 font-medium text-muted hover:text-fg" title="Project">
-          {tracker ? <TrackerIcon kind={tracker.kind} /> : <Boxes className="size-3.5 shrink-0" />}
-          <span className="max-w-[200px] truncate">{project.name}</span>
-        </Link>
-      )}
-      {main && (
-        <>
-          <ChevronRight className="size-3 shrink-0 text-faint" />
-          <span className="inline-flex min-w-0 items-center gap-1 text-fg" title={main.repo.kind === "folder" ? "Folder" : "Repository instance"}>
-            {main.repo.kind === "folder" ? <Folder className="size-3.5 shrink-0 text-faint" /> : <FolderGit2 className="size-3.5 shrink-0 text-faint" />}
-            <span className="max-w-[180px] truncate">{main.repo.name}</span>
-          </span>
-          {branch && <span className="max-w-[160px] truncate rounded bg-raised px-1.5 font-mono text-[11px] text-muted">{branch}</span>}
-          <span className="inline-flex min-w-0 items-center gap-1 text-muted" title={`${main.repo.path} on ${hostLabel(main.host)}`}>
-            <HostIcon className="size-3.5 shrink-0 text-faint" />
-            {hostLabel(main.host)}
-            <span className="hidden max-w-[320px] truncate font-mono text-[11px] text-faint sm:inline">{main.repo.path}</span>
-          </span>
-        </>
-      )}
-      {others.length > 0 && (
-        <span className="inline-flex min-w-0 items-center gap-1 text-faint" title="Other locations this session works in (click to change)">
-          <Plus className="size-3 shrink-0" />
-          <LocationChips locations={others} onEdit={onEditLocations} />
-        </span>
-      )}
-      {links.length > 0 && (
-        <span className="inline-flex min-w-0 items-center gap-1.5 md:ml-auto">
-          <span className="text-[11px] text-faint">Work item{links.length === 1 ? "" : "s"}</span>
-          <LinkChips links={links} snapshot={snapshot} show="items" />
-        </span>
-      )}
-    </div>
-  );
-}
-
 function EmptyState({ agent, status, info }: { agent: string; status: string; info: string | null }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center text-muted">

@@ -368,6 +368,8 @@ export const HubSettings = z.object({
   /** What sends a notification (push to paired devices, or this computer's own notifications). */
   /** Where work-item workspaces go on each computer ("~" is that computer's home); archived ones in `<root>/archive`. */
   workspaceRoot: z.string().min(1),
+  /** The session window's Details panel (left): shown or not on wide screens, and which sections are folded up. */
+  sessionPanel: z.object({ open: z.boolean(), collapsed: z.array(z.string()) }),
   /** Skill directories given to every agent in every project (Settings → Skills). */
   skillDirs: z.array(SkillDir),
   notify: z.object({
@@ -387,6 +389,7 @@ export const DEFAULT_SETTINGS: HubSettings = {
   workItemStart: "plan",
   workspaceRoot: "~/projai-work",
   skillDirs: [],
+  sessionPanel: { open: true, collapsed: [] },
   notify: { approvals: true, turnEnd: false, failures: true },
 };
 
