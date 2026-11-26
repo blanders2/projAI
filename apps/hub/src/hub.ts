@@ -30,6 +30,7 @@ import { SessionManager } from "./sessions.ts";
 import type { TokenSource, TrackerClient } from "./trackerClients.ts";
 import { TrackerService } from "./trackerService.ts";
 import { ArtifactService } from "./artifactService.ts";
+import { WorkspaceService } from "./workspaceService.ts";
 import { Store } from "./store.ts";
 
 export interface HubOptions {
@@ -87,6 +88,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     projectTrackers: trackers.data.listTrackers(),
     localWorkItems: trackers.data.listLocalItems(),
     workItemLinks: trackers.data.listLinks(),
+    workspaces: workspaces.list(),
   });
 
   // Coalesce bursts of changes (e.g. 20 repos refreshing) into one push.
@@ -167,6 +169,20 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     (sessionId) => trackers.sessionHasItems(sessionId),
     () => artifacts.exports(),
   );
+  const workspaces: WorkspaceService = new WorkspaceService(store, hosts, changed, log, {
+    sessions,
+    associate: (item, repoId) => void trackers.associate(item, { sessionId: null, repoId }, null),
+    itemSessions: (itemKey) => trackers.data.listLinks().flatMap((l) => (l.itemKey === itemKey && l.sessionId ? [l.sessionId] : [])),
+    reposAdded: (ids) => {
+      for (const id of ids) {
+        void statuses.refresh(id, false);
+        void artifacts.scan(id);
+      }
+    },
+    reposArchived: (ids) => {
+      for (const id of ids) statuses.forget(id);
+    },
+  });
   /** Stops the agents of sessions that are about to disappear with their repo or project. */
   const stopSessionsWhere = async (match: (s: { repoId: string; projectId: string }) => boolean) => {
     await Promise.all(store.listSessions().filter(match).map((s) => sessions.stop(s.id).catch(() => {})));
@@ -280,6 +296,8 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       changed();
       return { ok: true as const };
     },
+    "workspaces.create": (p) => workspaces.create(p),
+    "workspaces.archive": ({ workspaceId }) => workspaces.archive(workspaceId),
     "trackers.addAccount": ({ kind, baseUrl, token, auth }) => trackers.addAccount(kind, baseUrl, token, auth),
     "trackers.removeAccount": ({ accountId }) => {
       trackers.removeAccount(accountId);

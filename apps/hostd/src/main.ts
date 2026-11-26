@@ -8,9 +8,10 @@ import { workItemPlugin } from "./workItemTools.ts";
 import { hashTree, readTree, renderArtifact, scanArtifacts, writeFiles } from "./artifacts.ts";
 import { listDir } from "./fs.ts";
 import { inside, runLocationTool } from "./locationFiles.ts";
+import { archiveWorkspace, createWorkspace } from "./workspace.ts";
 import { gitStatus, sshCheck } from "./git.ts";
 
-export const HOSTD_VERSION = "0.10.0";
+export const HOSTD_VERSION = "0.11.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -35,6 +36,8 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
     }),
     "git.status": ({ path, fetch }) => gitStatus(path, fetch),
     "git.sshCheck": ({ server }) => sshCheck(server),
+    "workspace.create": ({ dir, branch, remotes }) => createWorkspace(dir, branch, remotes),
+    "workspace.archive": ({ dir, archiveDir, files }) => archiveWorkspace(dir, archiveDir, files),
     "fs.list": ({ path }) => listDir(path),
     "fs.searchFiles": async ({ path, query, limit }) => ({ files: await searchFiles(path, query, limit) }),
     "claude.sessions": ({ cwd }) => claudeSessions(cwd),

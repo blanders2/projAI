@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ProjectTracker, TrackerAccount, WorkItem, WorkItemLink } from "./trackers.ts";
 import { ArtifactCopy, ArtifactRule, LocationArtifacts } from "./artifacts.ts";
+import { Workspace } from "./workspaces.ts";
 
 /** A machine that repositories live on. "local" is the machine running the hub. */
 export const HostKind = z.enum(["local", "ssh"]);
@@ -62,6 +63,8 @@ export const Repo = z.object({
   path: z.string(),
   /** Its git remote, as last seen; instances with the same (normalized) remote are one repository. */
   remoteUrl: z.string().nullable(),
+  /** Part of an archived work-item workspace: kept for its sessions, but no longer listed or polled. */
+  archived: z.boolean(),
   createdAt: z.string(),
 });
 export type Repo = z.infer<typeof Repo>;
@@ -347,6 +350,8 @@ export const HubSettings = z.object({
   /** Agent preselected in the New session dialog (when installed on that computer); null = the first available. */
   defaultAgent: AgentKind.nullable(),
   /** What sends a notification (push to paired devices, or this computer's own notifications). */
+  /** Where work-item workspaces go on each computer ("~" is that computer's home); archived ones in `<root>/archive`. */
+  workspaceRoot: z.string().min(1),
   notify: z.object({
     /** An agent asks for permission or asks a question. */
     approvals: z.boolean(),
@@ -361,6 +366,7 @@ export const DEFAULT_SETTINGS: HubSettings = {
   statusIntervalSec: 30,
   fetchIntervalMin: 5,
   defaultAgent: null,
+  workspaceRoot: "~/projai-work",
   notify: { approvals: true, turnEnd: false, failures: true },
 };
 
@@ -382,6 +388,8 @@ export const Snapshot = z.object({
   artifactRules: z.array(ArtifactRule),
   artifacts: z.array(LocationArtifacts),
   artifactCopies: z.array(ArtifactCopy),
+  /** Work-item workspaces, active and archived. */
+  workspaces: z.array(Workspace),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 

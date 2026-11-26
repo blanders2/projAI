@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { parsePorcelainV2, pickRemoteUrl, type GitStatus } from "@projai/contracts";
 
-const GIT_ENV = {
+export const GIT_ENV = {
   ...process.env,
   // Never block on a credential prompt; there is no terminal attached.
   GIT_TERMINAL_PROMPT: "0",

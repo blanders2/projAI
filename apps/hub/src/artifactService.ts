@@ -116,7 +116,7 @@ export class ArtifactService {
 
   async scanAll() {
     const connected = new Set(this.hosts.states().filter((s) => s.state === "connected").map((s) => s.hostId));
-    await Promise.all(this.store.listRepos().filter((r) => connected.has(r.hostId)).map((r) => this.scan(r.id)));
+    await Promise.all(this.store.listRepos().filter((r) => connected.has(r.hostId) && !r.archived).map((r) => this.scan(r.id)));
   }
 
   async scan(repoId: string) {

@@ -144,6 +144,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["project_trackers", "workflow", "TEXT"],
   ["tracker_accounts", "auth", "TEXT NOT NULL DEFAULT 'token'"],
   ["sessions", "locations", "TEXT NOT NULL DEFAULT '[]'"],
+  ["repos", "archived", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 type Row = Record<string, unknown>;
@@ -171,6 +172,7 @@ const toRepo = (r: Row): Repo => ({
   name: String(r.name),
   path: String(r.path),
   remoteUrl: s(r.remote_url),
+  archived: Number(r.archived) === 1,
   createdAt: String(r.created_at),
 });
 const toSession = (r: Row): Session => ({
@@ -330,7 +332,7 @@ export class Store {
     return r ? toRepo(r) : undefined;
   }
   addRepo(input: { projectId: string; hostId: string; path: string; name: string; remoteUrl?: string | null; kind?: Repo["kind"] }): Repo {
-    const repo: Repo = { id: randomUUID(), ...input, kind: input.kind ?? "git", remoteUrl: input.remoteUrl ?? null, createdAt: new Date().toISOString() };
+    const repo: Repo = { id: randomUUID(), ...input, kind: input.kind ?? "git", remoteUrl: input.remoteUrl ?? null, archived: false, createdAt: new Date().toISOString() };
     try {
       this.db
         .prepare("INSERT INTO repos (id, project_id, host_id, kind, name, path, remote_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
@@ -342,7 +344,14 @@ export class Store {
       throw err;
     }
     return repo;
-  }  /** Records an instance's git remote when it changes (it decides which repository the instance belongs to). */
+  }
+
+  /** An instance moved into a workspace archive: its new path, no longer listed or polled. */
+  archiveRepo(id: string, newPath: string) {
+    this.db.prepare("UPDATE repos SET archived = 1, path = ? WHERE id = ?").run(newPath, id);
+  }
+
+  /** Records an instance's git remote when it changes (it decides which repository the instance belongs to). */
   setRepoRemote(id: string, remoteUrl: string | null): boolean {
     const r = this.db.prepare("UPDATE repos SET remote_url = ? WHERE id = ? AND remote_url IS NOT ?").run(remoteUrl, id, remoteUrl);
     return Number(r.changes) > 0;

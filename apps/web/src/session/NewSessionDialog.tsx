@@ -44,17 +44,20 @@ export function NewSessionDialog({
   open,
   onOpenChange,
   initialRepoId,
+  initialLocations,
   fromItem,
 }: {
   projectId: string;
   open: boolean;
   onOpenChange: (o: boolean) => void;
   initialRepoId?: string;
+  /** Other locations to preselect under "Also work in" (e.g. the rest of a work item's workspace). */
+  initialLocations?: string[];
   fromItem?: WorkItem;
 }) {
   const snapshot = useHub((s) => s.snapshot);
   const preferred = snapshot?.settings.defaultAgent ?? null;
-  const repos = snapshot?.repos.filter((r) => r.projectId === projectId) ?? [];
+  const repos = snapshot?.repos.filter((r) => r.projectId === projectId && !r.archived) ?? [];
   const [repoId, setRepoId] = useState(initialRepoId ?? "");
   const [agent, setAgent] = useState<AgentKind | null>(null);
   const [avail, setAvail] = useState<AgentAvailability[] | null>(null);
@@ -87,7 +90,9 @@ export function NewSessionDialog({
   });
 
   useEffect(() => {
-    if (open) setRepoId(initialRepoId ?? (fromItem ? locationFor(fromItem, snapshot) : undefined) ?? repos[0]?.id ?? "");
+    if (!open) return;
+    setRepoId(initialRepoId ?? (fromItem ? locationFor(fromItem, snapshot) : undefined) ?? repos[0]?.id ?? "");
+    setExtra(initialLocations ?? []);
   }, [open, initialRepoId]);
 
   // Ask the repo's machine which agents it has.

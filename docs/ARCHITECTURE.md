@@ -556,6 +556,29 @@ Working across computers:
     and changes made in the diff tool to those copies are not sent back automatically. Launching the diff tool is
     local-only, like opening VS Code.
 
+## Work-item workspaces
+
+A folder per work item, with the project's repositories checked out in it, archived with the sessions' logs when
+the item is done (built after roadmap 14, covering roadmap 12's "a branch per work item" without worktrees):
+
+- **Create** (work item ⋯ → Create a workspace): a computer, a folder (default `<workspaceRoot>/<project>/<item>`,
+  `workspaceRoot` in Settings → General, "~" being that computer's home), a branch (`fix/123-…` for bugs,
+  `feature/123-…` otherwise) and the project's repositories that have a git remote. hostd (`workspace.ts`) makes the
+  folder and runs `git clone` for each, then checks out the branch from the remote if it exists there, else creates
+  it. Clones that fail are reported; the rest join the project as instances of their repositories, associated with
+  the item (`Workspace` in contracts `workspaces.ts`, stored by `WorkspaceService` in its own `workspaces` table).
+  Clones rather than worktrees, so the folder can move to the archive on its own.
+- **Work in it:** the project page's Work-item workspaces section starts a session in the first checkout with the
+  others as extra locations (roadmap 14), associated with the item.
+- **Archive** (the workspace's Archive button, or "Archive its workspace" in Post an update / Wrap up, preselected
+  when the item moves to a closed status): no session in it may be working; its sessions are completed; the folder
+  moves (rename, or copy across disks) to `<workspaceRoot>/archive/<project>/` with `WORK-ITEM.md` and
+  `projai-sessions/NN-<title>.md` + `.jsonl` for every session in it or associated with the item
+  (`transcriptMarkdown` in contracts). Its instances get `Repo.archived` and their new paths: kept for their
+  sessions, but not listed, polled or scanned.
+
+Tested end to end with bare repositories on disk standing in for remotes (`apps/hub/test/workspaces.e2e.test.ts`).
+
 ## Signing in to GitHub
 
 GitHub's API (issues, comments, Projects boards) accepts only tokens, never SSH keys; SSH keys are for git. So:

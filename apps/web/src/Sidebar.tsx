@@ -89,7 +89,7 @@ function ProjectGroup({ project, snapshot }: { project: Project; snapshot: Snaps
   const [newSession, setNewSession] = useState(false);
   const params = useParams({ strict: false });
   // Repository instances first, then folders.
-  const repos = snapshot.repos.filter((r) => r.projectId === project.id).sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "git" ? -1 : 1));
+  const repos = snapshot.repos.filter((r) => r.projectId === project.id && !r.archived).sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "git" ? -1 : 1));
   // Sessions belong to their project: each list only ever shows that project's sessions.
   const { pinned, open: openSessions, completed } = groupSessions(snapshot.sessions.filter((s) => s.projectId === project.id));
   const [showCompleted, setShowCompleted] = useState(false);

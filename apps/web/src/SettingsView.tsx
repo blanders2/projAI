@@ -8,7 +8,7 @@ import { NotificationsSettings } from "./NotificationsControl.tsx";
 import { hostLabel } from "./repo.tsx";
 import { RemoteSettings } from "./RemoteView.tsx";
 import { AgentBadge } from "./session/meta.tsx";
-import { attempt, cx, MenuButton } from "./ui.tsx";
+import { attempt, cx, Input, MenuButton } from "./ui.tsx";
 import { TrackersSettings } from "./trackers.tsx";
 import { ArtifactRulesSettings } from "./artifacts.tsx";
 import { ComputersSettings } from "./views.tsx";
@@ -82,6 +82,25 @@ function Card({ title, hint, children }: { title: string; hint?: ReactNode; chil
 const save = (patch: Partial<Omit<HubSettings, "notify">>) => void attempt(() => call("settings.update", patch));
 const select = "h-8 rounded-md border border-line bg-bg px-2 text-[13px] text-fg outline-none focus:border-accent";
 
+function WorkspaceRootInput({ value }: { value: string }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const commit = () => {
+    const v = text.trim();
+    if (v && v !== value) save({ workspaceRoot: v });
+    else setText(value);
+  };
+  return (
+    <Input
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && commit()}
+      className="max-w-[420px] font-mono"
+    />
+  );
+}
+
 function GeneralSettings() {
   const settings = useHub((s) => s.snapshot?.settings);
   const conn = useHub((s) => s.conn);
@@ -104,6 +123,13 @@ function GeneralSettings() {
             </option>
           ))}
         </select>
+      </Card>
+
+      <Card
+        title="Work-item workspaces"
+        hint={'Where "Create a workspace" puts a work item\'s folder on each computer ("~" is that computer\'s home), as <folder>/<project>/<item>. Archived workspaces go to <folder>/archive/<project>.'}
+      >
+        <WorkspaceRootInput value={settings.workspaceRoot} />
       </Card>
 
       <Card title="Repository status" hint="How often projAI checks each repository instance, on every computer.">

@@ -10,7 +10,7 @@ import {
   type Snapshot,
   type WorkItemLink,
 } from "@projai/contracts";
-import { Bot, ChevronRight, Folder, FolderGit2, KeyRound, Link2, Monitor, Star, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
+import { Bot, ChevronRight, ExternalLink, Folder, FolderGit2, KeyRound, Link2, Monitor, Star, Pin, Plus, RotateCw, Server, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AddHostDialog, AddRepoDialog } from "./dialogs.tsx";
 import { call, useHub } from "./hub.ts";
@@ -20,6 +20,7 @@ import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { SessionMenu } from "./session/SessionMenu.tsx";
 import { AssociateItemDialog, LinkChips, TrackerIcon, WorkItemsSection } from "./trackers.tsx";
 import { FilesSection } from "./artifacts.tsx";
+import { WorkspacesSection } from "./workspaces.tsx";
 import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "./repo.tsx";
 import { attempt, Button, cx, IconButton, MenuButton } from "./ui.tsx";
 
@@ -71,9 +72,11 @@ export function ProjectView() {
   if (!project) return <div className="p-6 text-muted">Project not found.</div>;
 
   const repos = snapshot.repos.filter((r) => r.projectId === projectId);
-  const groups = groupRepositories(repos);
+  // Instances of archived workspaces stay for their sessions' sake, but aren't listed.
+  const active = repos.filter((r) => !r.archived);
+  const groups = groupRepositories(active);
   const nameTracker = snapshot.projectTrackers.find((t) => t.id === project.nameTrackerId) ?? null;
-  const folders = repos.filter((r) => r.kind === "folder");
+  const folders = active.filter((r) => r.kind === "folder");
   const sessions = snapshot.sessions.filter((s) => s.projectId === projectId);
   const grouped = groupSessions(sessions);
   const sessionRow = (s: Session) => {
@@ -141,6 +144,23 @@ export function ProjectView() {
           </span>
         }
       >
+        {/* The tracker projects this project is attached to, on GitHub or Plan.io. */}
+        {snapshot.projectTrackers
+          .filter((t) => t.projectId === projectId)
+          .map((t) => (
+            <a
+              key={t.id}
+              href={t.url}
+              target="_blank"
+              rel="noreferrer"
+              title={`Open ${t.name} on ${t.kind === "planio-project" ? "Plan.io" : "GitHub"}`}
+              className="no-drag inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] text-muted hover:bg-raised hover:text-fg"
+            >
+              <TrackerIcon kind={t.kind} />
+              <span className="hidden max-w-[160px] truncate lg:inline">{t.kind === "planio-project" ? "Plan.io" : "GitHub"}</span>
+              <ExternalLink className="size-3" />
+            </a>
+          ))}
         <Button
           variant="ghost"
           disabled={!!nameTracker}
@@ -170,9 +190,17 @@ export function ProjectView() {
         <Section
           title={`Repositories · ${groups.length}`}
           action={
-            <Button onClick={() => setAddRepo(true)}>
-              <Plus className="size-3.5" /> Add instance
-            </Button>
+            <span className="flex items-center gap-2">
+              {/* With no folders yet, their section is just this button. */}
+              {folders.length === 0 && (
+                <Button variant="ghost" onClick={() => setAddFolder(true)}>
+                  <Plus className="size-3.5" /> Add folder
+                </Button>
+              )}
+              <Button onClick={() => setAddRepo(true)}>
+                <Plus className="size-3.5" /> Add instance
+              </Button>
+            </span>
           }
         >
           {groups.length === 0 ? (
@@ -186,24 +214,24 @@ export function ProjectView() {
           )}
         </Section>
 
-        <Section
-          title={`Folders · ${folders.length}`}
-          action={
-            <Button onClick={() => setAddFolder(true)}>
-              <Plus className="size-3.5" /> Add folder
-            </Button>
-          }
-        >
-          {folders.length === 0 ? (
-            <Empty>Folders that aren't git repositories (documents, data, configs) on any computer. Sessions can run in them too.</Empty>
-          ) : (
+        {folders.length > 0 && (
+          <Section
+            title={`Folders · ${folders.length}`}
+            action={
+              <Button onClick={() => setAddFolder(true)}>
+                <Plus className="size-3.5" /> Add folder
+              </Button>
+            }
+          >
             <div className="overflow-hidden rounded-lg border border-line">
               {folders.map((f) => (
                 <FolderRow key={f.id} folder={f} snapshot={snapshot} />
               ))}
             </div>
-          )}
-        </Section>
+          </Section>
+        )}
+
+        <WorkspacesSection projectId={projectId} snapshot={snapshot} />
 
         <FilesSection projectId={projectId} snapshot={snapshot} />
 
@@ -212,7 +240,7 @@ export function ProjectView() {
         <Section
           title={`Sessions · ${grouped.pinned.length + grouped.open.length}`}
           action={
-            <Button disabled={repos.length === 0} onClick={() => setNewSession(true)}>
+            <Button disabled={active.length === 0} onClick={() => setNewSession(true)}>
               <Plus className="size-3.5" /> New session
             </Button>
           }
@@ -253,26 +281,27 @@ export function ProjectView() {
   );
 }
 
-/** A repository with its instances on one or more computers, and how they compare. */
+/** A repository, with a compact line per instance below it (where it is, its branch, and what you can do there). */
 function RepositoryCard({ group, snapshot }: { group: RepositoryGroup; snapshot: Snapshot }) {
   const cmp = compareInstances(group.instances, snapshot.repoStatuses, snapshot.hosts);
   return (
     <div className="overflow-hidden rounded-lg border border-line">
-      <div className="border-b border-line bg-raised/40 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <FolderGit2 className="size-4 shrink-0 text-faint" />
-          <span className="shrink-0 font-medium">{group.name}</span>
-          {group.instances.length > 1 && (
-            <span className="shrink-0 rounded bg-raised px-1.5 text-[11px] whitespace-nowrap text-muted">{group.instances.length} instances</span>
-          )}
-          <span className="min-w-0 truncate font-mono text-[11px] text-faint" title={group.remoteUrl ?? undefined}>
-            {group.remoteUrl ?? "no git remote"}
-          </span>
-        </div>
+      <div className="flex min-w-0 items-center gap-2 border-b border-line bg-raised/40 px-3 py-1.5">
+        <FolderGit2 className="size-4 shrink-0 text-faint" />
+        <span className="shrink-0 font-medium">{group.name}</span>
+        <span className="min-w-0 truncate font-mono text-[11px] text-faint" title={group.remoteUrl ?? undefined}>
+          {group.remoteUrl ?? "no git remote"}
+        </span>
         {cmp.kind !== "single" && (
-          <div className={cx("mt-1 text-[11.5px]", cmp.kind === "in-sync" ? "text-ok" : cmp.kind === "differ" ? "text-warn" : "text-faint")}>
+          <span
+            className={cx(
+              "ml-auto hidden shrink-0 truncate text-[11.5px] sm:block",
+              cmp.kind === "in-sync" ? "text-ok" : cmp.kind === "differ" ? "text-warn" : "text-faint",
+            )}
+            title={cmp.text}
+          >
             {cmp.text}
-          </div>
+          </span>
         )}
       </div>
       {group.instances.map((r) => (
@@ -351,7 +380,7 @@ function FolderRow({ folder: f, snapshot }: { folder: Repo; snapshot: Snapshot }
   );
 }
 
-/** One repository instance: the computer it is on, its path, branch and sync state. */
+/** One repository instance on one line: computer, branch and sync state, path, and its buttons. */
 function InstanceRow({ repo: r, groupName, snapshot }: { repo: Repo; groupName: string; snapshot: Snapshot }) {
   const status = snapshot.repoStatuses.find((s) => s.repoId === r.id);
   const hostState = snapshot.hostStates.find((h) => h.hostId === r.hostId);
@@ -359,43 +388,56 @@ function InstanceRow({ repo: r, groupName, snapshot }: { repo: Repo; groupName: 
   const sync = repoSync(status, hostState);
   const g = status?.git;
   const HostIcon = host?.kind === "ssh" ? Server : Monitor;
+  const links = snapshot.workItemLinks.filter((l) => l.repoId === r.id);
+  const workspace = snapshot.workspaces.find((w) => w.repoIds.includes(r.id));
   return (
-    <div id={`repo-${r.id}`} className="group flex items-center gap-3 border-b border-line bg-panel px-3 py-2.5 last:border-b-0 target:bg-raised">
-      <SyncDot state={sync.state} detail={sync.detail} />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="inline-flex items-center gap-1 font-medium">
-            <HostIcon className="size-3.5 shrink-0 text-faint" />
-            {hostLabel(host)}
+    <div id={`repo-${r.id}`} className="group border-b border-line bg-panel px-3 py-1 last:border-b-0 target:bg-raised">
+      <div className="flex min-w-0 items-center gap-2">
+        <SyncDot state={sync.state} detail={sync.detail} />
+        <span className="inline-flex shrink-0 items-center gap-1 text-[12.5px] font-medium">
+          <HostIcon className="size-3.5 shrink-0 text-faint" />
+          {hostLabel(host)}
+        </span>
+        {r.name !== groupName && <span className="shrink-0 text-[12px] text-muted">{r.name}</span>}
+        {g?.branch && (
+          <span className="max-w-[180px] min-w-0 shrink truncate rounded bg-raised px-1.5 font-mono text-[11px] text-muted" title={g.upstream ? `${g.branch} → ${g.upstream}` : g.branch}>
+            {g.branch}
           </span>
-          {r.name !== groupName && <span className="text-[12px] text-muted">{r.name}</span>}
-          {g?.branch && <span className="rounded bg-raised px-1.5 font-mono text-[11px] text-muted">{g.branch}</span>}
-          {g?.upstream && <span className="font-mono text-[11px] text-faint">→ {g.upstream}</span>}
-          {g?.head && (
-            <span className="font-mono text-[11px] text-faint" title={g.head}>
-              {g.head.slice(0, 7)}
-            </span>
-          )}
-          <SyncCounts status={status} />
-        </div>
-        <div className="mt-0.5 truncate font-mono text-[11.5px] text-faint">{r.path}</div>
-        {sync.detail && <div className={cx("mt-0.5 text-[11.5px]", sync.state === "error" ? "text-bad" : "text-warn")}>{sync.detail}</div>}
-        <LocationItems repo={r} snapshot={snapshot} />
+        )}
+        <SyncCounts status={status} />
+        {workspace && (
+          <span className="hidden shrink-0 rounded border border-line px-1.5 text-[10.5px] text-faint sm:inline" title={`In the workspace for ${workspace.itemRef} ${workspace.itemTitle}`}>
+            {workspace.itemRef === "local" ? "workspace" : workspace.itemRef}
+          </span>
+        )}
+        {links.length > 0 && !workspace && (
+          <span className="hidden shrink-0 text-[11px] text-faint sm:inline" title={links.map((l) => `${l.itemRef} ${l.itemTitle}`).join("\n")}>
+            <Star className="mr-0.5 inline size-3 fill-current text-warn" />
+            {links[0]!.itemRef === "local" ? links[0]!.itemTitle.slice(0, 24) : links[0]!.itemRef}
+            {links.length > 1 ? ` +${links.length - 1}` : ""}
+          </span>
+        )}
+        <span
+          className="hidden min-w-0 flex-1 truncate font-mono text-[11px] text-faint sm:block"
+          title={`${r.path}${g?.head ? `\n${g.head.slice(0, 7)}` : ""}\nfetched ${timeAgo(g?.fetchedAt)}`}
+        >
+          {r.path}
+        </span>
+        <span className="ml-auto flex shrink-0 items-center">
+          <AssociateButton repo={r} />
+          <RepoActions repo={r} />
+          <IconButton
+            label="Remove from project"
+            onClick={async () => {
+              if (confirm(`Remove the ${hostLabel(host)} instance of ${groupName} from this project? Nothing on disk changes.`))
+                await attempt(() => call("repos.remove", { repoId: r.id }));
+            }}
+          >
+            <Trash2 />
+          </IconButton>
+        </span>
       </div>
-      <span className="hidden text-[11px] text-faint sm:block" title="Last successful fetch">
-        fetched {timeAgo(g?.fetchedAt)}
-      </span>
-      <AssociateButton repo={r} />
-      <RepoActions repo={r} />
-      <IconButton
-        label="Remove from project"
-        onClick={async () => {
-          if (confirm(`Remove the ${hostLabel(host)} instance of ${groupName} from this project? Nothing on disk changes.`))
-            await attempt(() => call("repos.remove", { repoId: r.id }));
-        }}
-      >
-        <Trash2 />
-      </IconButton>
+      {sync.detail && <div className={cx("pb-0.5 pl-4 text-[11px] break-words", sync.state === "error" ? "text-bad" : "text-warn")}>{sync.detail}</div>}
     </div>
   );
 }
@@ -417,7 +459,7 @@ export function ComputersSettings() {
         <div className="overflow-hidden rounded-lg border border-line">
           {snapshot.hosts.map((h) => {
             const st = snapshot.hostStates.find((s) => s.hostId === h.id);
-            const repoCount = snapshot.repos.filter((r) => r.hostId === h.id).length;
+            const repoCount = snapshot.repos.filter((r) => r.hostId === h.id && !r.archived).length;
             const state = st?.state ?? "disconnected";
             return (
               <div key={h.id} className="flex items-center gap-3 border-b border-line bg-panel px-3 py-2.5 last:border-b-0">

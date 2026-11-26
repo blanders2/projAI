@@ -85,7 +85,7 @@ export function LocationChecklist({
   const others = useMemo(
     () =>
       (snapshot?.repos ?? [])
-        .filter((r) => r.projectId === projectId && r.id !== mainRepoId)
+        .filter((r) => r.projectId === projectId && r.id !== mainRepoId && !r.archived)
         // The main location's computer first, then by name.
         .sort((a, b) => Number(a.hostId !== main?.hostId) - Number(b.hostId !== main?.hostId) || a.name.localeCompare(b.name)),
     [snapshot, projectId, mainRepoId, main?.hostId],

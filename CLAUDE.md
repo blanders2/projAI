@@ -38,7 +38,9 @@ rendering in hostd (`apps/hostd/src/artifacts.ts`), `ArtifactService` on the hub
 Sessions across several locations (roadmap 14): `Session.locations`, `sessions.setLocations`; same-computer ones are
 extra directories, other computers' ones reach Claude through the `projai_locations` MCP server in hostd
 (`locationTools.ts` → hub `location.tool` → hostd `locationFiles.ts` there); pure helpers in contracts `locations.ts`.
-Diff-tool compare and worktrees are planned; don't build them unless asked. Decided: projAI
+Work-item workspaces: a folder per work item with fresh clones on the item's branch (`workspaces.*`, hostd
+`workspace.ts`, `WorkspaceService`), archived with session logs; archived instances have `Repo.archived` and are hidden
+from lists, polling and scans. Diff-tool compare and worktrees are planned; don't build them unless asked. Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
 instances and sessions can (optionally) be associated with their work items.
 

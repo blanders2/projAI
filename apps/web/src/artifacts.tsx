@@ -16,12 +16,14 @@ export function FilesSection({ projectId, snapshot }: { projectId: string; snaps
   const local = useHub((s) => s.client?.remote === false);
   const [preview, setPreview] = useState<{ repoId: string; artifact: Artifact } | null>(null);
   const [scanning, setScanning] = useState(false);
-  const repos = snapshot.repos.filter((r) => r.projectId === projectId);
+  const repos = snapshot.repos.filter((r) => r.projectId === projectId && !r.archived);
   const rows = repos.flatMap((repo) => (snapshot.artifacts.find((a) => a.repoId === repo.id)?.artifacts ?? []).map((artifact) => ({ repo, artifact })));
   const errors = repos.flatMap((repo) => {
     const e = snapshot.artifacts.find((a) => a.repoId === repo.id)?.error;
     return e ? [{ repo, error: e }] : [];
   });
+  // Nothing found and nothing went wrong: no section at all (scans run on their own when locations or rules change).
+  if (!rows.length && !errors.length) return null;
   return (
     <section className="mt-6">
       <div className="mb-2 flex items-center gap-2">

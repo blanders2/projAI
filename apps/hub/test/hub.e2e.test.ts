@@ -156,6 +156,7 @@ describe("hub end to end", () => {
       statusIntervalSec: 30,
       fetchIntervalMin: 5,
       defaultAgent: null,
+      workspaceRoot: "~/projai-work",
       notify: { approvals: true, turnEnd: false, failures: true },
     });
     const next = await client.call("settings.update", { fetchIntervalMin: 0, defaultAgent: "claude", notify: { turnEnd: true } });

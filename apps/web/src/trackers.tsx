@@ -21,6 +21,7 @@ import {
   Settings2,
   ClipboardList,
   ExternalLink,
+  FolderTree,
   Lightbulb,
   Link2,
   ListTodo,
@@ -40,6 +41,7 @@ import { call, useHub } from "./hub.ts";
 import { hostLabel } from "./repo.tsx";
 import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
+import { CreateWorkspaceDialog, useActiveWorkspace } from "./workspaces.tsx";
 import { attempt, Button, cx, Field, FormDialog, IconButton, Input, toast } from "./ui.tsx";
 
 const NO_ACCOUNTS: TrackerAccount[] = [];
@@ -494,7 +496,7 @@ export function WorkItemsSection({ projectId, snapshot }: { projectId: string; s
 function WorkItemRow({ item: i, snapshot, trackers }: { item: WorkItem; snapshot: Snapshot; trackers: ProjectTracker[] }) {
   const links = snapshot.workItemLinks.filter((l) => l.itemKey === i.key);
   const [target, setTarget] = useState<"session" | "location" | null>(null);
-  const [dialog, setDialog] = useState<"start" | "report" | "time" | null>(null);
+  const [dialog, setDialog] = useState<"start" | "report" | "time" | "workspace" | null>(null);
   const tracker = trackers.find((t) => t.id === i.trackerId);
   const item = "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised";
   return (
@@ -537,6 +539,9 @@ function WorkItemRow({ item: i, snapshot, trackers }: { item: WorkItem; snapshot
                 <Menu.Item className={item} onClick={() => setDialog("start")}>
                   <Play className="size-3.5 text-muted" /> Start a session on it…
                 </Menu.Item>
+                <Menu.Item className={item} onClick={() => setDialog("workspace")}>
+                  <FolderTree className="size-3.5 text-muted" /> Create a workspace…
+                </Menu.Item>
                 <Menu.Item className={item} onClick={() => setDialog("report")}>
                   <MessageSquare className="size-3.5 text-muted" /> Post an update…
                 </Menu.Item>
@@ -574,6 +579,7 @@ function WorkItemRow({ item: i, snapshot, trackers }: { item: WorkItem; snapshot
       {dialog === "start" && <NewSessionDialog projectId={i.projectId} fromItem={i} open onOpenChange={() => setDialog(null)} />}
       {dialog === "report" && <ReportDialog item={i} sessionId={links.find((l) => l.sessionId && l.main)?.sessionId ?? null} completing={false} onClose={() => setDialog(null)} />}
       {dialog === "time" && <TimeDialog item={i} onClose={() => setDialog(null)} />}
+      {dialog === "workspace" && <CreateWorkspaceDialog item={i} onClose={() => setDialog(null)} />}
     </div>
   );
 }
@@ -584,7 +590,7 @@ function AssociateTargetDialog({ item, kind, onClose }: { item: WorkItem; kind: 
   const [id, setId] = useState("");
   const [note, setNote] = useState("");
   const sessions = snapshot?.sessions.filter((s) => s.projectId === item.projectId) ?? [];
-  const locations = snapshot?.repos.filter((r) => r.projectId === item.projectId) ?? [];
+  const locations = snapshot?.repos.filter((r) => r.projectId === item.projectId && !r.archived) ?? [];
   return (
     <FormDialog
       open
@@ -977,6 +983,12 @@ export function ReportDialog({
   const [doTime, setDoTime] = useState(false);
   const [activityId, setActivityId] = useState("");
   const [complete, setComplete] = useState(completing);
+  // Done with the item: its workspace can go to the archive with the session logs.
+  const workspace = useActiveWorkspace(item.key);
+  const [archive, setArchive] = useState(false);
+  // Moving the item to a closed status suggests archiving.
+  const closing = draft?.statuses.find((x) => x.id === statusId)?.closed ?? false;
+  useEffect(() => setArchive(closing), [closing]);
   useEffect(() => {
     loadDraft()
       .then((d) => {
@@ -1023,6 +1035,10 @@ export function ReportDialog({
           for (const e of r.errors) toast(e, "error");
         }
         if (completing && complete) await onCompleted?.();
+        if (workspace && archive) {
+          const r = await call("workspaces.archive", { workspaceId: workspace.id });
+          toast(`Workspace archived to ${r.archivedPath}`);
+        }
       }}
     >
       {error && <p className="text-[12.5px] text-bad">{error}</p>}
@@ -1085,6 +1101,15 @@ export function ReportDialog({
           {completing && (
             <label className="flex items-center gap-2 text-[12.5px]">
               <input type="checkbox" checked={complete} onChange={(e) => setComplete(e.target.checked)} /> Mark the session complete
+            </label>
+          )}
+          {workspace && (
+            <label className="flex items-start gap-2 text-[12.5px]">
+              <input type="checkbox" className="mt-0.5" checked={archive} onChange={(e) => setArchive(e.target.checked)} />
+              <span>
+                Archive its workspace: its sessions are completed and <span className="font-mono text-[11.5px]">{workspace.path}</span> moves to the
+                archive with their logs
+              </span>
             </label>
           )}
         </>

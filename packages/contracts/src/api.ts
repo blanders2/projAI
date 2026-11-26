@@ -29,6 +29,7 @@ import {
 } from "./model.ts";
 import { Artifact, ArtifactCommand, ArtifactRule } from "./artifacts.ts";
 import { GitSshCheck, TrackerAuth } from "./githubAuth.ts";
+import { Workspace } from "./workspaces.ts";
 import { AgentLocations, LocationToolName, ReadMention } from "./locations.ts";
 import {
   LocalItemKind,
@@ -106,6 +107,30 @@ export const HubMethods = {
   "projects.remove": { params: z.object({ projectId: z.string() }), result: Ok },
 
   /** Adds a location: a repository instance (default; must be a git checkout) or a folder (must not be one). */
+  // ---- work-item workspaces ---------------------------------------------------
+  /**
+   * Makes a directory for a work item on a computer and clones repositories into it on the item's branch (checked
+   * out if the remote has it, else created). The clones join the project as instances associated with the item.
+   * Clones that fail are reported; it fails only if none worked.
+   */
+  "workspaces.create": {
+    params: z.object({
+      projectId: z.string(),
+      item: WorkItem,
+      hostId: z.string(),
+      path: z.string().min(1),
+      branch: z.string().min(1),
+      /** Clone URLs (a repository's git remote). */
+      remotes: z.array(z.string().min(1)).min(1),
+    }),
+    result: z.object({ workspace: Workspace, failed: z.array(z.object({ remote: z.string(), error: z.string() })) }),
+  },
+  /**
+   * Work item done: its sessions are completed (none may be working), and the directory moves to
+   * `<workspaceRoot>/archive/<project>/` with each session's log (Markdown and raw events) in `projai-sessions/`.
+   */
+  "workspaces.archive": { params: z.object({ workspaceId: z.string() }), result: Workspace },
+
   // ---- trackers (read-only for now) -----------------------------------------
   /**
    * Connects a tracker account after checking the credentials. GitHub: a token, or the GitHub CLI's login on this
@@ -444,6 +469,19 @@ export const HostdMethods = {
   "git.sshCheck": {
     params: z.object({ server: z.string() }),
     result: z.object({ exitCode: z.number().nullable(), output: z.string(), missing: z.boolean() }),
+  },
+  /** Creates `dir` ("~" = home) and clones each remote into it on `branch`. Per-clone results. */
+  "workspace.create": {
+    params: z.object({ dir: z.string(), branch: z.string(), remotes: z.array(z.string()) }),
+    result: z.object({
+      dir: z.string(),
+      clones: z.array(z.object({ remote: z.string(), path: z.string().nullable(), error: z.string().nullable(), newBranch: z.boolean() })),
+    }),
+  },
+  /** Moves `dir` into `archiveDir` (made if needed; a free name is picked) and writes `files` into it. */
+  "workspace.archive": {
+    params: z.object({ dir: z.string(), archiveDir: z.string(), files: z.array(z.object({ rel: z.string(), content: z.string() })) }),
+    result: z.object({ path: z.string() }),
   },
   "fs.writeFiles": {
     params: z.object({ dir: z.string(), files: z.array(z.object({ rel: z.string(), data: z.string() })) }),
