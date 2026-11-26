@@ -35,7 +35,10 @@ Artifacts (roadmap 13): rules in contracts (`artifacts.ts`, built-ins plus your 
 rendering in hostd (`apps/hostd/src/artifacts.ts`), `ArtifactService` on the hub (previews cached in
 `<dataDir>/previews`, served at `/api/previews` with a sandbox CSP; working copies of other computers' files in
 `<dataDir>/copies` with a hash manifest, sent back only on request); tests use `fixtures/fake-kicad-cli.mjs`.
-Sessions across several locations, diff-tool compare and worktrees are planned; don't build them unless asked. Decided: projAI
+Sessions across several locations (roadmap 14): `Session.locations`, `sessions.setLocations`; same-computer ones are
+extra directories, other computers' ones reach Claude through the `projai_locations` MCP server in hostd
+(`locationTools.ts` → hub `location.tool` → hostd `locationFiles.ts` there); pure helpers in contracts `locations.ts`.
+Diff-tool compare and worktrees are planned; don't build them unless asked. Decided: projAI
 never edits files itself (VS Code or a diff tool such as Beyond Compare instead); trackers attach to projects, and
 instances and sessions can (optionally) be associated with their work items.
 

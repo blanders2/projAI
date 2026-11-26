@@ -31,6 +31,11 @@ export function listFiles(root: string): Promise<string[]> {
   return files;
 }
 
+/** Drop the cached listing (after a location tool wrote files there). */
+export function forgetFiles(root: string) {
+  cache.delete(root);
+}
+
 export async function searchFiles(root: string, query: string, limit: number): Promise<string[]> {
   return fuzzyFiles(query, await listFiles(root), limit);
 }

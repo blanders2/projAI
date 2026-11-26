@@ -5,6 +5,7 @@
 //   "crash"     -> exits mid-turn
 //   "describe…" -> lists the prompt's content blocks (images, files)
 //   "subagent"  -> a subagent tool card with steps and task progress, then a compaction notice
+//   "where"     -> the session's additional directories and the projAI locations note it was sent, if any
 //   anything else -> streams "Hello world"
 // Session ids are persisted in $FAKE_AGENT_STATE so session/load works across restarts.
 import fs from "node:fs";
@@ -33,14 +34,15 @@ let thought = "light";
 const app = agent({ name: "fake-agent" })
   .onRequest(methods.agent.initialize, () => ({
     protocolVersion: 1,
-    agentCapabilities: { loadSession: true, promptCapabilities: { image: true, embeddedContext: true } },
+    // Additional directories yes, a system prompt no (so projAI sends its locations note with a message).
+    agentCapabilities: { loadSession: true, promptCapabilities: { image: true, embeddedContext: true }, sessionCapabilities: { additionalDirectories: {} } },
     agentInfo: { name: "fake-agent", version: "1.0.0" },
     authMethods: [],
   }))
-  .onRequest(methods.agent.session.new, async ({ client }) => {
+  .onRequest(methods.agent.session.new, async ({ params, client }) => {
     const s = load();
     const sessionId = `fake-${Object.keys(s).length + 1}-${process.pid}`;
-    s[sessionId] = { history: [] };
+    s[sessionId] = { history: [], dirs: params.additionalDirectories ?? [] };
     save(s);
     // Announce commands before answering, as some agents (and projAI's Claude driver) do.
     await client.notify(methods.client.session.update, {
@@ -57,6 +59,8 @@ const app = agent({ name: "fake-agent" })
   .onRequest(methods.agent.session.load, async ({ params, client }) => {
     const s = load();
     if (!s[params.sessionId]) throw new Error(`unknown session ${params.sessionId}`);
+    s[params.sessionId].dirs = params.additionalDirectories ?? [];
+    save(s);
     for (const h of s[params.sessionId].history) {
       await client.notify(methods.client.session.update, {
         sessionId: params.sessionId,
@@ -78,6 +82,12 @@ const app = agent({ name: "fake-agent" })
     save(s);
     const update = (u) => client.notify(methods.client.session.update, { sessionId, update: u });
 
+    if (prompt === "where") {
+      const note = params.prompt.find((b) => b.type === "text" && b.text.startsWith("<projai-locations>"));
+      const dirs = (s[sessionId]?.dirs ?? []).join(",") || "none";
+      await update({ sessionUpdate: "agent_message_chunk", content: text(`dirs: ${dirs} | note: ${note ? note.text.split("\n").slice(1, -1).join(" / ") : "none"}`) });
+      return { stopReason: "end_turn" };
+    }
     if (prompt.startsWith("describe")) {
       const kinds = params.prompt.map((b) => (b.type === "resource" ? `resource:${b.resource.uri.split("/").pop()}:${b.resource.text.trim()}` : b.type === "image" ? `image:${b.mimeType}` : b.type));
       await update({ sessionUpdate: "agent_message_chunk", content: text(kinds.join(",")) });

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import os from "node:os";
 import {
   AGENTS,
   HostdNotifications,
@@ -6,9 +7,18 @@ import {
   SessionUsage,
   canCoalesce,
   coalesce,
+  joinLocationPath,
+  locationContext,
+  locationLabels,
   parseMentions,
   planRewind,
+  splitLocationMention,
   type AgentKind,
+  type AgentLocations,
+  type LocationToolName,
+  type ReadMention,
+  type Repo,
+  type SessionLocation,
   type ArtifactCommand,
   type Attachment,
   type ClaudeHistorySession,
@@ -67,14 +77,16 @@ export class SessionManager {
 
   // ---- commands from the UI -------------------------------------------------
 
-  async create(repoId: string, agent: AgentKind): Promise<Session> {
+  async create(repoId: string, agent: AgentKind, locations: string[] = []): Promise<Session> {
     const repo = this.store.getRepo(repoId);
     if (!repo) throw new Error("No such repo");
+    const extra = this.checkLocations(repo, agent, locations);
     const session = this.store.createSession({
       projectId: repo.projectId,
       repoId,
       agent,
       title: `New ${AGENTS[agent].label} session`,
+      locations: extra,
     });
     this.changed();
     await this.startAgent(session, null);
@@ -140,6 +152,140 @@ export class SessionManager {
     return this.require(session.id);
   }
 
+  // ---- several locations (roadmap 14) -----------------------------------------------
+
+  /** Valid other locations for a session in `main`: same project, not the main one, no repeats, in order. */
+  private checkLocations(main: Repo, agent: AgentKind, ids: readonly string[]): string[] {
+    const out: string[] = [];
+    for (const id of ids) {
+      if (id === main.id || out.includes(id)) continue;
+      const r = this.store.getRepo(id);
+      if (!r || r.projectId !== main.projectId) throw new Error("That location isn't in this session's project");
+      if (r.hostId !== main.hostId && agent !== "claude") {
+        throw new Error(`Locations on other computers need Claude Code for now; ${AGENTS[agent].label} can only add locations on its own computer`);
+      }
+      out.push(id);
+    }
+    return out;
+  }
+
+  /**
+   * Changes a session's other locations. Not during a turn; a running agent is stopped (it resumes with them at
+   * the next message), so agents that can't resume can only change them while stopped.
+   */
+  async setLocations(sessionId: string, repoIds: string[]): Promise<Session> {
+    const session = this.require(sessionId);
+    const main = this.store.getRepo(session.repoId);
+    if (!main) throw new Error("This session's main location was removed");
+    const next = this.checkLocations(main, session.agent, repoIds);
+    if (JSON.stringify(next) === JSON.stringify(session.locations)) return session;
+    if (session.status === "running" || session.status === "awaiting-approval" || session.status === "starting") {
+      throw new Error("The agent is working. Change the locations between turns, or stop it first.");
+    }
+    if (this.live.has(sessionId)) {
+      if (!session.canResume) {
+        throw new Error(`${AGENTS[session.agent].label} can't resume a conversation, so stop this session before changing its locations (or start a new one).`);
+      }
+      await this.stop(sessionId);
+    }
+    const name = (id: string) => {
+      const r = this.store.getRepo(id);
+      const h = r ? this.store.getHost(r.hostId) : undefined;
+      return r ? `${r.name} (${h?.kind === "local" ? "this computer" : (h?.name ?? "?")})` : id;
+    };
+    const added = next.filter((id) => !session.locations.includes(id)).map(name);
+    const removed = session.locations.filter((id) => !next.includes(id)).map(name);
+    this.update(sessionId, { locations: next });
+    const parts = [added.length ? `added ${added.join(", ")}` : "", removed.length ? `removed ${removed.join(", ")}` : ""].filter(Boolean);
+    this.record(sessionId, { kind: "notice", message: `Locations: ${parts.join("; ")}. The agent picks them up at your next message.` });
+    return this.require(sessionId);
+  }
+
+  /** What the agent's computer is told about the session's other locations (labels, directories, remote ones). */
+  private sessionLocations(session: Session) {
+    const main = this.store.getRepo(session.repoId);
+    if (!main) return null;
+    const extras = session.locations.map((id) => this.store.getRepo(id)).filter((r): r is Repo => r !== undefined);
+    // Labels use the stored names, as the UI does; the agent is told real computer names (the hub's own by hostname).
+    const labels = locationLabels([main, ...extras].map((r) => ({ repoId: r.id, name: r.name, computer: this.store.getHost(r.hostId)?.name ?? r.hostId })));
+    const computer = (hostId: string) => {
+      const h = this.store.getHost(hostId);
+      return h?.kind === "local" ? os.hostname() : (h?.name ?? hostId);
+    };
+    const others: (SessionLocation & { hostId: string })[] = extras.map((r) => ({
+      repoId: r.id,
+      label: labels.get(r.id)!,
+      computer: computer(r.hostId),
+      path: r.path,
+      kind: r.kind,
+      remote: r.hostId !== main.hostId,
+      hostId: r.hostId,
+    }));
+    return { main, mainLabel: labels.get(main.id)!, mainComputer: computer(main.hostId), others };
+  }
+
+  private agentLocations(session: Session): AgentLocations | null {
+    const l = this.sessionLocations(session);
+    if (!l || !l.others.length) return null;
+    const strip = ({ hostId: _h, ...rest }: SessionLocation & { hostId: string }): SessionLocation => rest;
+    return {
+      directories: l.others.filter((o) => !o.remote).map((o) => o.path),
+      remote: l.others.filter((o) => o.remote).map(strip),
+      context: locationContext({ label: l.mainLabel, computer: l.mainComputer, path: l.main.path }, l.others.map(strip)),
+    };
+  }
+
+  /** A location tool call from the session's agent: run it on the computer that holds that location. */
+  async locationTool(sessionId: string, tool: LocationToolName, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+    const session = this.store.getSession(sessionId);
+    if (!session) return { text: "This session no longer exists in projAI", isError: true };
+    const l = this.sessionLocations(session);
+    const label = typeof input.location === "string" ? input.location : "";
+    const loc = l?.others.find((o) => o.remote && o.label === label);
+    if (!loc) {
+      const names = l?.others.filter((o) => o.remote).map((o) => o.label) ?? [];
+      return { text: `"${label}" isn't one of this session's locations on other computers${names.length ? ` (${names.join(", ")})` : ""}`, isError: true };
+    }
+    try {
+      const peer = await this.hosts.peer(loc.hostId);
+      return await peer.call("location.tool", { root: loc.path, tool, input }, { timeoutMs: 660_000 });
+    } catch (err) {
+      return { text: `Couldn't reach ${loc.computer}: ${errorText(err)}`, isError: true };
+    }
+  }
+
+  /**
+   * @-mentions in a message: plain paths are read in the main location; `label:path` ones in that location (on
+   * this computer by absolute path, on another computer read there and sent along).
+   */
+  private async splitMentions(session: Session, mentions: string[]): Promise<{ files: string[]; read: ReadMention[] }> {
+    const l = this.sessionLocations(session);
+    const files: string[] = [];
+    const byLoc = new Map<string, { loc: SessionLocation & { hostId: string }; paths: string[] }>();
+    for (const m of mentions) {
+      const hit = l ? splitLocationMention(m, l.others.map((o) => o.label)) : null;
+      const loc = hit ? l!.others.find((o) => o.label === hit.label)! : null;
+      if (!hit || !loc) files.push(m);
+      else if (!loc.remote) files.push(joinLocationPath(loc.path, hit.path));
+      else {
+        const entry = byLoc.get(loc.repoId) ?? { loc, paths: [] };
+        entry.paths.push(hit.path);
+        byLoc.set(loc.repoId, entry);
+      }
+    }
+    const read: ReadMention[] = [];
+    for (const { loc, paths } of byLoc.values()) {
+      try {
+        const peer = await this.hosts.peer(loc.hostId);
+        const r = await peer.call("location.mentions", { root: loc.path, paths, exports: this.mentionExports() }, { timeoutMs: 120_000 });
+        for (const m of r.mentions) read.push({ ...m, path: `${loc.label}:${m.path}` });
+      } catch (err) {
+        for (const p of paths) read.push({ path: `${loc.label}:${p}`, abs: p, kind: "skipped", reason: `${loc.computer} couldn't be reached (${errorText(err)})` });
+      }
+    }
+    return { files, read };
+  }
+
   /** Drops a queued message, or (with `send`) sends it now when the agent is free. */
   async dequeue(sessionId: string, id: string, send: boolean) {
     const session = this.require(sessionId);
@@ -195,8 +341,8 @@ export class SessionManager {
     // The message id lets Claude sessions rewind to just before this message later.
     const messageId = randomUUID();
     this.record(sessionId, { kind: "user", text, messageId, ...(attachments.length ? { attachments } : {}) });
-    // @-mentioned files are read on the repo's machine when the message goes out.
-    const files = parseMentions(text);
+    // @-mentioned files are read where they are when the message goes out (other locations included).
+    const { files, read } = await this.splitMentions(session, parseMentions(text));
     this.update(sessionId, { status: "running", error: null });
 
     const hostId = this.live.get(sessionId)!;
@@ -211,6 +357,7 @@ export class SessionManager {
             messageId,
             ...(images.length ? { images } : {}),
             ...(files.length ? { files, exports: this.mentionExports() } : {}),
+            ...(read.length ? { mentions: read } : {}),
           },
           { timeoutMs: 0 },
         ),
@@ -508,6 +655,7 @@ export class SessionManager {
           mode: session.controls?.mode ?? null,
           effort: session.controls?.effort ?? null,
           workItemTools: this.hasWorkItems(session.id),
+          locations: this.agentLocations(session),
         },
         { timeoutMs: START_TIMEOUT_MS },
       );

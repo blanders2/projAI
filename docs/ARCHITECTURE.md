@@ -504,7 +504,31 @@ Project console:
 
 Working across computers:
 
-14. **Sessions across several locations.** A session has a main location, where its agent runs, and can add others
+14. **Sessions across several locations (done, Claude for other computers).** What's built:
+    - `Session.locations`: other repository instances or folders of the project, chosen when the session starts
+      ("Also work in" in the New session dialog) or later (session menu → Locations, or the header's location chips).
+      Changing them between turns ends a running agent, which resumes with them at the next message; the transcript
+      records the change. Removing a location from the project drops it from its sessions.
+    - *Same computer:* extra working directories: the Agent SDK's `additionalDirectories` for Claude, ACP's
+      `additionalDirectories` where the agent advertises `sessionCapabilities.additionalDirectories`.
+    - *What the agent is told* (`locationContext` in contracts): each location's label, path and computer, appended
+      to Claude's system prompt (the `claude_code` preset is kept), or ACP's `systemPrompt` where supported, otherwise
+      sent along with the next message as a `<projai-locations>` block.
+    - *Other computers (Claude):* an in-process MCP server `projai_locations` in hostd (`locationTools.ts`):
+      `list_files`, `read_file`, `search_files` (run without asking), `write_file`, `edit_file`, `run_command` (asked
+      through projAI's permission prompt, titled e.g. "Edit routes.ts in api on lab-server", edits shown as diffs).
+      Each call goes hostd → hub (`location.tool`) → hostd on the other computer (`locationFiles.ts`), over the SSH
+      links the hub already has; paths may not leave the location. ACP agents can only add same-computer locations
+      until they get a stdio MCP server (as with the work-item tools).
+    - *@-mentions:* `@label:path` names a file in another location (the composer completes labels and searches every
+      location); same-computer ones are read by absolute path, other computers' ones are read there and sent along.
+    - Labels (`locationLabels`): the location's name, with the computer added where two share one.
+    - The project page's session rows list all of a session's locations; rewind restores code in the main location
+      only, which the rewind dialog says.
+    Not yet: location tools for ACP agents, and showing a session under each location in a per-location list (sessions
+    are listed per project). Tested with the scripted ACP agent (same computer) and a stand-in connection for the other
+    computer (no ssh in the build container); real Claude wasn't run.
+    Original plan: a session has a main location, where its agent runs, and can add others
     from the same project (repository instances or folders), on the same computer or other ones, e.g. frontend on
     the laptop and backend on the lab server.
     - *Same computer:* passed to the agent as extra working directories (the Agent SDK's `additionalDirectories`

@@ -7,9 +7,10 @@ import { claudeHistory, claudeSessions } from "./claudeHistory.ts";
 import { workItemPlugin } from "./workItemTools.ts";
 import { hashTree, readTree, renderArtifact, scanArtifacts, writeFiles } from "./artifacts.ts";
 import { listDir } from "./fs.ts";
+import { inside, runLocationTool } from "./locationFiles.ts";
 import { gitStatus, sshCheck } from "./git.ts";
 
-export const HOSTD_VERSION = "0.9.0";
+export const HOSTD_VERSION = "0.10.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -46,11 +47,24 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
       return ok;
     },
     "claude.history": ({ cwd, sessionId }) => claudeHistory(cwd, sessionId),
+    // A session's agent on another computer works in a location here.
+    "location.tool": ({ root, tool, input }) => runLocationTool(root, tool, input),
+    "location.mentions": async ({ root, paths, exports }) => {
+      const ok = paths.filter((p) => {
+        try {
+          inside(root, p);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      return { mentions: await readMentions(root, ok, exports ?? []) };
+    },
 
     "agent.detect": () => ({ agents: detectAgents() }),
     // Claude goes through the Agent SDK driver; every other agent through ACP.
-    "agent.start": ({ key, agent, cwd, loadSessionId, model, mode, effort, workItemTools }) => {
-      const prefs = { model: model ?? null, mode: mode ?? null, effort: effort ?? null, workItemTools: workItemTools ?? false };
+    "agent.start": ({ key, agent, cwd, loadSessionId, model, mode, effort, workItemTools, locations }) => {
+      const prefs = { model: model ?? null, mode: mode ?? null, effort: effort ?? null, workItemTools: workItemTools ?? false, locations: locations ?? null };
       cwdOf.set(key, cwd);
       return agent === "claude" ? claude.start(key, cwd, loadSessionId, prefs) : agents.start(key, agent, cwd, loadSessionId, prefs);
     },
@@ -74,8 +88,9 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
       if (!claude.owns(key)) throw new Error("MCP server status is only available for Claude sessions");
       return { servers: await claude.mcpAction(key, server, action) };
     },
-    "agent.prompt": async ({ key, text, messageId, images, files, exports }) => {
-      const mentions = files?.length ? await readMentions(cwdOf.get(key) ?? process.cwd(), files, exports ?? []) : [];
+    "agent.prompt": async ({ key, text, messageId, images, files, exports, mentions: fromElsewhere }) => {
+      // Files in the session's locations on other computers were read there and come along ready.
+      const mentions = [...(files?.length ? await readMentions(cwdOf.get(key) ?? process.cwd(), files, exports ?? []) : []), ...(fromElsewhere ?? [])];
       return claude.owns(key) ? claude.prompt(key, text, messageId, images, mentions) : agents.prompt(key, text, images, mentions);
     },
     "agent.answer": ({ key, requestId, answers }) => {
@@ -121,6 +136,8 @@ const agents = new AgentManager(events, (m) => log(m));
 const claude = new ClaudeDriver(events, (m) => log(m), undefined, {
   // The agents' work-item tools act through the hub, which holds the tracker credentials.
   forward: (key, tool, input) => peer.call("workItem.tool", { key, tool, input }, { timeoutMs: 120_000 }),
+  // Location tools run on the computer holding the location (commands can take up to 10 minutes).
+  forwardLocation: (key, tool, input) => peer.call("location.tool", { key, tool, input }, { timeoutMs: 660_000 }),
   plugin: () => {
     try {
       return workItemPlugin();

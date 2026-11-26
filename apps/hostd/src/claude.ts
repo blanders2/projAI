@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   query,
   type EffortLevel,
+  type McpServerConfig,
   type PermissionMode,
   type PermissionResult,
   type PermissionUpdate,
@@ -12,10 +13,24 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentQuestion, ControlChoice, McpServer, PermissionOption, WorkItemToolName, PromptImage, QuestionAnswers, SessionControls, TurnStats } from "@projai/contracts";
+import {
+  LOCATION_SERVER,
+  type AgentLocations,
+  type AgentQuestion,
+  type ControlChoice,
+  type LocationToolName,
+  type McpServer,
+  type PermissionOption,
+  type WorkItemToolName,
+  type PromptImage,
+  type QuestionAnswers,
+  type SessionControls,
+  type TurnStats,
+} from "@projai/contracts";
 import type { AgentEvents } from "./agents.ts";
 import { mentionAsText, type MentionContent } from "./attachments.ts";
 import { READ_ONLY_TOOL, WORK_ITEM_SERVER, workItemServer } from "./workItemTools.ts";
+import { READ_ONLY_LOCATION_IDS, locationServer } from "./locationTools.ts";
 import { resolveAgentCommand } from "./agents.ts";
 import {
   commandsUpdate,
@@ -122,11 +137,13 @@ export function effortChoices(levels: readonly string[] | undefined): ControlCho
   ];
 }
 
-export type ClaudePrefs = { model: string | null; mode: string | null; effort?: string | null; workItemTools?: boolean };
+export type ClaudePrefs = { model: string | null; mode: string | null; effort?: string | null; workItemTools?: boolean; locations?: AgentLocations | null };
 
 /** Work-item tools: how calls reach the hub, and the plugin holding the work-item skill. */
 export interface WorkItemSupport {
   forward: (key: string, tool: WorkItemToolName, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>;
+  /** Location tools (the session's locations on other computers) go to the hub the same way. */
+  forwardLocation?: (key: string, tool: LocationToolName, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>;
   /** Directory of the projAI Claude Code plugin (the skill), or null to leave it out. */
   plugin: () => string | null;
 }
@@ -186,6 +203,9 @@ class ClaudeSession {
   ) {
     this.sessionId = start.sessionId;
     this.workItemTools = prefs.workItemTools === true && workItems !== null;
+    this.locations = prefs.locations ?? null;
+    for (const l of this.locations?.remote ?? []) this.computers[l.label] = l.computer;
+    const servers = this.mcpServers();
     const plugin = workItems?.plugin() ?? null;
     const mode = prefs.mode && CLAUDE_MODES.some((m) => m.id === prefs.mode) ? prefs.mode : "default";
     const effort = prefs.effort && EFFORT_LEVELS.includes(prefs.effort) ? prefs.effort : "default";
@@ -202,7 +222,10 @@ class ClaudeSession {
         cwd,
         pathToClaudeCodeExecutable: exe,
         // Behave like the `claude` you run: its system prompt, your settings, CLAUDE.md, skills, MCP servers.
-        systemPrompt: { type: "preset", preset: "claude_code" },
+        // (Plus what projAI tells it about the session's other locations.)
+        systemPrompt: { type: "preset", preset: "claude_code", ...(this.locations?.context ? { append: this.locations.context } : {}) },
+        // The session's other locations on this computer.
+        ...(this.locations?.directories.length ? { additionalDirectories: this.locations.directories } : {}),
         settingSources: ["user", "project", "local"],
         permissionMode: mode as PermissionMode,
         ...(prefs.model && prefs.model !== "default" ? { model: prefs.model } : {}),
@@ -213,7 +236,7 @@ class ClaudeSession {
         canUseTool: (name, input, opts) => this.canUseTool(name, input, opts),
         // The work-item skill, and (in sessions with a work item) the tools it uses.
         ...(plugin ? { plugins: [{ type: "local" as const, path: plugin }] } : {}),
-        ...(this.workItemTools ? { mcpServers: { [WORK_ITEM_SERVER]: this.workItemServer() } } : {}),
+        ...(Object.keys(servers).length ? { mcpServers: servers } : {}),
         abortController: this.abort,
         env: { ...process.env },
         stderr: (d: string) => {
@@ -319,8 +342,27 @@ class ClaudeSession {
   /** The session gained or lost its work items: add or remove the tools without restarting Claude. */
   async setWorkItemTools(enabled: boolean) {
     if (!this.workItems || enabled === this.workItemTools) return;
-    await this.q.setMcpServers(enabled ? { [WORK_ITEM_SERVER]: this.workItemServer() } : {});
     this.workItemTools = enabled;
+    await this.q.setMcpServers(this.mcpServers());
+  }
+
+  /** The session's other locations, as given at start (kept for a rewind's new process). */
+  locations: AgentLocations | null = null;
+  /** label -> computer, for tool titles. */
+  private computers: Record<string, string> = {};
+  private locServer: ReturnType<typeof locationServer> | null = null;
+
+  /** projAI's in-process MCP servers for this session: work-item tools, and location tools for other computers. */
+  private mcpServers(): Record<string, McpServerConfig> {
+    const out: Record<string, McpServerConfig> = {};
+    if (this.workItemTools) out[WORK_ITEM_SERVER] = this.workItemServer();
+    const remote = this.locations?.remote ?? [];
+    const forward = this.workItems?.forwardLocation;
+    if (remote.length && forward) {
+      this.locServer ??= locationServer(remote, (tool, input) => forward(this.key, tool, input));
+      out[LOCATION_SERVER] = this.locServer;
+    }
+    return out;
   }
 
   /** Context window use, in the same shape ACP agents report it. */
@@ -392,11 +434,11 @@ class ClaudeSession {
     opts: { signal: AbortSignal; suggestions?: PermissionUpdate[]; title?: string; toolUseID?: string },
   ): Promise<PermissionResult> {
     // Reading the work item changes nothing; writes to the tracker are asked for below, like any tool.
-    if (name === READ_ONLY_TOOL) return Promise.resolve({ behavior: "allow", updatedInput: input });
+    if (name === READ_ONLY_TOOL || READ_ONLY_LOCATION_IDS.has(name)) return Promise.resolve({ behavior: "allow", updatedInput: input });
     const requestId = String(this.nextPermission++);
     if (name === "AskUserQuestion") return this.askQuestions(requestId, input, opts.signal);
     if (name === "ExitPlanMode") return this.approvePlan(requestId, input, opts);
-    const view = describeTool(name, input, this.cwd);
+    const view = describeTool(name, input, this.cwd, this.computers);
     const canRemember = (opts.suggestions?.length ?? 0) > 0;
     return new Promise((resolve) => {
       const finish = (optionId: string | null) => {
@@ -412,7 +454,12 @@ class ClaudeSession {
         this.key,
         requestId,
         // projAI's own tools get our title (with what will be posted), not Claude Code's generic one.
-        { toolCallId: opts.toolUseID ?? "", title: name.startsWith(`mcp__${WORK_ITEM_SERVER}__`) ? view.title : (opts.title ?? view.title), kind: view.kind, content: view.content },
+        {
+          toolCallId: opts.toolUseID ?? "",
+          title: name.startsWith(`mcp__${WORK_ITEM_SERVER}__`) || name.startsWith(`mcp__${LOCATION_SERVER}__`) ? view.title : (opts.title ?? view.title),
+          kind: view.kind,
+          content: view.content,
+        },
         PERMISSION_OPTIONS(canRemember),
       );
     });
@@ -536,7 +583,7 @@ class ClaudeSession {
               this.toolKinds.set(id, "plan");
               continue;
             }
-            const update = toolCallUpdate(id, name, input, this.cwd);
+            const update = toolCallUpdate(id, name, input, this.cwd, this.computers);
             this.toolKinds.set(id, String(update.kind));
             this.emit(update);
           }
@@ -750,6 +797,7 @@ export class ClaudeDriver {
       mode: current.controls.mode,
       effort: current.controls.effort,
       workItemTools: current.workItemTools,
+      locations: current.locations,
     });
     return { acpSessionId: sessionId, filesChanged, codeError };
   }

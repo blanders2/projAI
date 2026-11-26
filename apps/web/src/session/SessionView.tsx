@@ -6,6 +6,7 @@ import { attachmentUrl, call, useHub, useTranscript } from "../hub.ts";
 import { clearSessionNotifications } from "../notifications.ts";
 import { AgentWorkbench } from "../plugins.tsx";
 import { hostLabel } from "../repo.tsx";
+import { LocationChips, LocationsDialog, useSessionLocations, type SessionLocationView } from "./locations.tsx";
 import { attempt, Button, cx, MenuButton, toast } from "../ui.tsx";
 import { create } from "zustand";
 import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
@@ -34,6 +35,8 @@ export function SessionView() {
   const project = snapshot?.projects.find((p) => p.id === session?.projectId) ?? null;
   const host = snapshot?.hosts.find((h) => h.id === repo?.hostId);
   const transcript = useMemo(() => reduceTranscript(events ?? []), [events]);
+  const locations = useSessionLocations(session);
+  const [editingLocations, setEditingLocations] = useState(false);
 
   // Looking at the session answers its notification.
   useEffect(() => {
@@ -91,9 +94,15 @@ export function SessionView() {
             <SessionStatusPill status={session.status} />
           )}
         </span>
-        <span className="ml-auto hidden truncate text-[11.5px] text-faint md:block">
-          {repo?.name} · {hostLabel(host)}
-        </span>
+        {locations.length > 1 ? (
+          <span className="ml-auto hidden min-w-0 md:flex">
+            <LocationChips locations={locations} onEdit={() => setEditingLocations(true)} />
+          </span>
+        ) : (
+          <span className="ml-auto hidden truncate text-[11.5px] text-faint md:block">
+            {repo?.name} · {hostLabel(host)}
+          </span>
+        )}
         <SessionMenu session={session} className="ml-auto md:ml-0" />
         {stoppable && (
           <Button variant="ghost" title="End the agent process (the transcript is kept)" onClick={() => void attempt(() => call("sessions.stop", { sessionId }))}>
@@ -140,6 +149,7 @@ export function SessionView() {
           <Composer
             sessionId={sessionId}
             repoId={session.repoId}
+            locations={locations}
             status={session.status}
             canResume={session.canResume}
             acceptsImages={session.acceptsImages}
@@ -158,7 +168,15 @@ export function SessionView() {
               else setRewindOpen(true);
             }}
           />
-          <RewindDialog open={rewindOpen} onOpenChange={setRewindOpen} sessionId={sessionId} messages={rewindable} onRewound={onRewound} />
+          <RewindDialog
+            open={rewindOpen}
+            onOpenChange={setRewindOpen}
+            sessionId={sessionId}
+            messages={rewindable}
+            onRewound={onRewound}
+            mainOnly={locations.length > 1 ? (locations[0]?.repo.name ?? null) : null}
+          />
+          <LocationsDialog session={session} open={editingLocations} onOpenChange={setEditingLocations} />
         </div>
       </AgentWorkbench>
     </div>
@@ -192,6 +210,7 @@ type Suggestion = { key: string; label: string; description?: string; badge?: st
 function Composer({
   sessionId,
   repoId,
+  locations,
   status,
   canResume,
   acceptsImages,
@@ -207,6 +226,8 @@ function Composer({
 }: {
   sessionId: string;
   repoId: string;
+  /** All of the session's locations; mentions in the others are written `@label:path`. */
+  locations: SessionLocationView[];
   status: string;
   canResume: boolean;
   acceptsImages: boolean;
@@ -285,23 +306,42 @@ function Composer({
   const mention = typed && typed.start !== dismissedAt ? typed : null;
   const mentionQuery = mention?.query ?? null;
   const [found, setFound] = useState<{ query: string; files: string[] } | null>(null);
+  // The session's other locations: "@api:" searches there; without a label, every location is searched.
+  const others = locations.filter((l) => !l.main).map((l) => ({ repoId: l.repo.id, label: l.label }));
+  const othersKey = others.map((o) => `${o.repoId}=${o.label}`).join(",");
   useEffect(() => {
     if (mentionQuery === null) return;
     let alive = true;
     const t = setTimeout(() => {
-      call("repos.searchFiles", { repoId, query: mentionQuery, limit: 8 })
-        .then((r) => alive && setFound({ query: mentionQuery, files: r.files }))
-        .catch(() => alive && setFound({ query: mentionQuery, files: [] }));
+      const prefixed = /^([^:\s/\\]+):(.*)$/.exec(mentionQuery);
+      const target = prefixed ? others.find((o) => o.label.toLowerCase() === prefixed[1]!.toLowerCase()) : undefined;
+      const searches = target
+        ? [{ repoId: target.repoId, query: prefixed![2]!, prefix: `${target.label}:` }]
+        : [{ repoId, query: mentionQuery, prefix: "" }, ...others.map((o) => ({ repoId: o.repoId, query: mentionQuery, prefix: `${o.label}:` }))];
+      void Promise.all(
+        searches.map((q) =>
+          call("repos.searchFiles", { repoId: q.repoId, query: q.query, limit: 8 })
+            .then((r) => r.files.map((f) => q.prefix + f))
+            .catch(() => [] as string[]),
+        ),
+      ).then(([main = [], ...rest]) => {
+        if (!alive) return;
+        // Labels you might be starting to type, then the main location first, the others after.
+        const labels = target ? [] : others.filter((o) => o.label.toLowerCase().startsWith(mentionQuery.toLowerCase())).map((o) => `${o.label}:`);
+        const extra = rest.flat();
+        const files = [...labels, ...main.slice(0, extra.length ? 5 : 8), ...extra, ...main.slice(5)].slice(0, 8);
+        setFound({ query: mentionQuery, files });
+      });
     }, 80);
     return () => {
       alive = false;
       clearTimeout(t);
     };
-  }, [repoId, mentionQuery]);
+  }, [repoId, mentionQuery, othersKey]);
   const insertMention = (path: string) => {
     if (!mention) return;
-    // Folders stay open so you can keep going into them.
-    const insert = path.endsWith("/") ? `@${path}` : `${mentionText(path)} `;
+    // Folders (and "label:") stay open so you can keep going into them.
+    const insert = path.endsWith("/") || path.endsWith(":") ? `@${path}` : `${mentionText(path)} `;
     const next = text.slice(0, mention.start) + insert + text.slice(cursor);
     const at = mention.start + insert.length;
     setText(next);

@@ -562,3 +562,70 @@ describe("work-item tools (Claude)", () => {
     wiDriver.stop("w2");
   });
 });
+
+describe("locations (Claude)", () => {
+  const forwarded: { key: string; tool: string; input: unknown }[] = [];
+  const locPerms: { title: unknown; kind: unknown; content: unknown }[] = [];
+  const locDriver = new ClaudeDriver(
+    {
+      update: () => {},
+      permissionRequest: (_k, requestId, toolCall) => {
+        locPerms.push({ title: toolCall?.title, kind: toolCall?.kind, content: toolCall?.content });
+        void locDriver.answerPermission("l1", requestId, "allow");
+      },
+      questionRequest: () => {},
+      exited: () => {},
+    },
+    () => {},
+    fakeQuery,
+    {
+      forward: async () => ({ text: "", isError: false }),
+      forwardLocation: async (key, tool, input) => {
+        forwarded.push({ key, tool, input });
+        return { text: `ran ${tool}`, isError: false };
+      },
+      plugin: () => null,
+    },
+  );
+  const locations = {
+    directories: ["/work/frontend"],
+    remote: [{ repoId: "r2", label: "api", computer: "lab-server", path: "/srv/api", kind: "git" as const, remote: true }],
+    context: "This session works in several locations",
+  };
+
+  it("adds same-computer folders as directories, tells Claude about all of them, and serves the other computer's", async () => {
+    await locDriver.start("l1", tmp, null, { model: null, mode: null, locations });
+    expect(lastOptions.additionalDirectories).toEqual(["/work/frontend"]);
+    expect(lastOptions.systemPrompt).toEqual({ type: "preset", preset: "claude_code", append: "This session works in several locations" });
+    const server = (lastOptions.mcpServers as Record<string, { instance: { _registeredTools: Record<string, { handler: (a: Obj, e: Obj) => Promise<Obj> }> } }>)
+      .projai_locations!;
+    expect(Object.keys(server.instance._registeredTools)).toEqual(["list_files", "read_file", "search_files", "write_file", "edit_file", "run_command"]);
+    expect(await server.instance._registeredTools.read_file!.handler({ location: "api", path: "README.md" }, {})).toEqual({
+      content: [{ type: "text", text: "ran read_file" }],
+      isError: false,
+    });
+    expect(forwarded).toEqual([{ key: "l1", tool: "read_file", input: { location: "api", path: "README.md" } }]);
+  });
+
+  it("reads without asking; edits and commands ask, naming the computer", async () => {
+    const canUse = lastOptions.canUseTool as (n: string, i: Obj, o: Obj) => Promise<Obj>;
+    const signal = new AbortController().signal;
+    expect(await canUse("mcp__projai_locations__search_files", { location: "api", pattern: "x" }, { signal })).toMatchObject({ behavior: "allow" });
+    expect(locPerms).toEqual([]);
+    await canUse("mcp__projai_locations__edit_file", { location: "api", path: "routes.ts", old_string: "a", new_string: "b" }, { signal, title: "generic" });
+    await canUse("mcp__projai_locations__run_command", { location: "api", command: "npm test" }, { signal });
+    expect(locPerms).toEqual([
+      { title: "Edit routes.ts in api on lab-server", kind: "edit", content: [{ type: "diff", path: "api:routes.ts", oldText: "a", newText: "b" }] },
+      { title: "Run npm test in api on lab-server", kind: "execute", content: [{ type: "content", content: { type: "text", text: "$ npm test" } }] },
+    ]);
+    locDriver.stop("l1");
+  });
+
+  it("leaves it all out without other locations", async () => {
+    await locDriver.start("l2", tmp, null, { model: null, mode: null, locations: null });
+    expect(lastOptions.additionalDirectories).toBeUndefined();
+    expect(lastOptions.systemPrompt).toEqual({ type: "preset", preset: "claude_code" });
+    expect(lastOptions.mcpServers).toBeUndefined();
+    locDriver.stop("l2");
+  });
+});

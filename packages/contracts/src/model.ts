@@ -207,6 +207,8 @@ export const Session = z.object({
   id: z.string(),
   projectId: z.string(),
   repoId: z.string(),
+  /** Other locations of the project this session also works in (repository instances or folders), in order. */
+  locations: z.array(z.string()),
   agent: AgentKind,
   title: z.string(),
   status: SessionStatus,

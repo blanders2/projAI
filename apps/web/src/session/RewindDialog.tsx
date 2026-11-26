@@ -14,6 +14,7 @@ export function RewindDialog({
   sessionId,
   messages,
   onRewound,
+  mainOnly = null,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -21,6 +22,8 @@ export function RewindDialog({
   /** Your rewindable messages, newest first. */
   messages: { seq: number; text: string }[];
   onRewound: (r: Rewound) => void;
+  /** The session has other locations: code is restored in its main location (named here) only. */
+  mainOnly?: string | null;
 }) {
   const [seq, setSeq] = useState<number | null>(null);
   const [choice, setChoice] = useState(0);
@@ -75,6 +78,12 @@ export function RewindDialog({
               </button>
             ))}
           </div>
+
+          {mainOnly && (
+            <p className="mt-2 text-[11.5px] text-warn">
+              Code is restored in {mainOnly} only: Claude's file checkpoints don't cover this session's other locations.
+            </p>
+          )}
 
           <div className="mt-4 flex justify-end gap-2">
             <Dialog.Close render={<Button variant="ghost">Cancel</Button>} />

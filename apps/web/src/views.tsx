@@ -101,7 +101,15 @@ export function ProjectView() {
                 <span className="max-w-[160px] truncate">{hostLabel(host)}</span>
               </span>
               <span className="min-w-0 truncate">
-                · {repo?.name ?? "removed repository"} · {timeAgo(s.completedAt ?? s.updatedAt)}
+                · {repo?.name ?? "removed repository"}
+                {/* Other locations it also works in, with their computer when it's another one. */}
+                {s.locations.map((id) => {
+                  const r = repos.find((x) => x.id === id);
+                  if (!r) return null;
+                  const h = r.hostId === repo?.hostId ? null : snapshot.hosts.find((x) => x.id === r.hostId);
+                  return <span key={id}> + {r.name}{h ? ` (${hostLabel(h)})` : ""}</span>;
+                })}{" "}
+                · {timeAgo(s.completedAt ?? s.updatedAt)}
               </span>
             </span>
             <SessionItemTags links={snapshot.workItemLinks.filter((l) => l.sessionId === s.id)} />

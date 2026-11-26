@@ -18,6 +18,7 @@ import {
   parseCommandOverride,
   type AgentAvailability,
   type AgentKind,
+  type AgentLocations,
   type AgentQuestion,
   type PermissionOption,
   type PromptImage,
@@ -79,6 +80,8 @@ class AgentProcess {
   controlState: AcpControlState = { modes: null, configOptions: null };
   /** What the agent accepts in prompts besides text (ACP promptCapabilities). */
   promptCaps = { image: false, embeddedContext: false };
+  /** What to tell the agent about the session's other locations ahead of its next message (no system prompt support). */
+  pendingContext: string | null = null;
   private permissions = new Map<string, (optionId: string | null) => void>();
   private nextPermission = 1;
   private stderrTail = "";
@@ -192,7 +195,7 @@ export class AgentManager {
     kind: AgentKind,
     cwd: string,
     loadSessionId: string | null,
-    prefs: { model: string | null; mode: string | null; effort?: string | null } = { model: null, mode: null },
+    prefs: { model: string | null; mode: string | null; effort?: string | null; locations?: AgentLocations | null } = { model: null, mode: null },
   ) {
     if (this.agents.has(key)) throw new Error("This session's agent is already running");
     if (!existsSync(cwd)) throw new Error(`Repository folder not found: ${cwd}`);
@@ -223,20 +226,30 @@ export class AgentManager {
       const caps = init.agentCapabilities?.promptCapabilities;
       agent.promptCaps = { image: caps?.image === true, embeddedContext: caps?.embeddedContext === true };
       const info = init.agentInfo ? [init.agentInfo.name, init.agentInfo.version].filter(Boolean).join(" ") : null;
+      // The session's other locations: extra directories and a note for the agent, where it supports them.
+      const sessionCaps = (init.agentCapabilities as { sessionCapabilities?: { additionalDirectories?: unknown; systemPrompt?: unknown } } | undefined)
+        ?.sessionCapabilities;
+      const loc = prefs.locations;
+      const extra: Record<string, unknown> = {};
+      if (loc?.directories.length && sessionCaps?.additionalDirectories) extra.additionalDirectories = loc.directories;
+      if (loc?.context) {
+        if (sessionCaps?.systemPrompt) extra.systemPrompt = { mode: "append", content: [{ type: "text", text: loc.context }] };
+        else agent.pendingContext = loc.context;
+      }
 
       let acpSessionId: string;
       if (loadSessionId) {
         if (!canResume) throw new Error(`${spec.label} cannot resume earlier sessions (no session/load support)`);
         agent.replaying = true;
         try {
-          const res = await agent.conn.request("session/load", { sessionId: loadSessionId, cwd, mcpServers: [] } satisfies LoadSessionRequest);
+          const res = await agent.conn.request("session/load", { sessionId: loadSessionId, cwd, mcpServers: [], ...extra } satisfies LoadSessionRequest);
           agent.controlState = readState(agent.controlState, res);
         } finally {
           agent.replaying = false;
         }
         acpSessionId = loadSessionId;
       } else {
-        const res = await agent.conn.request<NewSessionResponse>("session/new", { cwd, mcpServers: [] } satisfies NewSessionRequest);
+        const res = await agent.conn.request<NewSessionResponse>("session/new", { cwd, mcpServers: [], ...extra } satisfies NewSessionRequest);
         acpSessionId = res.sessionId;
         agent.controlState = readState(agent.controlState, res);
       }
@@ -263,10 +276,14 @@ export class AgentManager {
   async prompt(key: string, text: string, images: PromptImage[] = [], mentions: MentionContent[] = []): Promise<{ stopReason: string }> {
     const a = this.get(key);
     if (images.length && !a.promptCaps.image) throw new Error(`${AGENTS[a.kind].label} doesn't accept images`);
+    const blocks = acpPrompt(text, images, mentions, a.promptCaps);
+    // Agents without a system prompt option hear about the session's locations with the next message.
+    if (a.pendingContext) blocks.push({ type: "text", text: `<projai-locations>\n${a.pendingContext}\n</projai-locations>` });
     const res = await a.conn.request<PromptResponse>("session/prompt", {
       sessionId: a.acpSessionId!,
-      prompt: acpPrompt(text, images, mentions, a.promptCaps) as PromptRequest["prompt"],
+      prompt: blocks as PromptRequest["prompt"],
     } satisfies PromptRequest);
+    a.pendingContext = null;
     return { stopReason: String(res?.stopReason ?? "end_turn") };
   }
 

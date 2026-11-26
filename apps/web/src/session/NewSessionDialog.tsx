@@ -14,6 +14,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { GitBranch, History, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { LocationChecklist } from "./locations.tsx";
 import { call, useHub } from "../hub.ts";
 import { hostLabel, timeAgo } from "../repo.tsx";
 import { attempt, cx, Field, FormDialog, toast } from "../ui.tsx";
@@ -61,6 +62,8 @@ export function NewSessionDialog({
   const navigate = useNavigate();
   const [message, setMessage] = useState("");
   const [move, setMove] = useState<{ status: TrackerStatus; checked: boolean } | null>(null);
+  /** Other locations of the project the session also works in (roadmap 14). */
+  const [extra, setExtra] = useState<string[]>([]);
 
   // From a work item: prefill the first message, and offer the workflow's "in progress" status.
   useEffect(() => {
@@ -77,6 +80,11 @@ export function NewSessionDialog({
 
   const repo = repos.find((r) => r.id === repoId) ?? repos[0];
   const host = snapshot?.hosts.find((h) => h.id === repo?.hostId);
+  // Only what still fits: not the main location, and other computers only for Claude.
+  const extraOk = extra.filter((id) => {
+    const r = repos.find((x) => x.id === id);
+    return r && r.id !== repo?.id && (r.hostId === repo?.hostId || agent === "claude");
+  });
 
   useEffect(() => {
     if (open) setRepoId(initialRepoId ?? (fromItem ? locationFor(fromItem, snapshot) : undefined) ?? repos[0]?.id ?? "");
@@ -117,7 +125,7 @@ export function NewSessionDialog({
       onSubmit={async () => {
         if (!repo) throw new Error("Add a repository instance or a folder to this project first.");
         if (!agent) throw new Error("Pick an agent.");
-        const s = await call("sessions.create", { repoId: repo.id, agent });
+        const s = await call("sessions.create", { repoId: repo.id, agent, ...(extraOk.length ? { locations: extraOk } : {}) });
         if (fromItem) {
           // Named after the work item (and kept: renamed sessions aren't retitled by their first message).
           await call("sessions.rename", { sessionId: s.id, title: `${fromItem.ref === "local" ? "" : `${fromItem.ref} `}${fromItem.title}`.slice(0, 200) });
@@ -195,6 +203,18 @@ export function NewSessionDialog({
           <p className="text-[11.5px] text-faint">No supported agent found on this computer. Hover one for install instructions.</p>
         )}
       </div>
+
+      {repo && repos.length > 1 && (
+        <details className="group rounded-lg border border-line px-3 py-2" open={extraOk.length > 0}>
+          <summary className="cursor-pointer text-[12px] font-medium text-muted select-none">
+            Also work in{extraOk.length ? ` (${extraOk.length})` : ""}
+            <span className="ml-1.5 font-normal text-faint">other locations of this project, on this or other computers</span>
+          </summary>
+          <div className="mt-2">
+            <LocationChecklist projectId={projectId} mainRepoId={repo.id} agentIsClaude={agent === "claude"} value={extraOk} onChange={setExtra} />
+          </div>
+        </details>
+      )}
 
       {fromItem && (
         <>

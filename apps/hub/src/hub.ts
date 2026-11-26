@@ -111,6 +111,8 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       onDisconnected: (hostId, reason) => sessions.onHostDisconnected(hostId, reason),
       // The agents' work-item tools: hostd forwards each call, keyed by session.
       handlers: {
+        // Location tools: the session's agent works in a location on another computer.
+        "location.tool": ({ key, tool, input }) => sessions.locationTool(key, tool, input),
         "workItem.tool": async ({ key, tool, input }) => {
           try {
             return await trackers.tool(key, tool, input);
@@ -375,7 +377,8 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       return (await hosts.peer(repo.hostId)).call("fs.searchFiles", { path: repo.path, query, limit: limit ?? 50 });
     },
     "agents.detect": async ({ hostId }) => (await hosts.peer(hostId)).call("agent.detect", {}),
-    "sessions.create": ({ repoId, agent }) => sessions.create(repoId, agent),
+    "sessions.create": ({ repoId, agent, locations }) => sessions.create(repoId, agent, locations ?? []),
+    "sessions.setLocations": ({ sessionId, repoIds }) => sessions.setLocations(sessionId, repoIds),
     "sessions.prompt": ({ sessionId, text, attachments: images }) => sessions.prompt(sessionId, text, images ?? []),
     "sessions.claudeHistory": async ({ repoId }) => ({ sessions: await sessions.claudeHistory(repoId) }),
     "sessions.importClaude": ({ repoId, claudeSessionId }) => sessions.importClaude(repoId, claudeSessionId),

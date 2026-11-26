@@ -4,6 +4,7 @@
  * hub and UI treat Claude like any other agent. No SDK runtime imports here.
  */
 import path from "node:path";
+import { LOCATION_SERVER } from "@projai/contracts";
 
 type Obj = Record<string, unknown>;
 export type Update = Record<string, unknown>;
@@ -28,8 +29,45 @@ export interface ToolView {
   locations: { path: string; line?: number }[];
 }
 
-/** Title, kind, diff content and file locations for one Claude tool call. */
-export function describeTool(name: string, input: Obj, cwd: string): ToolView {
+/** projAI's location tools act on another computer: say where ("Edit src/api.ts in backend on lab-server"). */
+function describeLocationTool(tool: string, input: Obj, computers: Record<string, string>): ToolView {
+  const label = str(input.location) ?? "?";
+  const where = computers[label] ? `in ${label} on ${computers[label]}` : `in ${label}`;
+  const p = str(input.path) ?? ".";
+  switch (tool) {
+    case "read_file":
+      return { title: `Read ${p} ${where}`, kind: "read", content: [], locations: [] };
+    case "list_files":
+      return { title: `List ${str(input.pattern) ?? "files"} ${where}`, kind: "search", content: [], locations: [] };
+    case "search_files":
+      return { title: `Search for ${clip(str(input.pattern) ?? "", 80)} ${where}`, kind: "search", content: [], locations: [] };
+    case "write_file":
+      return { title: `Write ${p} ${where}`, kind: "edit", content: [{ type: "diff", path: `${label}:${p}`, oldText: null, newText: str(input.content) ?? "" }], locations: [] };
+    case "edit_file":
+      return {
+        title: `Edit ${p} ${where}`,
+        kind: "edit",
+        content: [{ type: "diff", path: `${label}:${p}`, oldText: str(input.old_string) ?? "", newText: str(input.new_string) ?? "" }],
+        locations: [],
+      };
+    case "run_command":
+      return {
+        title: `Run ${clip(str(input.command) ?? "a command", 80)} ${where}`,
+        kind: "execute",
+        content: str(input.command) ? [{ type: "content", content: text(`$ ${input.command}`) }] : [],
+        locations: [],
+      };
+    default:
+      return { title: `${tool} ${where}`, kind: "other", content: [], locations: [] };
+  }
+}
+
+/**
+ * Title, kind, diff content and file locations for one Claude tool call. `computers` names the computer of each
+ * of the session's other locations (by label), for projAI's location tools.
+ */
+export function describeTool(name: string, input: Obj, cwd: string, computers: Record<string, string> = {}): ToolView {
+  if (name.startsWith(`mcp__${LOCATION_SERVER}__`)) return describeLocationTool(name.slice(`mcp__${LOCATION_SERVER}__`.length), input, computers);
   const file = str(input.file_path) ?? str(input.notebook_path) ?? str(input.path);
   const loc = file ? [{ path: file, ...(typeof input.offset === "number" ? { line: input.offset } : {}) }] : [];
   switch (name) {
@@ -105,8 +143,8 @@ export function todosToPlan(input: Obj): Update | null {
   };
 }
 
-export function toolCallUpdate(id: string, name: string, input: Obj, cwd: string): Update {
-  const v = describeTool(name, input, cwd);
+export function toolCallUpdate(id: string, name: string, input: Obj, cwd: string, computers: Record<string, string> = {}): Update {
+  const v = describeTool(name, input, cwd, computers);
   return { sessionUpdate: "tool_call", toolCallId: id, title: v.title, kind: v.kind, status: "pending", content: v.content, locations: v.locations, rawInput: input };
 }
 

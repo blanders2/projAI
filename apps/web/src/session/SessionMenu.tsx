@@ -1,10 +1,11 @@
 import { Menu } from "@base-ui/react/menu";
 import type { Session } from "@projai/contracts";
-import { Bug, CircleCheck, Link2, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw } from "lucide-react";
+import { Bug, CircleCheck, FolderTree, Link2, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw } from "lucide-react";
 import { AssociateItemDialog, CaptureBugDialog, itemFromLink, ReportDialog, useSessionLinks } from "../trackers.tsx";
 import { useEffect, useState } from "react";
 import { call } from "../hub.ts";
 import { attempt, cx, FormDialog, Input } from "../ui.tsx";
+import { LocationsDialog } from "./locations.tsx";
 
 export const pinSession = (s: Session, pinned: boolean) => attempt(() => call("sessions.setPinned", { sessionId: s.id, pinned }));
 export const completeSession = (s: Session, completed: boolean) => attempt(() => call("sessions.setCompleted", { sessionId: s.id, completed }));
@@ -15,6 +16,7 @@ export function SessionMenu({ session, className }: { session: Session; classNam
   const [associating, setAssociating] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [report, setReport] = useState<"update" | "wrap-up" | null>(null);
+  const [locating, setLocating] = useState(false);
   const links = useSessionLinks(session.id);
   const main = links.find((l) => l.main) ?? links[0];
   const item = "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised [&_svg]:size-3.5 [&_svg]:text-muted";
@@ -54,6 +56,9 @@ export function SessionMenu({ session, className }: { session: Session; classNam
               >
                 {session.completedAt ? <RotateCcw /> : <CircleCheck />} {session.completedAt ? "Reopen" : "Mark complete"}
               </Menu.Item>
+              <Menu.Item className={item} onClick={() => setLocating(true)}>
+                <FolderTree /> Locations{session.locations.length ? ` (${session.locations.length + 1})` : ""}…
+              </Menu.Item>
               <Menu.Separator className="my-1 h-px bg-line" />
               <Menu.Item className={item} onClick={() => setAssociating(true)}>
                 <Link2 /> Associate with work item…
@@ -71,6 +76,7 @@ export function SessionMenu({ session, className }: { session: Session; classNam
         </Menu.Portal>
       </Menu.Root>
       <RenameSessionDialog session={session} open={renaming} onOpenChange={setRenaming} />
+      {locating && <LocationsDialog session={session} open onOpenChange={setLocating} />}
       {associating && <AssociateItemDialog projectId={session.projectId} target={{ sessionId: session.id }} open onOpenChange={setAssociating} />}
       <CaptureBugDialog session={session} open={capturing} onOpenChange={setCapturing} />
       {report && main && (
