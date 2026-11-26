@@ -1,7 +1,7 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { Menu } from "@base-ui/react/menu";
 import { Check, ChevronRight, Folder, FolderGit2, FolderPlus, Layers, MoreHorizontal, Pencil, Pin, Plus, Server, Settings, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { groupSessions, type Project, type ProjectGroup, type Session, type Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
 import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
@@ -119,28 +119,85 @@ const needsYou = (snapshot: Snapshot, projectIds: string[]) =>
   snapshot.sessions.some((s) => projectIds.includes(s.projectId) && s.status === "awaiting-approval");
 
 /** Groups first (each can be folded up), then the projects that aren't in one. */
+// ---- drag and drop: a project onto a group (or out of groups) -------------------------------
+
+const DRAG_TYPE = "application/x-projai-project";
+/** The project being dragged and the drop target under it ("" = no group). */
+type Drag = { projectId: string | null; over: string | null; setProject: (id: string | null) => void; setOver: (id: string | null) => void };
+const DragContext = createContext<Drag>({ projectId: null, over: null, setProject: () => {}, setOver: () => {} });
+
+/** Drop-target handlers for a group (or "" for no group). */
+function useDropTarget(groupId: string) {
+  const drag = useContext(DragContext);
+  const ours = (e: React.DragEvent) => e.dataTransfer.types.includes(DRAG_TYPE);
+  return {
+    active: drag.projectId !== null && drag.over === groupId,
+    handlers: {
+      onDragOver: (e: React.DragEvent) => {
+        if (!ours(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        if (drag.over !== groupId) drag.setOver(groupId);
+      },
+      onDragLeave: (e: React.DragEvent) => {
+        // Only when leaving the target itself, not moving between its children.
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null) && drag.over === groupId) drag.setOver(null);
+      },
+      onDrop: (e: React.DragEvent) => {
+        const projectId = e.dataTransfer.getData(DRAG_TYPE);
+        drag.setOver(null);
+        drag.setProject(null);
+        if (!projectId) return;
+        e.preventDefault();
+        void attempt(() => call("projects.setGroup", { projectId, groupId: groupId || null }));
+      },
+    },
+  };
+}
+
 function ProjectTree({ snapshot }: { snapshot: Snapshot }) {
   const groups = snapshot.projectGroups;
   const grouped = new Set(groups.map((g) => g.id));
   const loose = snapshot.projects.filter((p) => !p.groupId || !grouped.has(p.groupId));
+  const [projectId, setProject] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const dragged = snapshot.projects.find((p) => p.id === projectId);
   return (
-    <>
+    <DragContext.Provider value={{ projectId, over, setProject, setOver }}>
       {groups.map((g) => (
         <GroupSection key={g.id} group={g} projects={snapshot.projects.filter((p) => p.groupId === g.id)} snapshot={snapshot} />
       ))}
-      {groups.length > 0 && loose.length > 0 && <div className="mx-2 mt-2 border-t border-line" />}
-      {loose.map((p) => (
+      {groups.length > 0 && <LooseProjects projects={loose} snapshot={snapshot} showDropStrip={!!dragged?.groupId && grouped.has(dragged.groupId)} />}
+      {groups.length === 0 && loose.map((p) => <ProjectItem key={p.id} project={p} snapshot={snapshot} />)}
+    </DragContext.Provider>
+  );
+}
+
+/** Projects without a group; dropping one here takes it out of its group. */
+function LooseProjects({ projects, snapshot, showDropStrip }: { projects: Project[]; snapshot: Snapshot; showDropStrip: boolean }) {
+  const { active, handlers } = useDropTarget("");
+  return (
+    <div {...handlers} className={cx("mt-2 rounded-md pb-1", active && "bg-accent/10 ring-1 ring-accent/60")}>
+      {(projects.length > 0 || showDropStrip) && <div className="mx-2 border-t border-line" />}
+      {showDropStrip && (
+        <div className={cx("mx-1.5 mt-1.5 rounded-md border border-dashed px-2 py-1.5 text-[11.5px]", active ? "border-accent text-fg" : "border-line text-faint")}>
+          Drop here for no group
+        </div>
+      )}
+      {projects.map((p) => (
         <ProjectItem key={p.id} project={p} snapshot={snapshot} />
       ))}
-    </>
+    </div>
   );
 }
 
 function GroupSection({ group, projects, snapshot }: { group: ProjectGroup; projects: Project[]; snapshot: Snapshot }) {
   const open = !group.collapsed;
   const waiting = !open && needsYou(snapshot, projects.map((p) => p.id));
+  // The whole group (header and its projects) takes a dropped project, folded up or not.
+  const { active, handlers } = useDropTarget(group.id);
   return (
-    <div className="mt-2">
+    <div {...handlers} data-group={group.name} className={cx("mt-2 rounded-md", active && "bg-accent/10 ring-1 ring-accent/60")}>
       <div className="group/grp flex h-7 items-center gap-1 rounded-md pr-1 pl-1 hover:bg-raised">
         <button
           type="button"
@@ -246,6 +303,7 @@ function ProjectItem({ project, snapshot }: { project: Project; snapshot: Snapsh
   // Folded up or not is kept on the hub, so it's the same on every device.
   const open = !project.collapsed;
   const setOpen = (o: boolean) => void attempt(() => call("projects.setCollapsed", { projectId: project.id, collapsed: !o }));
+  const drag = useContext(DragContext);
   const [newSession, setNewSession] = useState(false);
   const params = useParams({ strict: false });
   // Repository instances first, then folders.
@@ -261,9 +319,22 @@ function ProjectItem({ project, snapshot }: { project: Project; snapshot: Snapsh
   return (
     <div className="mt-1">
       <div
+        // Drag a project onto a group to move it there.
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData(DRAG_TYPE, project.id);
+          e.dataTransfer.effectAllowed = "move";
+          drag.setProject(project.id);
+        }}
+        onDragEnd={() => {
+          drag.setProject(null);
+          drag.setOver(null);
+        }}
+        data-project={project.name}
         className={cx(
           "group flex h-8 items-center gap-1 rounded-md pr-1 pl-1 hover:bg-raised",
           active && "bg-raised",
+          drag.projectId === project.id && "opacity-50",
         )}
       >
         <IconButton label={open ? "Collapse" : "Expand"} onClick={() => setOpen(!open)} className="size-5">
@@ -272,6 +343,8 @@ function ProjectItem({ project, snapshot }: { project: Project; snapshot: Snapsh
         <Link
           to="/projects/$projectId"
           params={{ projectId: project.id }}
+          // The row is dragged, not the link (which would drag its URL).
+          draggable={false}
           className="flex min-w-0 flex-1 items-center gap-2 font-medium"
         >
           {tracker && <TrackerIcon kind={tracker.kind} className="text-faint" />}

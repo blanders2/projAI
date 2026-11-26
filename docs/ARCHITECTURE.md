@@ -585,7 +585,9 @@ Projects can be put in named groups (the sidebar's + → New group, or a project
 then the projects without a group. Groups and projects fold up with their chevrons; the state is stored on the hub
 (`ProjectGroup.collapsed`, `Project.collapsed`), so the desktop and a paired phone show the same sidebar. A folded
 group or project with a session waiting for you (an approval or a question) shows an amber dot. Deleting a group
-keeps its projects.
+keeps its projects. Projects also move by dragging their row onto a group (its header works when it's folded up) or onto
+the "Drop here for no group" strip that appears while dragging (HTML drag and drop, so not on phones, where the ⋯ menu
+does the same).
 
 ## Installing agents
 
