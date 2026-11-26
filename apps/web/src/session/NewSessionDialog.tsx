@@ -3,6 +3,8 @@ import {
   AGENTS,
   normalizeRemote,
   planningMode,
+  validBranchName,
+  workItemBranch,
   workItemPrompt,
   type WorkItemStart,
   type AgentAvailability,
@@ -20,7 +22,7 @@ import { LocationChecklist } from "./locations.tsx";
 import { InstallAgentButton } from "../agentInstall.tsx";
 import { call, useHub } from "../hub.ts";
 import { hostLabel, timeAgo } from "../repo.tsx";
-import { attempt, cx, Field, FormDialog, toast } from "../ui.tsx";
+import { attempt, cx, Field, FormDialog, Input, toast } from "../ui.tsx";
 import { AgentBadge } from "./meta.tsx";
 
 /**
@@ -72,6 +74,9 @@ export function NewSessionDialog({
   const [move, setMove] = useState<{ status: TrackerStatus; checked: boolean } | null>(null);
   /** Other locations of the project the session also works in (roadmap 14). */
   const [extra, setExtra] = useState<string[]>([]);
+  /** Start in a new git worktree of the chosen instance, on its own branch (roadmap 17). */
+  const [inWorktree, setInWorktree] = useState(false);
+  const [wtBranch, setWtBranch] = useState("");
 
   // From a work item: prefill the first message, and offer the workflow's "in progress" status.
   useEffect(() => {
@@ -138,7 +143,13 @@ export function NewSessionDialog({
       onSubmit={async () => {
         if (!repo) throw new Error("Add a repository instance or a folder to this project first.");
         if (!agent) throw new Error("Pick an agent.");
-        const s = await call("sessions.create", { repoId: repo.id, agent, ...(extraOk.length ? { locations: extraOk } : {}) });
+        let where = repo.id;
+        if (inWorktree && repo.kind === "git") {
+          if (!validBranchName(wtBranch.trim())) throw new Error(`"${wtBranch}" isn't a valid branch name.`);
+          const wt = await call("worktrees.create", { sourceRepoIds: [repo.id], branch: wtBranch.trim(), item: fromItem ?? null });
+          where = wt.repos[0]!.id;
+        }
+        const s = await call("sessions.create", { repoId: where, agent, ...(extraOk.length ? { locations: extraOk } : {}) });
         if (fromItem) {
           // Named after the work item (and kept: renamed sessions aren't retitled by their first message).
           await call("sessions.rename", { sessionId: s.id, title: `${fromItem.ref === "local" ? "" : `${fromItem.ref} `}${fromItem.title}`.slice(0, 200) });
@@ -243,6 +254,26 @@ export function NewSessionDialog({
           <p className="text-[11.5px] text-faint">No supported agent found on {hostLabel(host)}. Install one here; you sign in to it once on that computer.</p>
         )}
       </div>
+
+      {repo?.kind === "git" && (
+        <div className="flex flex-col gap-1.5 rounded-lg border border-line px-3 py-2">
+          <label className="flex items-center gap-2 text-[12.5px]">
+            <input
+              type="checkbox"
+              checked={inWorktree}
+              onChange={(e) => {
+                setInWorktree(e.target.checked);
+                if (e.target.checked && !wtBranch) setWtBranch(fromItem ? workItemBranch(fromItem) : `session/${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}`);
+              }}
+            />
+            In a new worktree
+            <span className="text-faint">its own checkout of {repo.name} on a branch, so other sessions aren't disturbed</span>
+          </label>
+          {inWorktree && (
+            <Input value={wtBranch} onChange={(e) => setWtBranch(e.target.value)} placeholder="branch" className="font-mono" />
+          )}
+        </div>
+      )}
 
       {repo && repos.length > 1 && (
         <details className="group rounded-lg border border-line px-3 py-2" open={extraOk.length > 0}>

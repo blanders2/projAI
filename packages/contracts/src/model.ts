@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ProjectTracker, TrackerAccount, WorkItem, WorkItemLink } from "./trackers.ts";
 import { ArtifactCopy, ArtifactRule, LocationArtifacts } from "./artifacts.ts";
-import { Workspace } from "./workspaces.ts";
+import { SessionLog } from "./worktrees.ts";
 import { SkillDir } from "./skills.ts";
 
 /** A machine that repositories live on. "local" is the machine running the hub. */
@@ -77,8 +77,10 @@ export const Repo = z.object({
   path: z.string(),
   /** Its git remote, as last seen; instances with the same (normalized) remote are one repository. */
   remoteUrl: z.string().nullable(),
-  /** Part of an archived work-item workspace: kept for its sessions, but no longer listed or polled. */
+  /** No longer in use (e.g. a removed worktree): kept for its sessions' sake, but not listed or polled. */
   archived: z.boolean(),
+  /** A git worktree: the instance it was made from (same computer). Null for ordinary instances. */
+  worktreeOf: z.string().nullable(),
   createdAt: z.string(),
 });
 export type Repo = z.infer<typeof Repo>;
@@ -368,8 +370,10 @@ export const HubSettings = z.object({
   /** How a session started from a work item begins: research, triage and plan first (default), work, or wait for you. */
   workItemStart: z.enum(["plan", "work", "none"]),
   /** What sends a notification (push to paired devices, or this computer's own notifications). */
-  /** Where work-item workspaces go on each computer ("~" is that computer's home); archived ones in `<root>/archive`. */
-  workspaceRoot: z.string().min(1),
+  /** Where worktrees go: null = next to their instance (`<instance>.worktrees/<branch>`), or a folder ("~" = that computer's home). */
+  worktreeRoot: z.string().min(1).nullable(),
+  /** Logs of sessions linked to work items, kept on this computer (compressed): at most this many MB, and (if set) days. */
+  logs: z.object({ maxMB: z.number().int().min(1).max(100_000), keepDays: z.number().int().min(0).max(36_500) }),
   /** Your diff tool on the computer running projAI, with {left} {right} {leftLabel} {rightLabel}; null: the first found. */
   diffTool: z.array(z.string().min(1)).min(1).nullable(),
   /** The session window's Details panel (left): shown or not on wide screens, and which sections are folded up. */
@@ -391,7 +395,8 @@ export const DEFAULT_SETTINGS: HubSettings = {
   fetchIntervalMin: 5,
   defaultAgent: null,
   workItemStart: "plan",
-  workspaceRoot: "~/projai-work",
+  worktreeRoot: null,
+  logs: { maxMB: 200, keepDays: 0 },
   skillDirs: [],
   sessionPanel: { open: true, collapsed: [] },
   diffTool: null,
@@ -417,8 +422,8 @@ export const Snapshot = z.object({
   artifactRules: z.array(ArtifactRule),
   artifacts: z.array(LocationArtifacts),
   artifactCopies: z.array(ArtifactCopy),
-  /** Work-item workspaces, active and archived. */
-  workspaces: z.array(Workspace),
+  /** Saved logs of sessions linked to work items (newest first). */
+  sessionLogs: z.array(SessionLog),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 

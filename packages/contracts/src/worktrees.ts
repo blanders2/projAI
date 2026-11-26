@@ -3,31 +3,26 @@ import { reduceTranscript, type TranscriptItem } from "./transcript.ts";
 import type { Session, StoredEvent } from "./model.ts";
 
 /**
- * Work-item workspaces: a directory for one work item on one computer, with the project's repositories cloned into
- * it on a branch named after the item. The clones become repository instances associated with the item. When the
- * item is done, the directory moves into an archive folder together with the sessions' logs.
+ * Worktrees (roadmap 17): a separate checkout of a repository instance on its own branch, made with
+ * `git worktree add` on the computer that holds the instance (instant, sharing its history). A session can get one,
+ * and so can a work item (one per repository, on the item's branch). Sessions linked to a work item keep a log on the
+ * computer running projAI (compressed, within a size limit), not on the computers where the work happens.
  */
 
-export const Workspace = z.object({
+/** A saved log of a session linked to a work item (the file is on the hub's computer, gzip-compressed Markdown). */
+export const SessionLog = z.object({
   id: z.string(),
   projectId: z.string(),
-  hostId: z.string(),
-  /** The directory on that computer (absolute, its own path format). */
-  path: z.string(),
   itemKey: z.string(),
   itemRef: z.string(),
   itemTitle: z.string(),
-  itemUrl: z.string().nullable(),
-  branch: z.string(),
-  /** The repository instances cloned into it. */
-  repoIds: z.array(z.string()),
-  status: z.enum(["active", "archived"]),
-  /** Where it went when archived. */
-  archivedPath: z.string().nullable(),
-  archivedAt: z.string().nullable(),
-  createdAt: z.string(),
+  sessionId: z.string(),
+  sessionTitle: z.string(),
+  /** Compressed size on disk. */
+  bytes: z.number(),
+  savedAt: z.string(),
 });
-export type Workspace = z.infer<typeof Workspace>;
+export type SessionLog = z.infer<typeof SessionLog>;
 
 /** Lower-case words joined by "-", at most `max` characters, for folder and branch names. */
 export function slugify(text: string, max = 40): string {
@@ -45,8 +40,8 @@ export function slugify(text: string, max = 40): string {
 /** The item's number, if its reference has one ("#123", "owner/repo#123" -> "123"). */
 const numberOf = (ref: string) => /#(\d+)$/.exec(ref)?.[1] ?? null;
 
-/** Folder name for an item's workspace: "123-login-times-out", or the title alone for items without a number. */
-export function workspaceDirName(item: { ref: string; title: string }): string {
+/** A short name for an item: "123-login-times-out", or the title alone for items without a number. */
+export function workItemSlug(item: { ref: string; title: string }): string {
   const n = numberOf(item.ref);
   const slug = slugify(item.title, 40) || "work-item";
   return n ? `${n}-${slug}` : slug;
@@ -55,7 +50,23 @@ export function workspaceDirName(item: { ref: string; title: string }): string {
 /** Branch for an item: "fix/123-login-times-out" for bugs, "feature/…" otherwise. */
 export function workItemBranch(item: { ref: string; title: string; kind: string | null }): string {
   const prefix = item.kind && /bug|defect|fix/i.test(item.kind) ? "fix" : "feature";
-  return `${prefix}/${workspaceDirName(item)}`;
+  return `${prefix}/${workItemSlug(item)}`;
+}
+
+/**
+ * Where a worktree goes: next to its instance, in `<instance>.worktrees/<branch>` (no setting needed per computer),
+ * or under `root` as `<root>/<project>/<branch>/<instance>`; in the instance's own path style ("~" stays for hostd).
+ */
+export function worktreePath(instancePath: string, instanceName: string, branch: string, root: string | null, projectName: string): string {
+  const win = /^[a-zA-Z]:[\\/]/.test(instancePath) || (instancePath.includes("\\") && !instancePath.includes("/"));
+  const sep = win ? "\\" : "/";
+  const leaf = slugify(branch.replace(/\//g, "-"), 60) || "worktree";
+  const name = instanceName.replace(/[\\/:]+/g, "-");
+  if (root) return [root.replace(/[\\/]+$/, ""), slugify(projectName, 40) || "project", leaf, name].join(sep);
+  const parent = instancePath.replace(/[\\/]+$/, "");
+  const cut = Math.max(parent.lastIndexOf("/"), parent.lastIndexOf("\\"));
+  const dir = cut >= 0 ? parent.slice(0, cut) : ".";
+  return [dir, `${parent.slice(cut + 1)}.worktrees`, leaf].join(sep);
 }
 
 /** Whether `name` is a branch name git accepts (the common rules of `git check-ref-format`). */
@@ -63,19 +74,6 @@ export function validBranchName(name: string): boolean {
   if (!name || name.length > 200) return false;
   if (/[\s~^:?*[\\\x00-\x1f\x7f]|\.\.|@\{|\/\/|^\/|\/$|\.$|\.lock$|^-|^@$/.test(name)) return false;
   return !name.split("/").some((part) => part.startsWith(".") || part.endsWith(".lock"));
-}
-
-/** Where a new workspace goes by default: `<root>/<project>/<item folder>`, in the root's own separator style. */
-export function defaultWorkspacePath(root: string, projectName: string, item: { ref: string; title: string }): string {
-  const sep = /^[a-zA-Z]:[\\/]/.test(root) || root.includes("\\") ? "\\" : "/";
-  const base = root.replace(/[\\/]+$/, "");
-  return [base, slugify(projectName, 40) || "project", workspaceDirName(item)].join(sep);
-}
-
-/** A repository name as a folder name inside a workspace (from its clone URL's last part). */
-export function cloneFolderName(url: string): string {
-  const last = url.replace(/[\\/]+$/, "").split(/[\\/:]/).pop() ?? "repo";
-  return last.replace(/\.git$/i, "") || "repo";
 }
 
 /**

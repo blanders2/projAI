@@ -1,7 +1,7 @@
 import type { Host } from "@projai/contracts";
 import { AGENT_KINDS, AGENTS, DIFF_TOOLS, diffPresetOf, parseCommandOverride, type AgentAvailability, type AgentKind, type HubSettings } from "@projai/contracts";
 import { Link, useParams } from "@tanstack/react-router";
-import { Bell, Bot, CircuitBoard, ClipboardList, Loader2, Server, SlidersHorizontal, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
+import { Bell, Bot, CircuitBoard, ClipboardList, Loader2, Server, ScrollText, SlidersHorizontal, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { call, useHub } from "./hub.ts";
 import { NotificationsSettings } from "./NotificationsControl.tsx";
@@ -13,6 +13,7 @@ import { TrackersSettings } from "./trackers.tsx";
 import { ArtifactRulesSettings } from "./artifacts.tsx";
 import { ComputersSettings } from "./views.tsx";
 import { SkillsSettings } from "./SkillsSettings.tsx";
+import { LogsSettings } from "./worktrees.tsx";
 import { InstallAgentButton } from "./agentInstall.tsx";
 
 /** Stable empty list: a new [] on every render would make the hub store re-render forever. */
@@ -28,6 +29,7 @@ const SECTIONS: Section[] = [
   { id: "trackers", label: "Trackers", icon: ClipboardList, render: () => <TrackersSettings /> },
   { id: "files", label: "Files", icon: CircuitBoard, render: () => <ArtifactRulesSettings /> },
   { id: "skills", label: "Skills", icon: Sparkles, render: () => <SkillsSettings /> },
+  { id: "logs", label: "Logs", icon: ScrollText, render: () => <LogsSettings /> },
   // Managing remote access from a paired phone isn't allowed (LOCAL_ONLY_METHODS).
   { id: "remote", label: "Remote access", icon: Smartphone, render: () => <RemoteSettings />, localOnly: true },
 ];
@@ -85,22 +87,28 @@ function Card({ title, hint, children }: { title: string; hint?: ReactNode; chil
 const save = (patch: Partial<Omit<HubSettings, "notify">>) => void attempt(() => call("settings.update", patch));
 const select = "h-8 rounded-md border border-line bg-bg px-2 text-[13px] text-fg outline-none focus:border-accent";
 
-function WorkspaceRootInput({ value }: { value: string }) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
+function WorktreeRootSetting({ value }: { value: string | null }) {
+  const [text, setText] = useState(value ?? "");
+  useEffect(() => setText(value ?? ""), [value]);
   const commit = () => {
     const v = text.trim();
-    if (v && v !== value) save({ workspaceRoot: v });
-    else setText(value);
+    if ((v || null) !== value) save({ worktreeRoot: v || null });
   };
   return (
-    <Input
-      value={text}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => e.key === "Enter" && commit()}
-      className="max-w-[420px] font-mono"
-    />
+    <div className="flex flex-col gap-1.5">
+      <Input
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === "Enter" && commit()}
+        placeholder="Next to each instance"
+        className="max-w-[420px] font-mono"
+      />
+      <p className="text-[12px] text-faint">
+        Empty: next to the instance, as <code className="font-mono">{"<instance>.worktrees/<branch>"}</code>. A folder (e.g. ~/worktrees): as{" "}
+        <code className="font-mono">{"<folder>/<project>/<branch>/<instance>"}</code>, "~" being that computer's home.
+      </p>
+    </div>
   );
 }
 
@@ -209,11 +217,8 @@ function GeneralSettings() {
         </select>
       </Card>
 
-      <Card
-        title="Work-item workspaces"
-        hint={'Where "Create a workspace" puts a work item\'s folder on each computer ("~" is that computer\'s home), as <folder>/<project>/<item>. Archived workspaces go to <folder>/archive/<project>.'}
-      >
-        <WorkspaceRootInput value={settings.workspaceRoot} />
+      <Card title="Worktrees" hint="Where projAI makes git worktrees (for a session or a work item), on the computer that holds the instance.">
+        <WorktreeRootSetting value={settings.worktreeRoot} />
       </Card>
 
       <Card title="Repository status" hint="How often projAI checks each repository instance, on every computer.">

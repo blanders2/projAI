@@ -20,7 +20,7 @@ import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { SessionMenu } from "./session/SessionMenu.tsx";
 import { AssociateItemDialog, LinkChips, TrackerIcon, WorkItemsSection } from "./trackers.tsx";
 import { FilesSection } from "./artifacts.tsx";
-import { WorkspacesSection } from "./workspaces.tsx";
+import { removeWorktree } from "./worktrees.tsx";
 import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "./repo.tsx";
 import { askText, attempt, Button, cx, Field, FormDialog, IconButton, Input, MenuButton, toast } from "./ui.tsx";
 
@@ -72,7 +72,7 @@ export function ProjectView() {
   if (!project) return <div className="p-6 text-muted">Project not found.</div>;
 
   const repos = snapshot.repos.filter((r) => r.projectId === projectId);
-  // Instances of archived workspaces stay for their sessions' sake, but aren't listed.
+  // Removed worktrees stay for their sessions' sake, but aren't listed.
   const active = repos.filter((r) => !r.archived);
   const groups = groupRepositories(active);
   const nameTracker = snapshot.projectTrackers.find((t) => t.id === project.nameTrackerId) ?? null;
@@ -237,8 +237,6 @@ export function ProjectView() {
             </div>
           </Section>
         )}
-
-        <WorkspacesSection projectId={projectId} snapshot={snapshot} />
 
         <FilesSection projectId={projectId} snapshot={snapshot} />
 
@@ -451,7 +449,7 @@ function InstanceRow({ repo: r, groupName, snapshot }: { repo: Repo; groupName: 
   const g = status?.git;
   const HostIcon = host?.kind === "ssh" ? Server : Monitor;
   const links = snapshot.workItemLinks.filter((l) => l.repoId === r.id);
-  const workspace = snapshot.workspaces.find((w) => w.repoIds.includes(r.id));
+  const parent = r.worktreeOf ? snapshot.repos.find((x) => x.id === r.worktreeOf) : null;
   return (
     <div id={`repo-${r.id}`} className="group border-b border-line bg-panel px-3 py-1 last:border-b-0 target:bg-raised">
       <div className="flex min-w-0 items-center gap-2">
@@ -467,12 +465,12 @@ function InstanceRow({ repo: r, groupName, snapshot }: { repo: Repo; groupName: 
           </span>
         )}
         <SyncCounts status={status} />
-        {workspace && (
-          <span className="hidden shrink-0 rounded border border-line px-1.5 text-[10.5px] text-faint sm:inline" title={`In the workspace for ${workspace.itemRef} ${workspace.itemTitle}`}>
-            {workspace.itemRef === "local" ? "workspace" : workspace.itemRef}
+        {r.worktreeOf && (
+          <span className="hidden shrink-0 rounded border border-line px-1.5 text-[10.5px] text-faint sm:inline" title={`A git worktree of ${parent?.path ?? "another instance"}`}>
+            worktree
           </span>
         )}
-        {links.length > 0 && !workspace && (
+        {links.length > 0 && (
           <span className="hidden shrink-0 text-[11px] text-faint sm:inline" title={links.map((l) => `${l.itemRef} ${l.itemTitle}`).join("\n")}>
             <Star className="mr-0.5 inline size-3 fill-current text-warn" />
             {links[0]!.itemRef === "local" ? links[0]!.itemTitle.slice(0, 24) : links[0]!.itemRef}
@@ -488,6 +486,11 @@ function InstanceRow({ repo: r, groupName, snapshot }: { repo: Repo; groupName: 
         <span className="ml-auto flex shrink-0 items-center">
           <AssociateButton repo={r} />
           <RepoActions repo={r} />
+          {r.worktreeOf ? (
+            <IconButton label="Remove this worktree (its branch stays)" onClick={() => void removeWorktree(r)}>
+              <Trash2 />
+            </IconButton>
+          ) : (
           <IconButton
             label="Remove from project"
             onClick={async () => {
@@ -497,6 +500,7 @@ function InstanceRow({ repo: r, groupName, snapshot }: { repo: Repo; groupName: 
           >
             <Trash2 />
           </IconButton>
+          )}
         </span>
       </div>
       {sync.detail && <div className={cx("pb-0.5 pl-4 text-[11px] break-words", sync.state === "error" ? "text-bad" : "text-warn")}>{sync.detail}</div>}

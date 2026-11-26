@@ -30,8 +30,8 @@ import {
 } from "./model.ts";
 import { Artifact, ArtifactCommand, ArtifactRule } from "./artifacts.ts";
 import { GitSshCheck, TrackerAuth } from "./githubAuth.ts";
-import { Workspace } from "./workspaces.ts";
 import { ChangedFile } from "./compare.ts";
+import { SessionLog } from "./worktrees.ts";
 import { SkillBundle, SkillInfo } from "./skills.ts";
 import { AgentLocations, LocationToolName, ReadMention } from "./locations.ts";
 import {
@@ -142,29 +142,37 @@ export const HubMethods = {
   /** Which known diff tools are installed on the computer running projAI. */
   "compare.tools": { params: z.object({}), result: z.object({ installed: z.array(z.string()) }) },
 
-  // ---- work-item workspaces ---------------------------------------------------
+  // ---- worktrees (roadmap 17) and session logs ---------------------------------------------------
   /**
-   * Makes a directory for a work item on a computer and clones repositories into it on the item's branch (checked
-   * out if the remote has it, else created). The clones join the project as instances associated with the item.
-   * Clones that fail are reported; it fails only if none worked.
+   * Makes a git worktree of each instance (on its computer, next to it or under the worktree folder) on `branch`:
+   * the local branch if there is one, else the remote's, else a new one. With `item`, the worktrees are associated
+   * with that work item. Each becomes an instance (`worktreeOf` its source). Failures are reported per instance.
    */
-  "workspaces.create": {
-    params: z.object({
-      projectId: z.string(),
-      item: WorkItem,
-      hostId: z.string(),
-      path: z.string().min(1),
-      branch: z.string().min(1),
-      /** Clone URLs (a repository's git remote). */
-      remotes: z.array(z.string().min(1)).min(1),
-    }),
-    result: z.object({ workspace: Workspace, failed: z.array(z.object({ remote: z.string(), error: z.string() })) }),
+  "worktrees.create": {
+    params: z.object({ sourceRepoIds: z.array(z.string()).min(1), branch: z.string().min(1), item: WorkItem.nullable() }),
+    result: z.object({ repos: z.array(Repo), failed: z.array(z.object({ repoId: z.string(), error: z.string() })) }),
   },
   /**
-   * Work item done: its sessions are completed (none may be working), and the directory moves to
-   * `<workspaceRoot>/archive/<project>/` with each session's log (Markdown and raw events) in `projai-sessions/`.
+   * Removes a worktree (git worktree remove) and its instance. Without `force` it refuses, returning what would be lost,
+   * when there are uncommitted changes or commits on no remote. Its branch stays. Sessions in it must not be working.
    */
-  "workspaces.archive": { params: z.object({ workspaceId: z.string() }), result: Workspace },
+  "worktrees.remove": {
+    params: z.object({ repoId: z.string(), force: z.boolean() }),
+    result: z.object({ removed: z.boolean(), dirty: z.number(), unpushed: z.number() }),
+  },
+  /** A work item is done: save its sessions' logs and remove its worktrees (those with unsaved work only with `force`). */
+  "worktrees.finishItem": {
+    params: z.object({ itemKey: z.string(), force: z.boolean() }),
+    result: z.object({
+      removed: z.array(z.string()),
+      blocked: z.array(z.object({ repoId: z.string(), name: z.string(), dirty: z.number(), unpushed: z.number() })),
+      logs: z.number(),
+    }),
+  },
+  /** Saves (or updates) a session's log now; it must be linked to a work item. */
+  "logs.save": { params: z.object({ sessionId: z.string() }), result: SessionLog },
+  "logs.remove": { params: z.object({ logId: z.string() }), result: Ok },
+
 
   // ---- trackers (read-only for now) -----------------------------------------
   /**
@@ -517,19 +525,15 @@ export const HostdMethods = {
     params: z.object({ server: z.string() }),
     result: z.object({ exitCode: z.number().nullable(), output: z.string(), missing: z.boolean() }),
   },
-  /** Creates `dir` ("~" = home) and clones each remote into it on `branch`. Per-clone results. */
-  "workspace.create": {
-    params: z.object({ dir: z.string(), branch: z.string(), remotes: z.array(z.string()) }),
-    result: z.object({
-      dir: z.string(),
-      clones: z.array(z.object({ remote: z.string(), path: z.string().nullable(), error: z.string().nullable(), newBranch: z.boolean() })),
-    }),
+  /** `git worktree add`: `branch` checked out in `dir` (local branch, else the remote's, else new from HEAD). */
+  "git.worktreeAdd": {
+    params: z.object({ path: z.string(), dir: z.string(), branch: z.string() }),
+    result: z.object({ dir: z.string(), newBranch: z.boolean() }),
   },
-  /** Moves `dir` into `archiveDir` (made if needed; a free name is picked) and writes `files` into it. */
-  "workspace.archive": {
-    params: z.object({ dir: z.string(), archiveDir: z.string(), files: z.array(z.object({ rel: z.string(), content: z.string() })) }),
-    result: z.object({ path: z.string() }),
-  },
+  /** What removing a worktree would lose: uncommitted changes, and commits that are on no remote. */
+  "git.worktreeState": { params: z.object({ dir: z.string() }), result: z.object({ dirty: z.number(), unpushed: z.number() }) },
+  /** `git worktree remove` (with `force`: even with changes); the branch stays. */
+  "git.worktreeRemove": { params: z.object({ path: z.string(), dir: z.string(), force: z.boolean() }), result: Ok },
   /** The skills in a skill directory here ("~" = home). */
   "skills.scan": { params: z.object({ dir: z.string() }), result: z.object({ dir: z.string(), skills: z.array(SkillInfo) }) },
   /** Every skill's files in a skill directory here, for agents on any computer. */

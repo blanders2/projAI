@@ -268,9 +268,8 @@ Session status: `starting → idle ⇄ running ⇄ awaiting-approval`, and `stop
    `session/list` where agents support it. Done: model and mode pickers, images and @-mentions. Still open: full
    markdown rendering, agents that keep running when the app closes.
 4. **Embedded terminal** (xterm.js over a hostd PTY: node-pty on Linux, ConPTY on Windows).
-5. **Worktrees per session**, diff review, commit/push/PR. Now split up: a branch and checkout per work item is
-   done by work-item workspaces (fresh clones, see below); diff review by stage 15 (in your diff tool); worktrees
-   for sessions are stage 17, behind the version-control layer of stage 16. Commit, push and pull requests from
+5. **Worktrees per session**, diff review, commit/push/PR. Now split up: a branch and checkout per session or work
+   item is done by worktrees (stage 17); diff review by stage 15 (in your diff tool). Commit, push and pull requests from
    projAI are still open (agents do them today, with your approval).
 6. **Phone access (done):** remote listener with device pairing, Tailscale HTTPS or direct, background service,
    phone layout, home-screen manifest, push notifications for approvals. Next: macOS/Windows background
@@ -387,7 +386,7 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
       permission prompt showing the exact text. A local Claude Code plugin (`~/.projai/claude-plugin`, skill
       `work-item`, invoked as `/projai:work-item`) tells Claude how to use them.
     - *Triage*: filters for assignee and "being worked on / no sessions yet", with each session's status on its chip.
-    A branch per item is now done by work-item workspaces (see below). Not yet: the tools for ACP agents (they
+    A branch per item is now done by worktrees (stage 17). Not yet: the tools for ACP agents (they
     need a stdio MCP server), and the time entry's own comment field separate from the comment.
     Original plan: the loop from "someone filed a bug" to "it's fixed and the tracker says so",
     without leaving projAI. Built in steps, each useful on its own:
@@ -398,7 +397,7 @@ Organizing projects (see [Vocabulary](#vocabulary)), in stages:
        edit the message before it goes out.
     2. *Keep the link.* A session started from a work item is associated with it (as in stage 11), with that item
        as its main one. One work item can have several sessions (a first attempt, a follow-up).
-    3. *A branch per work item* (done by work-item workspaces, with clones). With worktrees (stage 17), a session started from an item gets its own branch and
+    3. *A branch per work item* (done, stage 17). A session started from an item can get its own branch and
        worktree, named from the item (e.g. `fix/123-login-timeout`), so parallel work on different items doesn't
        collide.
     4. *Report back.* From the session, post a comment to the item: a summary of what changed (written by the
@@ -583,25 +582,16 @@ Version control beyond git:
     - *status*: what the live status shows (branch or path, revision, changed files, behind/ahead where it applies,
       the remote's identity);
     - *changes since a revision* and *a file at a revision* (session Changes and Compare, stage 15);
-    - *a separate checkout* (workspaces now; worktrees in stage 17);
+    - *a separate checkout* (worktrees, stage 17);
     - *identity* (what groups instances into one repository: the normalized remote for git, the repository UUID
       for SVN) and the *file list* (@-mentions, Files).
     `Repo.kind` becomes `git | svn | folder`, detected when a location is added. `RepoStatus` is generalized (a
     "branch" can be an SVN path like `branches/foo`; a revision can be a commit hash or a number).
 
-17. **Worktrees.** Sessions that aren't tied to a work item can get their own checkout too, so two sessions in the
-    same repository instance can work on different branches at once:
-    - "New session → in a new worktree": `git worktree add` from the instance on that computer (instant, no
-      download; it shares the instance's history), on a new or existing branch, in a folder next to the instance
-      (or a configured place). It joins the project as an instance linked to its parent instance.
-    - Finishing: remove it with `git worktree remove` (projAI warns about uncommitted or unpushed work first), or
-      keep it. Unlike workspaces, a worktree stays tied to its parent checkout, so it isn't moved to an archive;
-      its session logs can still be saved.
-    - Work-item workspaces could offer worktrees instead of clones when an instance already exists on that computer
-      and you don't need to archive the folder.
-    - Behind stage 16's "separate checkout": for SVN it is simply another checkout.
-    Open questions: where worktrees go by default; whether a session in a worktree should show its parent
-    instance; whether removing a session's worktree should be part of marking the session complete.
+17. **Worktrees (done).** A session or a work item can get its own checkout, so several sessions in one repository
+    instance can work on different branches at once. They replace the work-item workspaces (fresh clones) built
+    after stage 14; see [Worktrees and session logs](#worktrees-and-session-logs). For SVN (stage 18) a "worktree"
+    will simply be another checkout, behind stage 16's layer.
 
 18. **SVN.** Subversion locations work like git ones, through stage 16's layer (`vcs/svn.ts`, using the `svn`
     command on each computer with `--xml` output, so hostd needs no new libraries; `--non-interactive`, like git
@@ -612,7 +602,7 @@ Version control beyond git:
     - *Repositories*: instances are grouped by the repository's UUID (`svn info`), the same repository under any URL.
     - *Session changes and Compare*: the revision at the session's start is recorded; changes come from
       `svn diff --summarize -r N` and `svn status`, a file at that revision from `svn cat -r N`.
-    - *Workspaces*: `svn checkout` of the branch's URL. Making a new branch (`svn copy`) is a commit on the server,
+    - *Separate checkouts* (stage 17's worktrees): `svn checkout` of the branch's URL. Making a new branch (`svn copy`) is a commit on the server,
       so it is always confirmed first.
     - *Agents*: they work in SVN checkouts as they are and run `svn` like any command; Claude's rewind uses its own
       file checkpoints. An agent's `svn commit` goes straight to the server for everyone, so commits always ask
@@ -626,32 +616,49 @@ Version control beyond git:
     Open questions: the repository layout (`trunk/branches/tags` or not), whether servers are `svn+ssh://` or
     `https://`, and whether externals (`svn:externals`) need showing.
 
-## Work-item workspaces
+## Worktrees and session logs
 
-A folder per work item, with the project's repositories checked out in it, archived with the sessions' logs when
-the item is done (built after roadmap 14, covering roadmap 12's "a branch per work item" without worktrees):
+Roadmap 17. A worktree is a separate checkout of a repository instance on its own branch, made with
+`git worktree add` on the computer that holds the instance: instant, no download, sharing the instance's history.
 
-- **Create** (work item ⋯ → Create a workspace): a computer, a folder (default `<workspaceRoot>/<project>/<item>`,
-  `workspaceRoot` in Settings → General, "~" being that computer's home), a branch (`fix/123-…` for bugs,
-  `feature/123-…` otherwise) and the project's repositories that have a git remote. hostd (`workspace.ts`) makes the
-  folder and runs `git clone` for each, then checks out the branch from the remote if it exists there, else creates
-  it. Clones that fail are reported; the rest join the project as instances of their repositories, associated with
-  the item (`Workspace` in contracts `workspaces.ts`, stored by `WorkspaceService` in its own `workspaces` table).
-  Clones rather than worktrees, so the folder can move to the archive on its own.
-- **Work in it:** the project page's Work-item workspaces section starts a session in the first checkout with the
-  others as extra locations (roadmap 14), associated with the item.
-- **Archive** (the workspace's Archive button, or "Archive its workspace" in Post an update / Wrap up, preselected
-  when the item moves to a closed status): no session in it may be working; its sessions are completed; the folder
-  moves (rename, or copy across disks) to `<workspaceRoot>/archive/<project>/` with `WORK-ITEM.md` and
-  `projai-sessions/NN-<title>.md` + `.jsonl` for every session in it or associated with the item
-  (`transcriptMarkdown` in contracts). Its instances get `Repo.archived` and their new paths: kept for their
-  sessions, but not listed, polled or scanned.
+- **Create:** New session → "In a new worktree" (git locations; the branch defaults to `session/<yyyymmddhhmm>`, or
+  the item's branch when started from a work item), or a work item's ⋯ → Create worktrees… (a computer, a branch,
+  `fix/123-…` for bugs and `feature/123-…` otherwise, and the project's instances on that computer), which
+  then opens the New session dialog in the first one with the others as extra locations (roadmap 14). hostd
+  (`worktree.ts`, `git.worktreeAdd`) checks out the branch if it exists locally, else tracks it from `origin`, else
+  creates it. The folder is `<instance>.worktrees/<branch>` next to the instance, or
+  `<worktreeRoot>/<project>/<branch>/<instance>` when Settings → General → Worktrees sets a root (`worktreePath` in
+  contracts `worktrees.ts`). A worktree of a worktree is made from the original instance.
+- **In the project:** each worktree is an instance of the same repository with `Repo.worktreeOf` pointing at its
+  parent (shown with a "worktree" chip on the project page, and in the session's Details panel with its branch and
+  parent), associated with the work item if it came from one. `WorktreeService` on the hub does the bookkeeping.
+- **Remove** (the instance's remove button, the Details panel, or a work item's ⋯ → Done): refused while a session in
+  it is working; `git.worktreeState` counts uncommitted files and commits on no remote, and if there are any you're
+  asked before it goes ahead (`force`). Its sessions are completed (their logs saved, below), then
+  `git worktree remove` runs; the branch stays, and the instance is kept archived (`Repo.archived`) for its sessions.
+- **A work item is done** (⋯ → Done: save logs, remove worktrees…, or the "Done with it" checkbox in Post an update /
+  Wrap up, preselected when the item moves to a closed status): every session linked to it gets its log saved, and its
+  worktrees are removed; ones with unsaved work are listed, and removed only if you confirm.
 
-Tested end to end with bare repositories on disk standing in for remotes (`apps/hub/test/workspaces.e2e.test.ts`).
+**Session logs.** Sessions linked to a work item keep a log, for later reference, without filling up the computers
+where the work happens: logs are written only on the computer running the hub, never on the agents' computers.
+`LogService` (`logService.ts`) saves one when such a session is completed or deleted, when its worktree is removed,
+or when its item is finished (saving again replaces it). Each is the transcript as Markdown (`transcriptMarkdown`:
+your messages, the replies, the tools used, plans, approvals; no thinking), gzip-compressed (Markdown shrinks to about a
+third), in `<dataDir>/logs/<project>/<item>/`, listed in the `session_logs` table and the snapshot
+(`sessionLogs`). Settings → Logs sets the limits (`HubSettings.logs`: at most 200 MB by default, and optionally a
+number of days); when they're exceeded the oldest logs are dropped first. Logs can be downloaded
+(`/api/logs/<id>`, plain Markdown; paired devices need their cookie) or deleted there, and from the work item in the
+Details panel. Claude Code's own transcripts (`~/.claude/projects` on each computer) are Claude's, not projAI's, and
+aren't touched.
+
+Tested end to end with bare repositories on disk standing in for remotes (`apps/hub/test/worktrees.e2e.test.ts`) and
+for the limits (`apps/hub/test/logLimits.test.ts`). Remote computers use the same hostd calls over ssh, which can't
+be run in the cloud container.
 
 ## Starting from a work item: research and plan first
 
-A session started from a work item (its ⋯ → Start a session, or a workspace's Start session) begins one of three
+A session started from a work item (its ⋯ → Start a session, or after Create worktrees…) begins one of three
 ways, chosen in the New session dialog with the default in Settings → General (`HubSettings.workItemStart`):
 
 - **Research and plan** (default): the first message (`workItemPrompt(item, "plan")`) asks the agent to research the

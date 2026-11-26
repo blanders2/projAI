@@ -30,7 +30,8 @@ import { SessionManager } from "./sessions.ts";
 import type { TokenSource, TrackerClient } from "./trackerClients.ts";
 import { TrackerService } from "./trackerService.ts";
 import { ArtifactService } from "./artifactService.ts";
-import { WorkspaceService } from "./workspaceService.ts";
+import { LogService } from "./logService.ts";
+import { WorktreeService } from "./worktreeService.ts";
 import { SkillService } from "./skills.ts";
 import { CompareService } from "./compareService.ts";
 import { Store } from "./store.ts";
@@ -91,7 +92,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     projectTrackers: trackers.data.listTrackers(),
     localWorkItems: trackers.data.listLocalItems(),
     workItemLinks: trackers.data.listLinks(),
-    workspaces: workspaces.list(),
+    sessionLogs: logs.list(),
   });
 
   // Coalesce bursts of changes (e.g. 20 repos refreshing) into one push.
@@ -187,9 +188,18 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       return null;
     }
   };
-  const workspaces: WorkspaceService = new WorkspaceService(store, hosts, changed, log, {
+  /** A session's main work item (or its first), for its log. */
+  const mainItemOf = (sessionId: string) => {
+    const links = trackers.data.listLinks().filter((l) => l.sessionId === sessionId);
+    const l = links.find((x) => x.main) ?? links[0];
+    return l ? { key: l.itemKey, ref: l.itemRef, title: l.itemTitle, url: l.itemUrl } : null;
+  };
+  const logs = new LogService(store, dataDir, changed, log, mainItemOf);
+  const worktrees: WorktreeService = new WorktreeService(store, hosts, changed, log, {
     sessions,
+    logs,
     associate: (item, repoId) => void trackers.associate(item, { sessionId: null, repoId }, null),
+    itemRepos: (itemKey) => trackers.data.listLinks().flatMap((l) => (l.itemKey === itemKey && l.repoId ? [l.repoId] : [])),
     itemSessions: (itemKey) => trackers.data.listLinks().flatMap((l) => (l.itemKey === itemKey && l.sessionId ? [l.sessionId] : [])),
     reposAdded: (ids) => {
       for (const id of ids) {
@@ -197,7 +207,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
         void artifacts.scan(id);
       }
     },
-    reposArchived: (ids) => {
+    reposRemoved: (ids) => {
       for (const id of ids) statuses.forget(id);
     },
   });
@@ -226,6 +236,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       const current = store.getHubSettings();
       const next = HubSettingsSchema.parse({ ...current, ...patch, notify: { ...current.notify, ...(patch.notify ?? {}) } });
       store.saveHubSettings(next);
+      if (patch.logs) logs.prune();
       if (!opts.intervals) statuses.setIntervals(intervalsFrom(next));
       changed();
       return next;
@@ -350,8 +361,14 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     "compare.instances": ({ leftRepoId, rightRepoId, file }) => compare.instances(leftRepoId, rightRepoId, file),
     "compare.artifactCopy": ({ repoId, artifactId }) => compare.artifactCopy(repoId, artifactId),
     "compare.tools": () => ({ installed: compare.tools() }),
-    "workspaces.create": (p) => workspaces.create(p),
-    "workspaces.archive": ({ workspaceId }) => workspaces.archive(workspaceId),
+    "worktrees.create": ({ sourceRepoIds, branch, item }) => worktrees.create(sourceRepoIds, branch, item),
+    "worktrees.remove": ({ repoId, force }) => worktrees.remove(repoId, force),
+    "worktrees.finishItem": ({ itemKey, force }) => worktrees.finishItem(itemKey, force),
+    "logs.save": ({ sessionId }) => logs.save(sessionId),
+    "logs.remove": ({ logId }) => {
+      logs.remove(logId);
+      return { ok: true as const };
+    },
     "trackers.addAccount": ({ kind, baseUrl, token, auth }) => trackers.addAccount(kind, baseUrl, token, auth),
     "trackers.removeAccount": ({ accountId }) => {
       trackers.removeAccount(accountId);
@@ -505,6 +522,8 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       return { ok: true as const };
     },
     "sessions.remove": async ({ sessionId }) => {
+      // A session linked to a work item keeps its log (on this computer) after it's deleted.
+      logs.trySave(sessionId);
       await sessions.remove(sessionId);
       return { ok: true as const };
     },
@@ -518,6 +537,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     },
     "sessions.setCompleted": async ({ sessionId, completed }) => {
       await sessions.setCompleted(sessionId, completed);
+      if (completed) logs.trySave(sessionId);
       return { ok: true as const };
     },
     "sessions.transcript": ({ sessionId }) => ({ events: sessions.transcript(sessionId) }),
@@ -568,7 +588,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     peer.notify("snapshot", snapshot());
   };
 
-  const local = createFrontend({ kind: "local", webDist, auth, onConnection, attachments, previews: artifacts });
+  const local = createFrontend({ kind: "local", webDist, auth, onConnection, attachments, previews: artifacts, logs });
   const remote: RemoteAccess = new RemoteAccess(
     store,
     () =>
@@ -581,6 +601,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
         onConnection,
         attachments,
         previews: artifacts,
+        logs,
       }),
     opts.remotePort ?? Number(process.env.PROJAI_REMOTE_PORT ?? 4318),
     log,

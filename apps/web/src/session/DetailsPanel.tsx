@@ -1,5 +1,5 @@
 import type { Session, Snapshot } from "@projai/contracts";
-import { Boxes, Bot, ChevronRight, ExternalLink, Folder, FolderGit2, FolderTree, GitCompare, Link2, MapPin, Monitor, RefreshCw, Server, Star, X, type LucideIcon } from "lucide-react";
+import { Boxes, Bot, ChevronRight, ExternalLink, Folder, FolderGit2, FolderTree, GitBranch, GitCompare, Link2, MapPin, Monitor, RefreshCw, Server, Star, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { call, useHub } from "../hub.ts";
@@ -7,6 +7,7 @@ import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "
 import { AssociateItemDialog, LinkChips, TrackerIcon, useSessionLinks } from "../trackers.tsx";
 import { attempt, cx, IconButton } from "../ui.tsx";
 import { agentLabel } from "./meta.tsx";
+import { removeWorktree, SessionLogLine } from "../worktrees.tsx";
 import type { SessionLocationView } from "./locations.tsx";
 
 /**
@@ -28,8 +29,8 @@ const DETAIL_SECTIONS: DetailSection[] = [
   // A git location: what changed since the session started, to open in your diff tool.
   { id: "changes", title: "Changes", icon: GitCompare, render: (c) => (mainRepo(c)?.kind === "git" ? <ChangesSection {...c} /> : null) },
   { id: "work-items", title: "Work items", icon: Star, render: (c) => <WorkItemsSection {...c} /> },
-  // Only for sessions in a work-item workspace (a section returns null to be left out).
-  { id: "workspace", title: "Workspace", icon: FolderTree, render: (c) => (workspaceOf(c) ? <WorkspaceSection {...c} /> : null) },
+  // Only for sessions in a worktree (a section returns null to be left out).
+  { id: "worktree", title: "Worktree", icon: GitBranch, render: (c) => (mainRepo(c)?.worktreeOf ? <WorktreeSection {...c} /> : null) },
   { id: "session", title: "Session", icon: Bot, render: (c) => <SessionSection {...c} /> },
 ];
 
@@ -264,6 +265,7 @@ function WorkItemsSection({ session, snapshot }: Ctx) {
   return (
     <>
       {links.length === 0 ? <p className={label}>Not associated with a work item.</p> : <LinkChips links={links} snapshot={snapshot} show="items" />}
+      {links.length > 0 && <SessionLogLine sessionId={session.id} />}
       <button type="button" onClick={() => setAssociating(true)} className="inline-flex items-center gap-1 self-start text-[12px] text-accent hover:underline">
         <Link2 className="size-3" /> Associate…
       </button>
@@ -272,24 +274,31 @@ function WorkItemsSection({ session, snapshot }: Ctx) {
   );
 }
 
-const workspaceOf = ({ session, snapshot }: Ctx) =>
-  snapshot.workspaces.find((w) => w.status === "active" && (w.repoIds.includes(session.repoId) || session.locations.some((l) => w.repoIds.includes(l))));
-
-function WorkspaceSection(ctx: Ctx) {
-  const ws = workspaceOf(ctx);
-  if (!ws) return null;
+function WorktreeSection(ctx: Ctx) {
+  const repo = mainRepo(ctx);
+  if (!repo?.worktreeOf) return null;
+  const parent = ctx.snapshot.repos.find((r) => r.id === repo.worktreeOf);
+  const branch = ctx.snapshot.repoStatuses.find((s) => s.repoId === repo.id)?.git?.branch;
   return (
     <>
-      <Row k="For">
-        {ws.itemRef === "local" ? "" : `${ws.itemRef} `}
-        {ws.itemTitle}
+      {branch && (
+        <Row k="Branch">
+          <span className="font-mono text-[11.5px]">{branch}</span>
+        </Row>
+      )}
+      <Row k="Made from">
+        {parent ? (
+          <>
+            {parent.name} <span className="font-mono text-[11px] break-all text-faint">{parent.path}</span>
+          </>
+        ) : (
+          "an instance no longer in the project"
+        )}
       </Row>
-      <Row k="Branch">
-        <span className="font-mono text-[11.5px]">{ws.branch}</span>
-      </Row>
-      <Row k="Folder">
-        <span className="font-mono text-[11px] break-all text-faint">{ws.path}</span>
-      </Row>
+      <button type="button" onClick={() => void removeWorktree(repo)} className="self-start text-[12px] text-accent hover:underline">
+        Remove this worktree…
+      </button>
+      <p className="text-[11px] text-faint">Its branch stays. The session is completed first (and its log saved if it has a work item).</p>
     </>
   );
 }

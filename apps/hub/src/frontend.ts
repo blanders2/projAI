@@ -44,6 +44,8 @@ export interface FrontendOptions {
   attachments?: AttachmentStore;
   /** Rendered artifact previews, served at /api/previews/<dir>/<file> (remote: paired devices only). */
   previews?: { previewFile(rel: string): { path: string; mimeType: string } | null };
+  /** Session logs, downloaded as Markdown at /api/logs/<id> (remote: paired devices only). */
+  logs?: { read(id: string): { name: string; text: string } | null };
 }
 
 const LOOPBACK = ["127.0.0.1", "localhost", "[::1]", "::1"];
@@ -121,6 +123,20 @@ export function createFrontend(opts: FrontendOptions): { server: http.Server; ws
       return;
     }
 
+    if (url.pathname.startsWith("/api/logs/") && req.method === "GET") {
+      if (remote && !opts.auth.verify(readCookie(req.headers.cookie, DEVICE_COOKIE))) return json(res, 401, { error: "Not paired" });
+      const log = opts.logs?.read(decodeURIComponent(url.pathname.slice("/api/logs/".length)));
+      if (!log) return json(res, 404, { error: "Not found" });
+      res.writeHead(200, {
+        "content-type": "text/markdown; charset=utf-8",
+        "content-disposition": `attachment; filename="${log.name.replace(/[^\w.-]+/g, "_")}"`,
+        "content-security-policy": "sandbox; default-src 'none'",
+        "x-content-type-options": "nosniff",
+        "cache-control": "no-store",
+      });
+      res.end(log.text);
+      return;
+    }
     if (url.pathname.startsWith("/api/previews/") && req.method === "GET") {
       if (remote && !opts.auth.verify(readCookie(req.headers.cookie, DEVICE_COOKIE))) return json(res, 401, { error: "Not paired" });
       const file = opts.previews?.previewFile(decodeURIComponent(url.pathname.slice("/api/previews/".length)));

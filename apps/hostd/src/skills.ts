@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseSkillFrontmatter, skillSlug, type SkillBundle, type SkillInfo } from "@projai/contracts";
 import { inside } from "./locationFiles.ts";
-import { expandHome } from "./workspace.ts";
+import { expandHome } from "./paths.ts";
 
 /**
  * Skill directories: reading the skills in one (on the computer that holds it), and installing a bundle of them on

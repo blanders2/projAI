@@ -8,13 +8,13 @@ import { workItemPlugin } from "./workItemTools.ts";
 import { hashTree, readTree, renderArtifact, scanArtifacts, writeFiles } from "./artifacts.ts";
 import { listDir } from "./fs.ts";
 import { inside, runLocationTool } from "./locationFiles.ts";
-import { archiveWorkspace, createWorkspace } from "./workspace.ts";
+import { worktreeAdd, worktreeRemove, worktreeState } from "./worktree.ts";
 import { installSkills, readSkills, scanSkills } from "./skills.ts";
 import { augmentPath, installAgent } from "./install.ts";
 import { gitChanges, gitShow, readFiles } from "./compare.ts";
 import { gitStatus, sshCheck } from "./git.ts";
 
-export const HOSTD_VERSION = "0.14.0";
+export const HOSTD_VERSION = "0.15.0";
 
 if (process.argv.includes("--version")) {
   process.stdout.write(`${HOSTD_VERSION}\n`);
@@ -46,8 +46,12 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
     "fs.readFiles": ({ root, files, maxBytes }) => readFiles(root, files, maxBytes),
     "skills.scan": ({ dir }) => scanSkills(dir),
     "skills.read": ({ dir }) => readSkills(dir),
-    "workspace.create": ({ dir, branch, remotes }) => createWorkspace(dir, branch, remotes),
-    "workspace.archive": ({ dir, archiveDir, files }) => archiveWorkspace(dir, archiveDir, files),
+    "git.worktreeAdd": ({ path, dir, branch }) => worktreeAdd(path, dir, branch),
+    "git.worktreeState": ({ dir }) => worktreeState(dir),
+    "git.worktreeRemove": async ({ path, dir, force }) => {
+      await worktreeRemove(path, dir, force);
+      return ok;
+    },
     "fs.list": ({ path }) => listDir(path),
     "fs.searchFiles": async ({ path, query, limit }) => ({ files: await searchFiles(path, query, limit) }),
     "claude.sessions": ({ cwd }) => claudeSessions(cwd),

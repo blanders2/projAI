@@ -154,6 +154,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["projects", "group_id", "TEXT"],
   ["projects", "collapsed", "INTEGER NOT NULL DEFAULT 0"],
   ["sessions", "base_commit", "TEXT"],
+  ["repos", "worktree_of", "TEXT"],
 ];
 
 type Row = Record<string, unknown>;
@@ -184,6 +185,7 @@ const toRepo = (r: Row): Repo => ({
   path: String(r.path),
   remoteUrl: s(r.remote_url),
   archived: Number(r.archived) === 1,
+  worktreeOf: s(r.worktree_of),
   createdAt: String(r.created_at),
 });
 const toSession = (r: Row): Session => ({
@@ -378,12 +380,12 @@ export class Store {
     const r = this.db.prepare("SELECT * FROM repos WHERE id = ?").get(id) as Row | undefined;
     return r ? toRepo(r) : undefined;
   }
-  addRepo(input: { projectId: string; hostId: string; path: string; name: string; remoteUrl?: string | null; kind?: Repo["kind"] }): Repo {
-    const repo: Repo = { id: randomUUID(), ...input, kind: input.kind ?? "git", remoteUrl: input.remoteUrl ?? null, archived: false, createdAt: new Date().toISOString() };
+  addRepo(input: { projectId: string; hostId: string; path: string; name: string; remoteUrl?: string | null; kind?: Repo["kind"]; worktreeOf?: string | null }): Repo {
+    const repo: Repo = { id: randomUUID(), ...input, kind: input.kind ?? "git", remoteUrl: input.remoteUrl ?? null, archived: false, worktreeOf: input.worktreeOf ?? null, createdAt: new Date().toISOString() };
     try {
       this.db
-        .prepare("INSERT INTO repos (id, project_id, host_id, kind, name, path, remote_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(repo.id, repo.projectId, repo.hostId, repo.kind, repo.name, repo.path, repo.remoteUrl, repo.createdAt);
+        .prepare("INSERT INTO repos (id, project_id, host_id, kind, name, path, remote_url, worktree_of, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(repo.id, repo.projectId, repo.hostId, repo.kind, repo.name, repo.path, repo.remoteUrl, repo.worktreeOf, repo.createdAt);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("UNIQUE")) throw new Error("That folder is already in this project");
@@ -393,7 +395,7 @@ export class Store {
     return repo;
   }
 
-  /** An instance moved into a workspace archive: its new path, no longer listed or polled. */
+  /** An instance no longer in use (a removed worktree): kept for its sessions, no longer listed or polled. */
   archiveRepo(id: string, newPath: string) {
     this.db.prepare("UPDATE repos SET archived = 1, path = ? WHERE id = ?").run(newPath, id);
   }

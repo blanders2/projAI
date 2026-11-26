@@ -42,6 +42,7 @@ const repo = (id: string, hostId: string, remoteUrl: string | null, createdAt: s
   path: `/src/${id}`,
   remoteUrl,
   archived: false,
+  worktreeOf: null,
   createdAt,
 });
 const hosts: Host[] = [
