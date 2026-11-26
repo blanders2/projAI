@@ -2,7 +2,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { Menu } from "@base-ui/react/menu";
 import { Check, ChevronRight, Folder, FolderGit2, FolderPlus, Layers, MoreHorizontal, Pencil, Pin, Plus, Server, Settings, Trash2, X } from "lucide-react";
 import { createContext, useContext, useState } from "react";
-import { groupSessions, isVersioned, type HubSettings, type Project, type ProjectGroup, type Session, type Snapshot } from "@projai/contracts";
+import { activeSessions, isVersioned, type HubSettings, type Project, type ProjectGroup, type Session, type Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
 import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
@@ -155,27 +155,32 @@ function SectionHeader({ label, count, open, onToggle, waiting }: { label: strin
 }
 
 /**
- * Every project's sessions that aren't completed, for quick access: pinned first, then newest first. Completed ones
- * are on their project's page.
+ * Every project's sessions that aren't completed, for quick access: the ones waiting for you first, then pinned,
+ * then newest first (`activeSessions`). Completed ones are on their project's page.
  */
 function ActiveSessions({ snapshot }: { snapshot: Snapshot }) {
   const [open, toggle] = useSectionFold("sessions");
-  const { pinned, open: rest } = groupSessions(snapshot.sessions);
-  const list = [...pinned, ...rest];
-  const waiting = list.some((s) => s.status === "awaiting-approval");
+  const { waiting, others } = activeSessions(snapshot.sessions);
+  const row = (s: Session) => (
+    <SessionRow
+      key={s.id}
+      session={s}
+      project={snapshot.projects.find((p) => p.id === s.projectId)?.name ?? ""}
+      repoName={snapshot.repos.find((r) => r.id === s.repoId)?.name ?? ""}
+    />
+  );
   return (
     <section aria-label="Active sessions" className="mt-1.5">
-      <SectionHeader label="Sessions" count={list.length} open={open} onToggle={toggle} waiting={!open && waiting} />
-      {open && list.length === 0 && <p className="px-2.5 py-1 text-[12px] text-faint">No active sessions. Start one from a project (+).</p>}
-      {open &&
-        list.map((s) => (
-          <SessionRow
-            key={s.id}
-            session={s}
-            project={snapshot.projects.find((p) => p.id === s.projectId)?.name ?? ""}
-            repoName={snapshot.repos.find((r) => r.id === s.repoId)?.name ?? ""}
-          />
-        ))}
+      <SectionHeader label="Sessions" count={waiting.length + others.length} open={open} onToggle={toggle} waiting={!open && waiting.length > 0} />
+      {open && waiting.length + others.length === 0 && <p className="px-2.5 py-1 text-[12px] text-faint">No active sessions. Start one from a project (+).</p>}
+      {open && waiting.length > 0 && (
+        <>
+          <p className="px-2 pt-0.5 text-[11px] text-warn">Waiting for you · {waiting.length}</p>
+          {waiting.map(row)}
+          {others.length > 0 && <div className="mx-2 my-1 border-t border-line" />}
+        </>
+      )}
+      {open && others.map(row)}
     </section>
   );
 }

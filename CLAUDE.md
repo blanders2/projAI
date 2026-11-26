@@ -132,7 +132,8 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
   per-session features go in as a section in `DETAIL_SECTIONS` (return null to hide it); its open/folded state is
   `HubSettings.sessionPanel`.
 - **Session lists** are ordered by `groupSessions` (contracts): pinned, open, then completed. Use it for any new
-  session list. The sidebar's Sessions section lists every project's active (not completed) sessions; the project
+  session list. The sidebar's Sessions section lists every project's active (not completed) sessions, waiting-for-you ones
+  first (`activeSessions`); the project
   tree below it shows projects, instances and folders only; a project's page lists all its sessions. `renamed` sessions keep their title; completing ends an idle agent and unpins.
 - **Attachments:** images are uploaded to the hub (`attachments.upload`, files in `<dataDir>/attachments`) and
   messages carry only references; the hub reads them at send time. `@path` mentions are parsed from the text

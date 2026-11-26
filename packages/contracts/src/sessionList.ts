@@ -19,3 +19,14 @@ export function groupSessions(sessions: readonly Session[]): { pinned: Session[]
   completed.sort((a, b) => b.completedAt!.localeCompare(a.completedAt!));
   return { pinned, open, completed };
 }
+
+/**
+ * The sidebar's Sessions section: every session that isn't completed, the ones waiting for you (a permission prompt
+ * or a question) first, then pinned, then the rest; `groupSessions` order within each.
+ */
+export function activeSessions(sessions: readonly Session[]): { waiting: Session[]; others: Session[] } {
+  const { pinned, open } = groupSessions(sessions);
+  const ordered = [...pinned, ...open];
+  const waits = (s: Session) => s.status === "awaiting-approval";
+  return { waiting: ordered.filter(waits), others: ordered.filter((s) => !waits(s)) };
+}

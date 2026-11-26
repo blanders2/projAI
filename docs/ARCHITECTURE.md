@@ -681,8 +681,9 @@ ways, chosen in the New session dialog with the default in Settings → General 
 
 The sidebar has two sections, each folding up (`HubSettings.sidebar.collapsed`, so every device shows the same):
 
-- **Sessions**: every project's sessions that aren't completed, for quick access, ordered by `groupSessions` (pinned
-  first, then newest first), each with its project's name and status. Folded up, it shows an amber dot when an agent
+- **Sessions**: every project's sessions that aren't completed, for quick access (`activeSessions` in contracts):
+  the ones waiting for you (a permission prompt or a question) first under "Waiting for you", then pinned, then
+  newest first, each with its project's name and status. Folded up, it shows an amber dot when an agent
   is waiting for you. Completed sessions are on their project's page.
 - **Projects**: the project tree below (groups, projects, their instances and folders). A project is where you find
   work items and associate them with sessions and instances; its page lists all its sessions, completed ones too.
