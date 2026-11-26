@@ -29,6 +29,7 @@ import {
 } from "./model.ts";
 import { Artifact, ArtifactCommand, ArtifactRule } from "./artifacts.ts";
 import { GitSshCheck, TrackerAuth } from "./githubAuth.ts";
+import { AgentLocations, LocationToolName, ReadMention } from "./locations.ts";
 import {
   LocalItemKind,
   ProjectTracker,
@@ -280,7 +281,15 @@ export const HubMethods = {
   "agents.detect": { params: z.object({ hostId: z.string() }), result: z.object({ agents: z.array(AgentAvailability) }) },
 
   /** Starts the agent on the repo's host and opens an ACP session. Resolves once the session is ready. */
-  "sessions.create": { params: z.object({ repoId: z.string(), agent: AgentKind }), result: Session },
+  "sessions.create": {
+    params: z.object({ repoId: z.string(), agent: AgentKind, locations: z.array(z.string()).optional() }),
+    result: Session,
+  },
+  /**
+   * The other locations a session works in. Only while the agent isn't in a turn; a running agent is stopped and
+   * picks them up when it resumes at the next message. Other computers' locations need Claude Code.
+   */
+  "sessions.setLocations": { params: z.object({ sessionId: z.string(), repoIds: z.array(z.string()) }), result: Session },
   /**
    * Sends a message. Returns once accepted; the turn streams in via `sessionEvents`. Resumes a stopped session
    * first. While the agent is busy the message is queued instead (`queued: true`) and sent when the turn ends.
@@ -440,6 +449,21 @@ export const HostdMethods = {
     params: z.object({ dir: z.string(), files: z.array(z.object({ rel: z.string(), data: z.string() })) }),
     result: Ok,
   },
+  /** A location tool, run here for a session whose agent is on another computer. Paths stay inside `root`. */
+  "location.tool": {
+    params: z.object({ root: z.string(), tool: LocationToolName, input: z.record(z.string(), z.unknown()) }),
+    result: z.object({ text: z.string(), isError: z.boolean() }),
+  },
+  /** @-mentioned files in a location here, read for an agent on another computer. */
+  "location.mentions": {
+    params: z.object({
+      root: z.string(),
+      paths: z.array(z.string()),
+      exports: z.array(z.object({ patterns: z.array(z.string()), command: ArtifactCommand })).optional(),
+    }),
+    result: z.object({ mentions: z.array(ReadMention) }),
+  },
+
   /** Claude Code sessions recorded for the folder `cwd` (read from Claude's own files; no model calls). */
   "claude.sessions": {
     params: z.object({ cwd: z.string() }),
@@ -478,6 +502,8 @@ export const HostdMethods = {
       effort: z.string().nullable().optional(),
       /** The session has a work item: give the agent the work-item tools (Claude). */
       workItemTools: z.boolean().optional(),
+      /** The session's other locations. */
+      locations: AgentLocations.optional(),
     }),
     result: z.object({
       acpSessionId: z.string(),
@@ -506,6 +532,8 @@ export const HostdMethods = {
       files: z.array(z.string()).optional(),
       /** @-mentioned artifacts are sent as what these commands export (e.g. a schematic's netlist) when they work. */
       exports: z.array(z.object({ patterns: z.array(z.string()), command: ArtifactCommand })).optional(),
+      /** Mentioned files from locations on other computers, already read there. */
+      mentions: z.array(ReadMention).optional(),
     }),
     result: z.object({ stopReason: z.string(), checkpoint: z.string().nullable().optional(), stats: TurnStats.nullable().optional() }),
   },
@@ -545,6 +573,11 @@ export type WorkItemToolName = z.infer<typeof WorkItemToolName>;
 
 /** hostd -> hub requests: the agents' work-item tools act through the hub, which holds the tracker credentials. */
 export const HubFromHostdMethods = {
+  /** A location tool call from a session's agent, for one of its locations on another computer. */
+  "location.tool": {
+    params: z.object({ key: z.string(), tool: LocationToolName, input: z.record(z.string(), z.unknown()) }),
+    result: z.object({ text: z.string(), isError: z.boolean() }),
+  },
   "workItem.tool": {
     params: z.object({ key: z.string(), tool: WorkItemToolName, input: z.record(z.string(), z.unknown()) }),
     result: z.object({ text: z.string(), isError: z.boolean() }),
