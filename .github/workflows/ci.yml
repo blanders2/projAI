@@ -1,0 +1,65 @@
+# Typecheck, build and the full test suite on Linux and Windows (and macOS later), on every push and pull request.
+# The tests run a real hub and hostd against temporary git and SVN repositories; SSH between computers isn't covered.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      # Keep the files as committed: the tests compare file contents, and Windows runners convert to CRLF by default.
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+      # The tests make commits in temporary repositories.
+      - name: Git identity for test commits
+        run: |
+          git config --global user.name "projAI CI"
+          git config --global user.email "ci@example.invalid"
+
+      - uses: actions/checkout@v4
+
+      # pnpm at the version in package.json's "packageManager".
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # The SVN tests are skipped (not failed) where svn isn't installed.
+      - name: Subversion (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y subversion
+      - name: Subversion (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          choco install sliksvn -y --no-progress
+          "C:\Program Files\SlikSvn\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Tool versions
+        shell: bash
+        run: |
+          node --version
+          pnpm --version
+          git --version
+          svn --version --quiet || echo "svn: not installed"
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test

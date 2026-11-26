@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { groupRepositories, RpcPeer, type HubMethods, type Repo, type Snapshot, type WireMessage } from "@projai/contracts";
@@ -66,7 +66,7 @@ afterAll(async () => {
 });
 
 describe.skipIf(!hasSvn)("SVN locations", () => {
-  const url = `file://${tmp}/repo`;
+  const url = pathToFileURL(path.join(tmp, "repo")).href;
   const wc = path.join(tmp, "src", "shop");
   let projectId = "";
   let instance: Repo;

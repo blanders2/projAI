@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { detectVcs, markedVcs, vcsFiles, vcsFor, VCSES } from "../src/vcs/index.ts";
 
@@ -93,7 +94,7 @@ const hasSvn = (() => {
 // A real repository on disk (svnadmin create), reached over file://, standing in for a server.
 describe.skipIf(!hasSvn)("vcs layer: svn", () => {
   const svnTmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-svn-"));
-  const url = `file://${svnTmp}/repo`;
+  const url = pathToFileURL(path.join(svnTmp, "repo")).href;
   const wc = path.join(svnTmp, "wc");
   const other = path.join(svnTmp, "other");
   const svn = (cwd: string, ...args: string[]) => execFileSync("svn", ["--non-interactive", ...args], { cwd, stdio: "pipe" }).toString().trim();

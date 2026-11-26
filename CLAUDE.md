@@ -91,6 +91,8 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
 - `pnpm app:install` / `app:uninstall`: projAI in the Linux app menu (`scripts/app-entry.mjs`; the window's
   WM_CLASS `projai` (lowercase: Chromium lowercases it) is set in `apps/desktop/src/main.ts` and must match
   `StartupWMClass`)
+- CI (`.github/workflows/ci.yml`): typecheck, build and `pnpm test` on Ubuntu and Windows for every push. Results
+  can't be read from the cloud container (no working `gh` login); ask the user for the run's log.
 - `pnpm test`: vitest; end-to-end tests run a real hub and hostd against temp git repos, and drive a scripted ACP
   agent (`apps/hub/test/fixtures/fake-agent.mjs`, built on the official SDK) through every session feature
 - Try the UI without real agents: start the hub with
