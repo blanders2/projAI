@@ -16,7 +16,7 @@ Use these terms (full table, relationships and open questions in `docs/ARCHITECT
 **Computer** (code: `Host`), **Project** (repository instances across computers, folders, sessions, later
 trackers), **Repository** (a codebase, by git remote), **Repository instance** (code: `Repo`; a repository on one
 computer at one path), **Folder** (a non-git directory in a project), **Location** (an instance or folder),
-**Session** (an agent conversation in one location, belonging to the project), **Tracker** (GitHub or Plan.io,
+**Session** (an agent conversation in a main location, optionally also working in others; belongs to the project), **Tracker** (GitHub or Plan.io,
 planned), **Work item** (a bug/feature request from a tracker) and **Artifact** (a detected file of a known kind,
 e.g. a schematic, with open/preview links). Built: the vocabulary in the UI ("Computers") and repositories, which
 are derived (not stored) by grouping a project's instances on their normalized git remote (`groupRepositories`,
