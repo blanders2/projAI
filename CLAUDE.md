@@ -89,7 +89,8 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
 - `node scripts/icons.mjs`: renders the app icons (PWA, Apple touch, notifications, Linux menu, Electron window) from
   `apps/web/public/icon.svg` (needs Playwright with Chromium)
 - `pnpm app:install` / `app:uninstall`: projAI in the Linux app menu (`scripts/app-entry.mjs`; the window's
-  WM_CLASS `projAI` is set in `apps/desktop/src/main.ts` and must match `StartupWMClass`)
+  WM_CLASS `projai` (lowercase: Chromium lowercases it) is set in `apps/desktop/src/main.ts` and must match
+  `StartupWMClass`)
 - `pnpm test`: vitest; end-to-end tests run a real hub and hostd against temp git repos, and drive a scripted ACP
   agent (`apps/hub/test/fixtures/fake-agent.mjs`, built on the official SDK) through every session feature
 - Try the UI without real agents: start the hub with

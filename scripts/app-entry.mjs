@@ -64,7 +64,7 @@ function install() {
     "Keywords=claude;gemini;opencode;grok;agent;ai;",
     "StartupNotify=true",
     // Must match the window's WM_CLASS / Wayland app id, set in apps/desktop/src/main.ts.
-    "StartupWMClass=projAI",
+    "StartupWMClass=projai",
     "",
   ].join("\n");
   fs.mkdirSync(path.dirname(entryPath), { recursive: true });

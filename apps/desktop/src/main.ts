@@ -5,10 +5,11 @@ import { startHub, type RunningHub } from "@projai/hub";
 // node:sqlite prints an ExperimentalWarning; expected.
 process.removeAllListeners("warning");
 
-// Linux: give the window its own WM_CLASS so docks group it under the projAI launcher
-// (projai.desktop has StartupWMClass=projAI) instead of the generic "Electron".
+// Linux: give the window its own WM_CLASS so docks group it under the projAI launcher instead of the generic
+// "Electron". Lowercase, because Chromium lowercases it anyway (a "projAI" here came out as "projai"), and it then
+// matches projai.desktop's name and StartupWMClass=projai, which Wayland's app id (from desktopName) also uses.
 app.setName("projAI");
-if (process.platform === "linux") app.commandLine.appendSwitch("class", "projAI");
+if (process.platform === "linux") app.commandLine.appendSwitch("class", "projai");
 
 // Bundled to CJS: tell the hub where its siblings are.
 process.env.PROJAI_HOSTD_BUNDLE ??= path.join(__dirname, "hostd.cjs");
