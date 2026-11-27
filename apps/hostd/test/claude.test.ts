@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PermissionOption } from "@projai/contracts";
-import { ClaudeDriver, type QueryFn } from "../src/claude.ts";
+import { ClaudeDriver, claudeDefaultMode, type QueryFn } from "../src/claude.ts";
 import { describeTool, turnOutcome } from "../src/claudeMap.ts";
 
 /**
@@ -105,7 +105,14 @@ const scripts: Record<string, (c: Ctx) => Promise<void>> = {
   crash: async () => {
     throw new Error("Claude Code process exited with code 1");
   },
+  // Like starting a Monitor: the turn ends, but Claude can wake up later by itself (through `background`).
+  watch: async ({ emit }) => {
+    background = emit;
+    emit({ type: "result", subtype: "success", is_error: false });
+  },
 };
+/** Sends messages as "Claude" outside any prompt (set by the `watch` script). */
+let background: ((m: Obj) => void) | null = null;
 
 /** Minimal stand-in for the SDK Query object. */
 let lastContent: unknown = null;
@@ -190,12 +197,14 @@ const updates: Obj[] = [];
 const perms: { requestId: string; toolCall: Obj | null; options: PermissionOption[] }[] = [];
 const asks: { requestId: string; questions: unknown[] }[] = [];
 const exits: string[] = [];
+const selfTurns: Obj[] = [];
 const driver = new ClaudeDriver(
   {
     update: (_k, u) => updates.push(u),
     permissionRequest: (_k, requestId, toolCall, options) => perms.push({ requestId, toolCall, options }),
     questionRequest: (_k, requestId, questions) => asks.push({ requestId, questions }),
     exited: (_k, reason) => exits.push(reason),
+    selfTurn: (_k, turn) => selfTurns.push(turn),
   },
   () => {},
   fakeQuery,
@@ -207,10 +216,50 @@ const text = () => updates.filter((u) => u.sessionUpdate === "agent_message_chun
 
 beforeAll(() => {
   process.env.CLAUDE_CODE_EXECUTABLE = process.execPath; // any existing executable
+  // Your real ~/.claude settings (e.g. a defaultMode) must not leak into these tests.
+  process.env.CLAUDE_CONFIG_DIR = path.join(tmp, "claude-config");
 });
 afterAll(() => {
   delete process.env.CLAUDE_CODE_EXECUTABLE;
+  delete process.env.CLAUDE_CONFIG_DIR;
   fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+describe("default permission mode from your Claude settings", () => {
+  it("takes defaultMode like claude does: local project, then project, then user settings", () => {
+    const root = fs.mkdtempSync(path.join(tmp, "modes-"));
+    const cwd = path.join(root, "repo");
+    const config = path.join(root, "config");
+    const write = (file: string, defaultMode: string) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ permissions: { defaultMode } }));
+    };
+    expect(claudeDefaultMode(cwd, config)).toBeNull();
+    write(path.join(config, "settings.json"), "bypassPermissions");
+    expect(claudeDefaultMode(cwd, config)).toBe("bypassPermissions");
+    write(path.join(cwd, ".claude", "settings.json"), "acceptEdits");
+    expect(claudeDefaultMode(cwd, config)).toBe("acceptEdits");
+    write(path.join(cwd, ".claude", "settings.local.json"), "plan");
+    expect(claudeDefaultMode(cwd, config)).toBe("plan");
+    // A mode projAI doesn't offer, or a broken file, leaves it to the next file.
+    write(path.join(cwd, ".claude", "settings.local.json"), "nonsense");
+    fs.writeFileSync(path.join(cwd, ".claude", "settings.json"), "{ not json");
+    expect(claudeDefaultMode(cwd, config)).toBe("bypassPermissions");
+  });
+
+  it("starts a new session in that mode and shows it in the picker", async () => {
+    const config = process.env.CLAUDE_CONFIG_DIR!;
+    fs.mkdirSync(config, { recursive: true });
+    fs.writeFileSync(path.join(config, "settings.json"), JSON.stringify({ permissions: { defaultMode: "bypassPermissions" } }));
+    try {
+      const r = await driver.start("k-mode", tmp, null);
+      expect(r.controls?.mode).toBe("bypassPermissions");
+      expect(lastOptions).toMatchObject({ permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true });
+      await driver.stop("k-mode");
+    } finally {
+      fs.rmSync(path.join(config, "settings.json"));
+    }
+  });
 });
 
 describe("Claude driver (Agent SDK)", () => {
@@ -257,6 +306,32 @@ describe("Claude driver (Agent SDK)", () => {
     updates.length = 0;
     expect(await driver.prompt("k1", "hi", "11111111-1111-4111-8111-111111111111")).toMatchObject({ stopReason: "end_turn", checkpoint: "entry-hi" });
     expect(text()).toBe("Hello");
+  });
+
+  it("reports turns Claude starts by itself, and holds back a message sent during one", async () => {
+    await driver.prompt("k1", "watch");
+    expect(selfTurns).toEqual([]);
+    // A Monitor event wakes Claude: a turn with no prompt waiting on it.
+    background!({ type: "assistant", uuid: "entry-self", parent_tool_use_id: null, message: { id: "ms1", content: [{ type: "text", text: "Connected again" }] } });
+    background!({ type: "result", subtype: "success", is_error: false });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(selfTurns).toEqual([
+      { state: "started" },
+      { state: "ended", stopReason: "end_turn", checkpoint: "entry-self", stats: expect.anything() },
+    ]);
+
+    // You send a message while Claude is in another turn of its own: it waits for that turn to end.
+    selfTurns.length = 0;
+    background!({ type: "assistant", uuid: "entry-self2", parent_tool_use_id: null, message: { id: "ms2", content: [{ type: "text", text: "Dropped off" }] } });
+    await new Promise((r) => setTimeout(r, 10));
+    let done = false;
+    const reply = driver.prompt("k1", "hi", "22222222-2222-4222-8222-222222222222").finally(() => (done = true));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(selfTurns).toEqual([{ state: "started" }]);
+    expect(done).toBe(false);
+    background!({ type: "result", subtype: "success", is_error: false });
+    expect(await reply).toMatchObject({ stopReason: "end_turn", checkpoint: "entry-hi" });
+    expect(selfTurns).toEqual([{ state: "started" }, expect.objectContaining({ state: "ended", checkpoint: "entry-self2" })]);
   });
 
   it("shows TodoWrite as the plan, edits as diffs, and asks permission with the tool's title", async () => {

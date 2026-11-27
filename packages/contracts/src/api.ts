@@ -737,6 +737,22 @@ export const HostdNotifications = {
     options: z.array(PermissionOption),
   }),
   "agent.questionRequest": z.object({ key: z.string(), requestId: z.string(), questions: z.array(AgentQuestion) }),
+  /**
+   * Claude started or finished a turn on its own, with no prompt from you (e.g. woken by a background command
+   * finishing or a Monitor event). Turns you started end through `agent.prompt`'s result instead.
+   */
+  "agent.selfTurn": z.discriminatedUnion("state", [
+    z.object({ key: z.string(), state: z.literal("started") }),
+    z.object({
+      key: z.string(),
+      state: z.literal("ended"),
+      stopReason: z.string(),
+      checkpoint: z.string().nullable(),
+      stats: TurnStats.nullable(),
+      /** Set when the turn failed. */
+      error: z.string().optional(),
+    }),
+  ]),
   /** The agent process ended (crash, killed, host shutting down). */
   "agent.exited": z.object({ key: z.string(), reason: z.string() }),
 } as const;

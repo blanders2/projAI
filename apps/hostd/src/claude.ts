@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   query,
@@ -125,6 +126,29 @@ export const CLAUDE_MODES: ControlChoice[] = [
   { id: "bypassPermissions", name: "Bypass permissions", description: "Runs everything without asking. Use with care" },
 ];
 
+/**
+ * `permissions.defaultMode` from your Claude settings, as `claude` started in `cwd` would use it: local project
+ * settings over shared project settings over your user settings. Null when none names a mode projAI offers.
+ */
+export function claudeDefaultMode(cwd: string, configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude")): string | null {
+  const files = [
+    path.join(cwd, ".claude", "settings.local.json"),
+    path.join(cwd, ".claude", "settings.json"),
+    path.join(configDir, "settings.local.json"),
+    path.join(configDir, "settings.json"),
+  ];
+  for (const file of files) {
+    let mode: unknown;
+    try {
+      mode = (JSON.parse(readFileSync(file, "utf8")) as { permissions?: { defaultMode?: unknown } }).permissions?.defaultMode;
+    } catch {
+      continue; // missing or unreadable: the next one decides
+    }
+    if (typeof mode === "string" && CLAUDE_MODES.some((m) => m.id === mode)) return mode;
+  }
+  return null;
+}
+
 const EFFORT_NAMES: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 const EFFORT_LEVELS = Object.keys(EFFORT_NAMES);
 
@@ -177,6 +201,11 @@ class ClaudeSession {
   private abort = new AbortController();
   private q: Query;
   private turn: { resolve: (r: TurnResult) => void; reject: (e: Error) => void } | null = null;
+  /**
+   * Claude is in a turn it started on its own (woken by a background command or a Monitor event), with no prompt
+   * waiting on it. Reported through `selfTurn`, so the hub knows when the session is busy and when it is free again.
+   */
+  private selfTurn = false;
   /** Last conversation entry (message UUID) seen this turn: where a later rewind can fork back to. */
   private lastEntry: string | null = null;
   private questions = new Map<string, (answers: QuestionAnswers | null) => void>();
@@ -220,7 +249,8 @@ class ClaudeSession {
     this.skillsPlugin = prefs.skillsPlugin ?? null;
     this.promptSuggestions = prefs.promptSuggestions === true;
     const plugins = [plugin, this.skillsPlugin].filter((p): p is string => !!p).map((p) => ({ type: "local" as const, path: p }));
-    const mode = prefs.mode && CLAUDE_MODES.some((m) => m.id === prefs.mode) ? prefs.mode : "default";
+    // A session's own mode when it has one (resumed), else the `defaultMode` from your Claude settings, like `claude`.
+    const mode = prefs.mode && CLAUDE_MODES.some((m) => m.id === prefs.mode) ? prefs.mode : (claudeDefaultMode(cwd) ?? "default");
     const effort = prefs.effort && EFFORT_LEVELS.includes(prefs.effort) ? prefs.effort : "default";
     this.controls = { models: [], model: prefs.model ?? "default", modes: CLAUDE_MODES, mode, efforts: [], effort };
     const startOptions =
@@ -241,6 +271,10 @@ class ClaudeSession {
         ...(this.locations?.directories.length ? { additionalDirectories: this.locations.directories } : {}),
         settingSources: ["user", "project", "local"],
         permissionMode: mode as PermissionMode,
+        // Lets "Bypass permissions" be chosen at all (at start or in the mode picker), like
+        // `--allow-dangerously-skip-permissions`; the mode itself is still yours to pick, and settings that
+        // disable bypass mode still win.
+        allowDangerouslySkipPermissions: true,
         ...(prefs.model && prefs.model !== "default" ? { model: prefs.model } : {}),
         ...(effort !== "default" ? { effort: effort as EffortLevel } : {}),
         includePartialMessages: true,
@@ -286,18 +320,27 @@ class ClaudeSession {
   prompt(text: string, messageId?: string, images: PromptImage[] = [], mentions: MentionContent[] = []): Promise<TurnResult> {
     if (this.ended) return Promise.reject(new Error("Claude Code is not running"));
     if (this.turn) return Promise.reject(new Error("Claude is still working on the previous message"));
-    this.cancelled = false;
-    this.lastEntry = messageId ?? null;
+    const message: SDKUserMessage = {
+      type: "user",
+      message: { role: "user", content: claudeContent(text, images, mentions) as SDKUserMessage["message"]["content"] },
+      parent_tool_use_id: null,
+      session_id: this.sessionId,
+      ...(messageId ? { uuid: messageId as `${string}-${string}-${string}-${string}-${string}` } : {}),
+    };
     return new Promise((resolve, reject) => {
       this.turn = { resolve, reject };
-      this.input.push({
-        type: "user",
-        message: { role: "user", content: claudeContent(text, images, mentions) as SDKUserMessage["message"]["content"] },
-        parent_tool_use_id: null,
-        session_id: this.sessionId,
-        ...(messageId ? { uuid: messageId as `${string}-${string}-${string}-${string}-${string}` } : {}),
-      });
+      // Claude is busy with a turn of its own: its next result ends that turn, so this message waits for it.
+      if (this.selfTurn) this.deferred = message;
+      else this.send(message);
     });
+  }
+
+  private deferred: SDKUserMessage | null = null;
+
+  private send(message: SDKUserMessage) {
+    this.cancelled = false;
+    this.lastEntry = message.uuid ?? null;
+    this.input.push(message);
   }
 
   rewindFiles(messageId: string, dryRun = false) {
@@ -561,6 +604,11 @@ class ClaudeSession {
   }
 
   private handle(m: SDKMessage) {
+    // Conversation output with no prompt waiting on it: Claude started a turn by itself.
+    if (!this.turn && !this.selfTurn && (m.type === "stream_event" || m.type === "assistant" || m.type === "user")) {
+      this.selfTurn = true;
+      this.events.selfTurn?.(this.key, { state: "started" });
+    }
     // A subagent's own steps go inside its Task/Agent tool card.
     if ("parent_tool_use_id" in m && m.parent_tool_use_id) {
       for (const u of subagentUpdates(m as unknown as Obj, this.cwd)) this.emit({ sessionUpdate: "subagent_update", toolCallId: m.parent_tool_use_id, update: u });
@@ -624,12 +672,30 @@ class ClaudeSession {
       case "result": {
         const stats = this.turnStats(m as unknown as Obj);
         this.reportContext();
-        const outcome = turnOutcome(m as unknown as Obj, this.cancelled);
-        const t = this.turn;
-        this.turn = null;
+        const cancelled = this.cancelled;
+        const outcome = turnOutcome(m as unknown as Obj, cancelled);
         this.cancelled = false;
         this.streamed.clear();
-        if (!t) return;
+        if (this.selfTurn || !this.turn) {
+          // The end of a turn Claude started itself: no prompt awaits it, so tell the hub directly.
+          this.selfTurn = false;
+          const end = "error" in outcome ? { stopReason: "error", error: outcome.error } : outcome;
+          this.events.selfTurn?.(this.key, { state: "ended", ...end, checkpoint: this.lastEntry, stats });
+          // A message that arrived meanwhile goes out now, unless you pressed Stop (that stops it too).
+          const waiting = this.deferred;
+          this.deferred = null;
+          if (waiting && this.turn) {
+            if (!cancelled) this.send(waiting);
+            else {
+              const t = this.turn;
+              this.turn = null;
+              t.resolve({ stopReason: "cancelled", checkpoint: this.lastEntry, stats: null });
+            }
+          }
+          return;
+        }
+        const t = this.turn;
+        this.turn = null;
         if ("error" in outcome) t.reject(new Error(outcome.error));
         else t.resolve({ ...outcome, checkpoint: this.lastEntry, stats });
         return;

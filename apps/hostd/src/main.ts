@@ -166,6 +166,7 @@ const events: AgentEvents = {
   permissionRequest: (key, requestId, toolCall, options) => peer.notify("agent.permissionRequest", { key, requestId, toolCall, options }),
   questionRequest: (key, requestId, questions) => peer.notify("agent.questionRequest", { key, requestId, questions }),
   exited: (key, reason) => peer.notify("agent.exited", { key, reason }),
+  selfTurn: (key, turn) => peer.notify("agent.selfTurn", { key, ...turn }),
 };
 const agents = new AgentManager(events, (m) => log(m));
 const claude = new ClaudeDriver(events, (m) => log(m), undefined, {

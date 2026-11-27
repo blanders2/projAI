@@ -49,6 +49,8 @@ export class SessionManager {
   private starting = new Map<string, string>();
   /** Sessions being stopped on purpose, so their exit is not reported as a crash. */
   private stopping = new Set<string>();
+  /** Sessions with one of your messages on its way (agent.prompt in flight). */
+  private prompting = new Set<string>();
   private lastEvent = new Map<string, StoredEvent>();
   private outbox = new Map<string, Map<number, StoredEvent>>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -349,6 +351,7 @@ export class SessionManager {
     this.update(sessionId, { status: "running", error: null, suggestion: null });
 
     const hostId = this.live.get(sessionId)!;
+    this.prompting.add(sessionId);
     void this.hosts
       .peer(hostId)
       .then((peer) =>
@@ -366,6 +369,7 @@ export class SessionManager {
         ),
       )
       .then(({ stopReason, checkpoint, stats }) => {
+        this.prompting.delete(sessionId);
         if (this.closed) return;
         this.record(sessionId, { kind: "turn_end", stopReason, checkpoint: checkpoint ?? null, stats: stats ?? null });
         if (stats?.cost) this.addCost(sessionId, stats.cost.amount, stats.cost.currency);
@@ -376,6 +380,7 @@ export class SessionManager {
         this.continueQueue(sessionId, stopReason !== "cancelled" && this.live.has(sessionId));
       })
       .catch((err: unknown) => {
+        this.prompting.delete(sessionId);
         // If the agent died, onExited already recorded why.
         if (this.closed || !this.live.has(sessionId)) return;
         this.record(sessionId, { kind: "error", message: errorText(err) });
@@ -620,10 +625,34 @@ export class SessionManager {
       this.update(key, { status: "awaiting-approval" });
       const session = this.store.getSession(key);
       if (session) this.onApprovalNeeded(session, questions[0]?.question ?? "Claude has a question", "question");
+    } else if (method === "agent.selfTurn") {
+      const p = HostdNotifications["agent.selfTurn"].safeParse(params);
+      if (p.success) this.onSelfTurn(p.data);
     } else if (method === "agent.exited") {
       const p = HostdNotifications["agent.exited"].safeParse(params);
       if (p.success) this.onExited(p.data.key, p.data.reason);
     }
+  }
+
+  /**
+   * Claude started or finished a turn by itself (a background command finished, a Monitor event fired). The session
+   * is busy meanwhile, so messages you send wait in the queue; when the turn ends it is free again and the queue
+   * moves on. While one of your messages is on its way, its own result decides the status instead.
+   */
+  private onSelfTurn(turn: ReturnType<(typeof HostdNotifications)["agent.selfTurn"]["parse"]>) {
+    const { key } = turn;
+    const session = this.store.getSession(key);
+    if (!session || !this.live.has(key)) return;
+    if (turn.state === "started") {
+      if (!this.prompting.has(key) && session.status === "idle") this.update(key, { status: "running", suggestion: null });
+      return;
+    }
+    if (turn.error) this.record(key, { kind: "error", message: turn.error });
+    else this.record(key, { kind: "turn_end", stopReason: turn.stopReason, checkpoint: turn.checkpoint, stats: turn.stats });
+    if (turn.stats?.cost) this.addCost(key, turn.stats.cost.amount, turn.stats.cost.currency);
+    if (this.prompting.has(key)) return;
+    if (session.status === "running" || session.status === "awaiting-approval") this.update(key, { status: "idle" });
+    this.continueQueue(key, !turn.error && turn.stopReason !== "cancelled");
   }
 
   /** The hostd connection to a host dropped: every agent it ran is gone. */

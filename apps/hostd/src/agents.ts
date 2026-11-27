@@ -22,6 +22,7 @@ import {
   type AgentQuestion,
   type PermissionOption,
   type PromptImage,
+  type TurnStats,
 } from "@projai/contracts";
 import { mentionAsText, type MentionContent } from "./attachments.ts";
 import { acpControls, configOption, readState, type AcpControlState } from "./acpControls.ts";
@@ -35,6 +36,8 @@ export interface AgentEvents {
   permissionRequest(key: string, requestId: string, toolCall: Record<string, unknown> | null, options: PermissionOption[]): void;
   questionRequest(key: string, requestId: string, questions: AgentQuestion[]): void;
   exited(key: string, reason: string): void;
+  /** Claude-only: a turn it started on its own began or ended (see `agent.selfTurn`). */
+  selfTurn?(key: string, turn: { state: "started" } | { state: "ended"; stopReason: string; checkpoint: string | null; stats: TurnStats | null; error?: string }): void;
 }
 
 /** Finds an executable on PATH (with PATHEXT on Windows). */
