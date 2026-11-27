@@ -1,6 +1,6 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { Menu } from "@base-ui/react/menu";
-import { Check, ChevronRight, Folder, FolderGit2, FolderPlus, Layers, MoreHorizontal, Pencil, Pin, Plus, Server, Settings, Trash2, X } from "lucide-react";
+import { Check, ChevronRight, Folder, FolderGit2, FolderPlus, House, Layers, MoreHorizontal, Pencil, Pin, Plus, Server, Settings, Trash2, X } from "lucide-react";
 import { createContext, useContext, useState } from "react";
 import { activeSessions, isVersioned, type HubSettings, type Project, type ProjectGroup, type Session, type Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
@@ -18,7 +18,26 @@ export function Sidebar() {
   const conn = useHub((s) => s.conn);
   const client = useHub((s) => s.client);
   const [newProject, setNewProject] = useState(false);
+  const [homeSession, setHomeSession] = useState<{ projectId: string; repoId: string } | null>(null);
   const params = useParams({ strict: false });
+
+  /**
+   * A session in your home folder on this computer. Sessions belong to a project, so home is a folder location: the
+   * one already in a project if there is one, else in a "Home" project made for it (the first time only).
+   */
+  const openHomeSession = async () => {
+    const found = await attempt(async () => {
+      const { home } = await call("hosts.listDir", { hostId: "local", path: "~" });
+      const repos = useHub.getState().snapshot?.repos ?? [];
+      const existing = repos.find((r) => r.hostId === "local" && r.path === home && !r.archived);
+      if (existing) return { projectId: existing.projectId, repoId: existing.id };
+      const projects = useHub.getState().snapshot?.projects ?? [];
+      const project = projects.find((p) => p.name === "Home") ?? (await call("projects.create", { name: "Home" }));
+      const repo = await call("repos.add", { projectId: project.id, hostId: "local", path: home, name: "Home", kind: "folder" });
+      return { projectId: project.id, repoId: repo.id };
+    });
+    if (found) setHomeSession(found);
+  };
 
   const connected = snapshot?.hostStates.filter((h) => h.state === "connected").length ?? 0;
   const total = snapshot?.hosts.length ?? 0;
@@ -35,15 +54,19 @@ export function Sidebar() {
         </div>
         <Menu.Root>
           <Menu.Trigger
-            aria-label="New project or group"
-            title="New project or group"
+            aria-label="New project, group or session"
+            title="New project, group or session"
             className="inline-flex size-6 items-center justify-center rounded text-muted hover:bg-line hover:text-fg data-[popup-open]:bg-line [&_svg]:size-3.5"
           >
             <Plus />
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Positioner align="end" sideOffset={4} className="no-drag z-50">
-              <Menu.Popup className="no-drag w-[200px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
+              <Menu.Popup className="no-drag w-[220px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
+                <Menu.Item className={menuItem} onClick={() => void openHomeSession()}>
+                  <House /> New session in ~ (home)…
+                </Menu.Item>
+                <Menu.Separator className="my-1 h-px bg-line" />
                 <Menu.Item className={menuItem} onClick={() => setNewProject(true)}>
                   <FolderPlus /> New project…
                 </Menu.Item>
@@ -104,6 +127,14 @@ export function Sidebar() {
         </div>
       </div>
       <NewProjectDialog open={newProject} onOpenChange={setNewProject} />
+      {homeSession && (
+        <NewSessionDialog
+          projectId={homeSession.projectId}
+          initialRepoId={homeSession.repoId}
+          open
+          onOpenChange={(o) => !o && setHomeSession(null)}
+        />
+      )}
     </aside>
   );
 }
