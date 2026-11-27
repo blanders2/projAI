@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { DEFAULT_SETTINGS, HubSettings as HubSettingsSchema, LocationKind } from "@projai/contracts";
+import { DEFAULT_SETTINGS, LocationKind, settingsWithDefaults } from "@projai/contracts";
 import type { Device, HubSettings, PushSubscriptionInfo, Host, Platform, Project, ProjectGroup, Repo, Session, SessionEvent, StoredEvent } from "@projai/contracts";
 
 export const LOCAL_HOST_ID = "local";
@@ -156,6 +156,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["sessions", "base_commit", "TEXT"],
   ["repos", "worktree_of", "TEXT"],
   ["repos", "identity", "TEXT"],
+  ["sessions", "suggestion", "TEXT"],
 ];
 
 type Row = Record<string, unknown>;
@@ -208,6 +209,7 @@ const toSession = (r: Row): Session => ({
   usage: r.usage ? (JSON.parse(String(r.usage)) as Session["usage"]) : null,
   queue: r.queue ? (JSON.parse(String(r.queue)) as Session["queue"]) : [],
   queuePaused: Number(r.queue_paused) === 1,
+  suggestion: s(r.suggestion),
   renamed: Number(r.renamed) === 1,
   pinnedAt: s(r.pinned_at),
   completedAt: s(r.completed_at),
@@ -216,7 +218,7 @@ const toSession = (r: Row): Session => ({
 });
 
 export type SessionPatch = Partial<
-  Pick<Session, "title" | "locations" | "baseRevision" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "acceptsImages" | "error" | "controls" | "usage" | "queue" | "queuePaused" | "renamed" | "pinnedAt" | "completedAt">
+  Pick<Session, "title" | "locations" | "baseRevision" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "acceptsImages" | "error" | "controls" | "usage" | "queue" | "queuePaused" | "suggestion" | "renamed" | "pinnedAt" | "completedAt">
 >;
 
 const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
@@ -233,6 +235,7 @@ const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
   usage: "usage",
   queue: "queue",
   queuePaused: "queue_paused",
+  suggestion: "suggestion",
   renamed: "renamed",
   pinnedAt: "pinned_at",
   completedAt: "completed_at",
@@ -490,15 +493,11 @@ export class Store {
   /** Hub settings, with defaults for anything not saved yet (or saved by an older version). */
   getHubSettings(): HubSettings {
     const raw = this.getSetting("hub.settings");
-    let saved: Partial<HubSettings> = {};
     try {
-      saved = raw ? (JSON.parse(raw) as Partial<HubSettings>) : {};
+      return settingsWithDefaults(raw ? JSON.parse(raw) : {});
     } catch {
-      /* fall back to defaults */
+      return DEFAULT_SETTINGS;
     }
-    const merged = { ...DEFAULT_SETTINGS, ...saved, notify: { ...DEFAULT_SETTINGS.notify, ...(saved.notify ?? {}) } };
-    const parsed = HubSettingsSchema.safeParse(merged);
-    return parsed.success ? parsed.data : DEFAULT_SETTINGS;
   }
   saveHubSettings(settings: HubSettings) {
     this.setSetting("hub.settings", JSON.stringify(settings));

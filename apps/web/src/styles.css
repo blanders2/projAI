@@ -34,6 +34,43 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+html {
+  /* Native widgets (scrollbars, date pickers, ...) render dark too. */
+  color-scheme: dark;
+}
+
+/*
+ * Scrollbars: slim and quiet, a dark rounded thumb (the raised colour) on a
+ * transparent track, a step brighter on hover. Chromium/Electron uses the ::-webkit rules; Firefox the
+ * standard properties (Chromium would let those override the ::-webkit look).
+ */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-raised);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-line);
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-raised) transparent;
+  }
+}
+
 ::selection {
   background: color-mix(in oklch, var(--color-accent) 35%, transparent);
 }

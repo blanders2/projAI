@@ -4,6 +4,7 @@ import {
   HubEvents,
   RpcPeer,
   Snapshot,
+  settingsWithDefaults,
   type HubMethods,
   type ParamsOf,
   type ResultOf,
@@ -32,7 +33,9 @@ const peer = new RpcPeer<typeof HubMethods>({
   },
   onNotification: (method, params) => {
     if (method === "snapshot") {
-      const parsed = Snapshot.safeParse(params);
+      // A hub of another version may lack (or add) a settings field; fill it in rather than show nothing.
+      const raw = params !== null && typeof params === "object" ? (params as Record<string, unknown>) : {};
+      const parsed = Snapshot.safeParse({ ...raw, settings: settingsWithDefaults(raw.settings) });
       if (parsed.success) useHub.setState({ snapshot: parsed.data });
       else console.error("Bad snapshot from hub", parsed.error);
     } else if (method === "sessionEvents") {

@@ -1,7 +1,8 @@
 import { locationLabels, type Host, type Repo, type Session, type Snapshot } from "@projai/contracts";
-import { Folder, FolderGit2, Monitor, Server } from "lucide-react";
+import { Folder, FolderGit2, FolderPlus, Monitor, Plus, Server } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { call, useHub } from "../hub.ts";
+import { AddRepoDialog } from "../dialogs.tsx";
 import { hostLabel } from "../repo.tsx";
 import { cx, FormDialog } from "../ui.tsx";
 
@@ -135,27 +136,47 @@ export function LocationsDialog({ session, open, onOpenChange }: { session: Sess
   useEffect(() => {
     if (open) setIds(session.locations);
   }, [open, session.locations.join(",")]);
+  const [adding, setAdding] = useState<"instance" | "folder" | null>(null);
   const live = session.status === "idle";
+  const main = useHub((s) => s.snapshot?.repos.find((r) => r.id === session.repoId));
+  /** Ticks a location just added to the project (unless it's another computer's and the agent can't reach it). */
+  const tick = (repo: Repo) => {
+    if (repo.id === session.repoId || (repo.hostId !== main?.hostId && session.agent !== "claude")) return;
+    setIds((cur) => (cur.includes(repo.id) ? cur : [...cur, repo.id]));
+  };
   return (
-    <FormDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Locations"
-      description={
-        <>
-          The agent runs in its main location and can also work in these. On the same computer they're extra working directories; on
-          other computers Claude reaches them through projAI's tools, asking before edits and commands.
-          {live && " Changing them ends the agent now; it resumes with them at your next message."}
-          {RUNNING.has(session.status) && " The agent is working: change them when it's done."}
-        </>
-      }
-      submitLabel="Save"
-      onSubmit={async () => {
-        if (RUNNING.has(session.status)) throw new Error("Wait for the agent to finish its turn, or stop it.");
-        await call("sessions.setLocations", { sessionId: session.id, repoIds: ids });
-      }}
-    >
-      <LocationChecklist projectId={session.projectId} mainRepoId={session.repoId} agentIsClaude={session.agent === "claude"} value={ids} onChange={setIds} />
-    </FormDialog>
+    <>
+      <FormDialog
+        open={open}
+        onOpenChange={onOpenChange}
+        title="Locations"
+        description={
+          <>
+            The agent runs in its main location and can also work in these. On the same computer they're extra working directories; on
+            other computers Claude reaches them through projAI's tools, asking before edits and commands.
+            {live && " Changing them ends the agent now; it resumes with them at your next message."}
+            {RUNNING.has(session.status) && " The agent is working: change them when it's done."}
+          </>
+        }
+        submitLabel="Save"
+        onSubmit={async () => {
+          if (RUNNING.has(session.status)) throw new Error("Wait for the agent to finish its turn, or stop it.");
+          await call("sessions.setLocations", { sessionId: session.id, repoIds: ids });
+        }}
+      >
+        <LocationChecklist projectId={session.projectId} mainRepoId={session.repoId} agentIsClaude={session.agent === "claude"} value={ids} onChange={setIds} />
+        {/* Not in the project yet: it's added to the project, and ticked here. */}
+        <div className="flex flex-wrap gap-3">
+          <button type="button" onClick={() => setAdding("instance")} className="inline-flex items-center gap-1 text-[12px] text-accent hover:underline">
+            <Plus className="size-3" /> Add repository instance…
+          </button>
+          <button type="button" onClick={() => setAdding("folder")} className="inline-flex items-center gap-1 text-[12px] text-accent hover:underline">
+            <FolderPlus className="size-3" /> Add folder…
+          </button>
+        </div>
+      </FormDialog>
+      {/* Outside the form above: React bubbles a nested dialog's submit through the component tree. */}
+      {adding && <AddRepoDialog projectId={session.projectId} kind={adding} open onOpenChange={(o) => !o && setAdding(null)} onAdded={tick} />}
+    </>
   );
 }

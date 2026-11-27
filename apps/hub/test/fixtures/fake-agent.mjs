@@ -6,6 +6,7 @@
 //   "describe…" -> lists the prompt's content blocks (images, files)
 //   "subagent"  -> a subagent tool card with steps and task progress, then a compaction notice
 //   "where"     -> the session's additional directories and the projAI context note it was sent, if any
+//   "suggest"   -> replies, then sends a prompt suggestion ("Run the tests") after the turn
 //   anything else -> streams "Hello world"
 // Session ids are persisted in $FAKE_AGENT_STATE so session/load works across restarts.
 import fs from "node:fs";
@@ -109,6 +110,13 @@ const app = agent({ name: "fake-agent" })
       await update({ sessionUpdate: "task_update", taskId: "t2", toolCallId: "b1", status: "running", description: "pnpm dev", taskType: "local_bash", background: true });
       await update({ sessionUpdate: "compacted", trigger: "auto", preTokens: 151000, postTokens: 21000 });
       await update({ sessionUpdate: "agent_message_chunk", content: text("There are 12 test files.") });
+      return { stopReason: "end_turn" };
+    }
+
+    // Like Claude's prompt suggestions: a guess at the next message, sent just after the turn ends.
+    if (prompt === "suggest") {
+      await update({ sessionUpdate: "agent_message_chunk", content: text("Done.") });
+      setTimeout(() => void update({ sessionUpdate: "prompt_suggestion", suggestion: "Run the tests" }), 100);
       return { stopReason: "end_turn" };
     }
 

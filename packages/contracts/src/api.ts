@@ -141,6 +141,8 @@ export const HubMethods = {
   "compare.artifactCopy": { params: z.object({ repoId: z.string(), artifactId: z.string() }), result: z.object({ command: z.string() }) },
   /** Which known diff tools are installed on the computer running projAI. */
   "compare.tools": { params: z.object({}), result: z.object({ installed: z.array(z.string()) }) },
+  /** Terminal presets found on the hub's computer (ids), and its platform (which presets apply). */
+  "terminal.tools": { params: z.object({}), result: z.object({ installed: z.array(z.string()), platform: z.string() }) },
 
   // ---- worktrees (roadmap 17) and session logs ---------------------------------------------------
   /**
@@ -476,6 +478,7 @@ export const LOCAL_ONLY_METHODS: readonly (keyof typeof HubMethods)[] = [
   "remote.revokeDevice",
   "actions.openInEditor",
   "actions.openInShell",
+  "terminal.tools",
 ];
 export type HubMethods = typeof HubMethods;
 
@@ -640,6 +643,8 @@ export const HostdMethods = {
       locations: AgentLocations.nullable().optional(),
       /** Skills from Settings → Skills, copied to this computer for the agent. */
       skills: SkillBundle.nullable().optional(),
+      /** Claude: suggest the next message after each turn (a `prompt_suggestion` update). */
+      promptSuggestions: z.boolean().optional(),
     }),
     result: z.object({
       acpSessionId: z.string(),

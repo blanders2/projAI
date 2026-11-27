@@ -145,6 +145,8 @@ export type ClaudePrefs = {
   locations?: AgentLocations | null;
   /** Skills from Settings → Skills, installed here as a plugin folder. */
   skillsPlugin?: string | null;
+  /** Suggest the next message after each turn (Claude Code still skips them where it would, e.g. in plan mode). */
+  promptSuggestions?: boolean;
 };
 
 /** Work-item tools: how calls reach the hub, and the plugin holding the work-item skill. */
@@ -216,6 +218,7 @@ class ClaudeSession {
     const servers = this.mcpServers();
     const plugin = workItems?.plugin() ?? null;
     this.skillsPlugin = prefs.skillsPlugin ?? null;
+    this.promptSuggestions = prefs.promptSuggestions === true;
     const plugins = [plugin, this.skillsPlugin].filter((p): p is string => !!p).map((p) => ({ type: "local" as const, path: p }));
     const mode = prefs.mode && CLAUDE_MODES.some((m) => m.id === prefs.mode) ? prefs.mode : "default";
     const effort = prefs.effort && EFFORT_LEVELS.includes(prefs.effort) ? prefs.effort : "default";
@@ -243,6 +246,8 @@ class ClaudeSession {
         includePartialMessages: true,
         // Back up files before Claude edits them, so "rewind code" can restore them.
         enableFileCheckpointing: true,
+        // Claude's guess at your next message, sent after each turn's result (Settings → General).
+        ...(this.promptSuggestions ? { promptSuggestions: true } : {}),
         canUseTool: (name, input, opts) => this.canUseTool(name, input, opts),
         // The work-item skill, and (in sessions with a work item) the tools it uses.
         // (And the skills from Settings → Skills.)
@@ -359,6 +364,8 @@ class ClaudeSession {
 
   /** The skills plugin, as given at start (kept for a rewind's new process). */
   skillsPlugin: string | null = null;
+  /** Prompt suggestions on, as given at start (kept for a rewind's new process). */
+  promptSuggestions = false;
   /** The session's other locations, as given at start (kept for a rewind's new process). */
   locations: AgentLocations | null = null;
   /** label -> computer, for tool titles. */
@@ -661,6 +668,12 @@ class ClaudeSession {
         });
         return;
       }
+      // After a turn's result: Claude's guess at your next message. The hub keeps it on the session.
+      case "prompt_suggestion": {
+        const suggestion = (m as unknown as { suggestion?: unknown }).suggestion;
+        if (typeof suggestion === "string" && suggestion.trim()) this.emit({ sessionUpdate: "prompt_suggestion", suggestion });
+        return;
+      }
       default:
         return;
     }
@@ -812,6 +825,7 @@ export class ClaudeDriver {
       workItemTools: current.workItemTools,
       locations: current.locations,
       skillsPlugin: current.skillsPlugin,
+      promptSuggestions: current.promptSuggestions,
     });
     return { acpSessionId: sessionId, filesChanged, codeError };
   }

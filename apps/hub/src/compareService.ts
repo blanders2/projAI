@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { compareLabel, DIFF_TOOLS, diffCommand, diffPresetOf, isVersioned, joinLocationPath, safeName, shortRevision, VCS_INFO, type Repo, type VcsKind } from "@projai/contracts";
-import { launch } from "./actions.ts";
+import { compareLabel, currentDiffCommand, DIFF_TOOLS, diffCommand, diffPresetOf, isVersioned, joinLocationPath, safeName, shortRevision, VCS_INFO, type Repo, type VcsKind } from "@projai/contracts";
+import { launch, onPath } from "./actions.ts";
 import type { ArtifactService } from "./artifactService.ts";
 import type { HostManager } from "./hostManager.ts";
 import type { Store } from "./store.ts";
@@ -15,13 +15,6 @@ import type { Store } from "./store.ts";
 
 const MAX_COPY = 200 * 1024 * 1024;
 const KEEP_MS = 24 * 3600_000;
-
-/** Is `cmd` an executable on this computer's PATH (Windows: with its extensions)? */
-function onPath(cmd: string): boolean {
-  if (path.isAbsolute(cmd)) return fs.existsSync(cmd);
-  const exts = process.platform === "win32" ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
-  return (process.env.PATH ?? "").split(path.delimiter).some((d) => d && exts.some((e) => fs.existsSync(path.join(d, cmd + e))));
-}
 
 export class CompareService {
   private root: string;
@@ -43,7 +36,7 @@ export class CompareService {
 
   private tool(): { command: string[]; folders: boolean } {
     const saved = this.store.getHubSettings().diffTool;
-    if (saved) return { command: saved, folders: diffPresetOf(saved)?.folders ?? true };
+    if (saved) return { command: currentDiffCommand(saved), folders: diffPresetOf(saved)?.folders ?? true };
     const found = DIFF_TOOLS.find((t) => onPath(t.command[0]!));
     if (!found) throw new Error("No diff tool found on this computer. Choose one in Settings → General (Beyond Compare, Meld, WinMerge, KDiff3, VS Code or your own).");
     return found;

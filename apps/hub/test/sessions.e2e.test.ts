@@ -131,6 +131,26 @@ describe("agent sessions", () => {
     expect(session(id)?.title).toBe("hi");
   });
 
+  it("keeps the agent's suggested next message on the session (not the transcript) until you send, unless turned off", async () => {
+    expect(snap?.settings.promptSuggestions).toBe(true);
+    await client.call("sessions.prompt", { sessionId: id, text: "suggest" });
+    await until("suggestion", () => session(id)?.suggestion === "Run the tests");
+    const { events } = await client.call("sessions.transcript", { sessionId: id });
+    expect(events.some((e) => e.event.kind === "update" && e.event.update.sessionUpdate === "prompt_suggestion")).toBe(false);
+    // Sending anything replaces it.
+    await client.call("sessions.prompt", { sessionId: id, text: "hi" });
+    await until("suggestion cleared", () => session(id)?.suggestion === null);
+    await waitTurns(id, 3);
+
+    // Turned off in Settings: suggestions are ignored.
+    await client.call("settings.update", { promptSuggestions: false });
+    await client.call("sessions.prompt", { sessionId: id, text: "suggest" });
+    await waitTurns(id, 4);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(session(id)?.suggestion).toBeNull();
+    await client.call("settings.update", { promptSuggestions: true });
+  });
+
   it("asks for permission, then applies the tool call", async () => {
     await client.call("sessions.prompt", { sessionId: id, text: "use tool" });
     await waitStatus(id, "awaiting-approval");

@@ -19,7 +19,7 @@ import {
   type Snapshot,
   type WireMessage,
 } from "@projai/contracts";
-import { openInEditor, openInShell } from "./actions.ts";
+import { installedTerminals, openInEditor, openInShell } from "./actions.ts";
 import { AttachmentStore } from "./attachments.ts";
 import { DeviceAuth } from "./deviceAuth.ts";
 import { closeServer, createFrontend, HUB_VERSION, listen, type ClientIdentity } from "./frontend.ts";
@@ -363,6 +363,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     "compare.instances": ({ leftRepoId, rightRepoId, file }) => compare.instances(leftRepoId, rightRepoId, file),
     "compare.artifactCopy": ({ repoId, artifactId }) => compare.artifactCopy(repoId, artifactId),
     "compare.tools": () => ({ installed: compare.tools() }),
+    "terminal.tools": () => ({ installed: installedTerminals(), platform: process.platform }),
     "worktrees.create": ({ sourceRepoIds, branch, item, serverBranch }) => worktrees.create(sourceRepoIds, branch, item, serverBranch ?? false),
     "worktrees.remove": ({ repoId, force }) => worktrees.remove(repoId, force),
     "worktrees.finishItem": ({ itemKey, force }) => worktrees.finishItem(itemKey, force),
@@ -556,7 +557,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     },
     "actions.openInShell": async ({ repoId }) => {
       const { repo, host } = repoAndHost(repoId);
-      return { command: await openInShell(repo, host) };
+      return { command: await openInShell(repo, host, store.getHubSettings().terminal) };
     },
   };
 

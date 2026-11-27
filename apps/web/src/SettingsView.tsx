@@ -1,5 +1,5 @@
 import type { Host } from "@projai/contracts";
-import { AGENT_KINDS, AGENTS, DIFF_TOOLS, diffPresetOf, parseCommandOverride, type AgentAvailability, type AgentKind, type HubSettings } from "@projai/contracts";
+import { AGENT_KINDS, AGENTS, DIFF_TOOLS, diffPresetOf, parseCommandOverride, terminalPresetOf, TERMINALS, terminalsFor, type AgentAvailability, type AgentKind, type HubSettings } from "@projai/contracts";
 import { Link, useParams } from "@tanstack/react-router";
 import { Bell, Bot, CircuitBoard, ClipboardList, Loader2, Server, ScrollText, SlidersHorizontal, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -178,6 +178,69 @@ function DiffToolSetting({ value }: { value: string[] | null }) {
   );
 }
 
+/** The terminal "Open in shell" uses on this computer: automatic (first found), a preset, or your own command. */
+function TerminalSetting({ value }: { value: string[] | null }) {
+  const conn = useHub((s) => s.conn);
+  const remote = useHub((s) => s.client?.remote ?? true);
+  const [tools, setTools] = useState<{ installed: string[]; platform: string } | null>(null);
+  const preset = terminalPresetOf(value);
+  const [custom, setCustom] = useState(value && !preset ? value.join(" ") : "");
+  useEffect(() => {
+    if (conn !== "open") return;
+    void call("terminal.tools", {})
+      .then(setTools)
+      .catch(() => setTools(null));
+  }, [conn]);
+  const choice = value === null ? "auto" : preset ? preset.id : "custom";
+  const offered = tools ? terminalsFor(tools.platform) : TERMINALS;
+  const first = offered.find((t) => tools?.installed.includes(t.id));
+  return (
+    <div className="flex flex-col gap-2 text-[13px]">
+      <select
+        value={choice}
+        disabled={remote}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v === "auto") save({ terminal: null });
+          else if (v !== "custom") save({ terminal: TERMINALS.find((t) => t.id === v)!.command });
+          else setCustom(custom || "myterm --cwd {cwd} -e {command}");
+        }}
+        className={select}
+      >
+        <option value="auto">Automatic{tools ? (first ? ` (${first.label})` : " (none found)") : ""}</option>
+        {offered.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.label}
+            {tools && !tools.installed.includes(t.id) ? " (not found)" : ""}
+          </option>
+        ))}
+        <option value="custom">Your own command…</option>
+      </select>
+      {(choice === "custom" || (custom && choice !== "auto" && !preset)) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="myterm --cwd {cwd} -e {command}" className="min-w-[260px] flex-1 font-mono" />
+          <button
+            type="button"
+            className="rounded-md border border-line px-2.5 py-1 text-[12.5px] hover:border-faint"
+            onClick={() => {
+              const cmd = parseCommandOverride(custom);
+              if (cmd && cmd.includes("{command}")) save({ terminal: cmd });
+              else toast("The command needs {command} (as its own word)", "error");
+            }}
+          >
+            Save
+          </button>
+        </div>
+      )}
+      <p className="text-[12px] text-faint">
+        Placeholders: <code className="font-mono">{"{cwd} {title} {command}"}</code>. For this computer's folders there is no command: {"{command}"} and a{" "}
+        <code className="font-mono">-e</code> or <code className="font-mono">--</code> before it are left out. Other computers open with{" "}
+        <code className="font-mono">ssh</code>.
+      </p>
+    </div>
+  );
+}
+
 function GeneralSettings() {
   const settings = useHub((s) => s.snapshot?.settings);
   const conn = useHub((s) => s.conn);
@@ -207,6 +270,29 @@ function GeneralSettings() {
         hint="Compare opens two files or folders in it, on this computer: a session's changes, two instances of a repository, or a file's local copy against the original."
       >
         <DiffToolSetting value={settings.diffTool} />
+      </Card>
+
+      <Card title="Terminal" hint={'"Open in shell" opens it on this computer: in the folder, or connected over ssh for other computers.'}>
+        <TerminalSetting value={settings.terminal} />
+      </Card>
+
+      <Card title="Suggested messages" hint="Claude Code only. Other agents don't suggest messages.">
+        <label className="flex cursor-pointer items-start gap-2.5">
+          <input
+            type="checkbox"
+            checked={settings.promptSuggestions}
+            onChange={(e) => save({ promptSuggestions: e.target.checked })}
+            className="mt-0.5 size-4 accent-[var(--color-accent)]"
+          />
+          <span>
+            <span className="block text-[13px]">Suggest my next message after each turn</span>
+            <span className="block text-[12px] text-faint">
+              Shown greyed out in the empty message box; Tab or → takes it to edit or send. Turning this on applies to agents started after
+              the change (sessions pick it up when they resume). Claude Code skips suggestions in plan mode, after errors, near your plan's
+              usage limit, and when <code className="font-mono">promptSuggestionEnabled</code> is false in your Claude settings.
+            </span>
+          </span>
+        </label>
       </Card>
 
       <Card title="Sessions from a work item" hint="How a session started from a work item begins; you can change it each time in the New session dialog.">

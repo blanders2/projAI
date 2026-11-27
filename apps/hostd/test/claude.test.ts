@@ -96,6 +96,11 @@ const scripts: Record<string, (c: Ctx) => Promise<void>> = {
     emit({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", pre_tokens: 150000, post_tokens: 20000 } });
     emit({ type: "result", subtype: "success", is_error: false });
   },
+  // Like Claude Code with promptSuggestions: the guess at your next message comes after the turn's result.
+  suggest: async ({ emit }) => {
+    emit({ type: "result", subtype: "success", is_error: false });
+    emit({ type: "prompt_suggestion", suggestion: "Run the tests", uuid: "s-1", session_id: "x" });
+  },
   fail: async ({ emit }) => emit({ type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" }),
   crash: async () => {
     throw new Error("Claude Code process exited with code 1");
@@ -243,6 +248,8 @@ describe("Claude driver (Agent SDK)", () => {
       sessionId,
     });
     expect(lastOptions.resume).toBeUndefined();
+    // Prompt suggestions are off unless the hub asks for them (Settings → General).
+    expect(lastOptions.promptSuggestions).toBeUndefined();
     expect(updates[0]).toEqual({ sessionUpdate: "available_commands_update", availableCommands: [{ name: "review", description: "Review changes" }] });
   });
 
@@ -451,6 +458,16 @@ describe("Claude driver (Agent SDK)", () => {
     await driver.start("k9", tmp, null, { model: "sonnet", mode: "plan" });
     expect(lastOptions).toMatchObject({ model: "sonnet", permissionMode: "plan" });
     driver.stop("k9");
+  });
+
+  it("asks for prompt suggestions when they're on, and passes each one on after the turn", async () => {
+    await driver.start("k10", tmp, null, { model: null, mode: null, promptSuggestions: true });
+    expect(lastOptions).toMatchObject({ promptSuggestions: true });
+    updates.length = 0;
+    expect(await driver.prompt("k10", "suggest")).toMatchObject({ stopReason: "end_turn" });
+    await vitestUntil(() => updates.some((u) => u.sessionUpdate === "prompt_suggestion"));
+    expect(updates.find((u) => u.sessionUpdate === "prompt_suggestion")).toEqual({ sessionUpdate: "prompt_suggestion", suggestion: "Run the tests" });
+    driver.stop("k10");
   });
 
   it("turns Claude's errors into a failed turn with its message", async () => {

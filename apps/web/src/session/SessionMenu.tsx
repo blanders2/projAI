@@ -1,6 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import type { Session } from "@projai/contracts";
-import { Bug, CircleCheck, FolderTree, Link2, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw } from "lucide-react";
+import { Bug, CircleCheck, FolderTree, Link2, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, Trash2 } from "lucide-react";
+import { useMatchRoute, useNavigate } from "@tanstack/react-router";
 import { AssociateItemDialog, CaptureBugDialog, itemFromLink, ReportDialog, useSessionLinks } from "../trackers.tsx";
 import { useEffect, useState } from "react";
 import { call } from "../hub.ts";
@@ -10,7 +11,7 @@ import { LocationsDialog } from "./locations.tsx";
 export const pinSession = (s: Session, pinned: boolean) => attempt(() => call("sessions.setPinned", { sessionId: s.id, pinned }));
 export const completeSession = (s: Session, completed: boolean) => attempt(() => call("sessions.setCompleted", { sessionId: s.id, completed }));
 
-/** Rename, pin and complete: the same menu on every session row and in the session's header. */
+/** Rename, pin, complete and delete: the same menu on every session row and in the session's header. */
 export function SessionMenu({ session, className }: { session: Session; className?: string }) {
   const [renaming, setRenaming] = useState(false);
   const [associating, setAssociating] = useState(false);
@@ -19,6 +20,15 @@ export function SessionMenu({ session, className }: { session: Session; classNam
   const [locating, setLocating] = useState(false);
   const links = useSessionLinks(session.id);
   const main = links.find((l) => l.main) ?? links[0];
+  const navigate = useNavigate();
+  const matchRoute = useMatchRoute();
+  /** Deletes the session and its transcript; off its page if you're on it. */
+  const remove = async () => {
+    if (!confirm(`Delete "${session.title}" and its transcript?`)) return;
+    const viewing = matchRoute({ to: "/sessions/$sessionId", params: { sessionId: session.id } });
+    const ok = await attempt(() => call("sessions.remove", { sessionId: session.id }));
+    if (ok && viewing) await navigate({ to: "/projects/$projectId", params: { projectId: session.projectId } });
+  };
   const item = "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised [&_svg]:size-3.5 [&_svg]:text-muted";
   return (
     <>
@@ -70,6 +80,10 @@ export function SessionMenu({ session, className }: { session: Session; classNam
               )}
               <Menu.Item className={item} onClick={() => setCapturing(true)}>
                 <Bug /> This is a bug…
+              </Menu.Item>
+              <Menu.Separator className="my-1 h-px bg-line" />
+              <Menu.Item className={cx(item, "text-bad [&_svg]:text-bad")} onClick={() => void remove()}>
+                <Trash2 /> Delete…
               </Menu.Item>
             </Menu.Popup>
           </Menu.Positioner>

@@ -87,7 +87,7 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
       return { ...r, agents: detectAgents() };
     },
     // Claude goes through the Agent SDK driver; every other agent through ACP.
-    "agent.start": async ({ key, agent, cwd, loadSessionId, model, mode, effort, workItemTools, locations, skills }) => {
+    "agent.start": async ({ key, agent, cwd, loadSessionId, model, mode, effort, workItemTools, locations, skills, promptSuggestions }) => {
       // Skills from Settings → Skills: Claude loads them as a plugin; other agents are told where they are.
       const installed = skills?.files.length ? await installSkills(skills).catch((err: unknown) => (log(`could not install skills: ${String(err)}`), null)) : null;
       const prefs = {
@@ -98,6 +98,7 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
         locations: locations ?? null,
         skillsPlugin: installed?.pluginDir ?? null,
         extraContext: installed ? skillsContext(installed.skills) : "",
+        promptSuggestions: promptSuggestions ?? false,
       };
       cwdOf.set(key, cwd);
       return agent === "claude" ? claude.start(key, cwd, loadSessionId, prefs) : agents.start(key, agent, cwd, loadSessionId, prefs);

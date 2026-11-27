@@ -11,7 +11,9 @@ export type DiffToolPreset = z.infer<typeof DiffToolPreset>;
 
 /** Placeholders: {left} {right} (paths) and {leftLabel} {rightLabel} (what they are, e.g. "api on lab-server"). */
 export const DIFF_TOOLS: DiffToolPreset[] = [
-  { id: "bcompare", label: "Beyond Compare", command: ["bcompare", "{left}", "{right}", "/lefttitle={leftLabel}", "/righttitle={rightLabel}"], folders: true },
+  // "-" switches: Beyond Compare on Linux and macOS reads "/lefttitle=..." as more paths (and opens a merge of
+  // three); Windows accepts "-" as well as "/".
+  { id: "bcompare", label: "Beyond Compare", command: ["bcompare", "{left}", "{right}", "-lefttitle={leftLabel}", "-righttitle={rightLabel}"], folders: true },
   { id: "meld", label: "Meld", command: ["meld", "--label={leftLabel}", "--label={rightLabel}", "{left}", "{right}"], folders: true },
   { id: "winmerge", label: "WinMerge", command: ["WinMergeU", "/e", "/u", "/dl", "{leftLabel}", "/dr", "{rightLabel}", "{left}", "{right}"], folders: true },
   { id: "kdiff3", label: "KDiff3", command: ["kdiff3", "{left}", "{right}", "--L1", "{leftLabel}", "--L2", "{rightLabel}"], folders: true },
@@ -24,9 +26,19 @@ export function diffCommand(command: readonly string[], v: { left: string; right
   return command.map((a) => a.replace(/\{(left|right|leftLabel|rightLabel)\}/g, (_, k: keyof typeof v) => v[k]));
 }
 
+/** Saved commands from older presets, read as today's (Beyond Compare's "/" switches broke on Linux). */
+const OLD_PRESETS: [string[], string][] = [[["bcompare", "{left}", "{right}", "/lefttitle={leftLabel}", "/righttitle={rightLabel}"], "bcompare"]];
+
+/** A saved diff command, with an older preset's command replaced by the preset's current one. */
+export function currentDiffCommand(command: string[]): string[] {
+  const old = OLD_PRESETS.find(([c]) => c.length === command.length && c.every((a, i) => a === command[i]));
+  return old ? DIFF_TOOLS.find((t) => t.id === old[1])!.command : command;
+}
+
 /** Which preset a saved command is (for Settings), or null for your own. */
 export function diffPresetOf(command: readonly string[] | null): DiffToolPreset | null {
   if (!command) return null;
+  command = currentDiffCommand([...command]);
   return DIFF_TOOLS.find((p) => p.command.length === command.length && p.command.every((a, i) => a === command[i])) ?? null;
 }
 

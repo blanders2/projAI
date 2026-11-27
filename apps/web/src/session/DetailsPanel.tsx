@@ -1,9 +1,9 @@
 import { isVersioned, shortRevision, VCS_INFO, type Session, type Snapshot } from "@projai/contracts";
-import { Boxes, Bot, ChevronRight, ExternalLink, Folder, FolderGit2, FolderTree, GitBranch, GitCompare, Link2, MapPin, Monitor, RefreshCw, Server, Star, X, type LucideIcon } from "lucide-react";
+import { Boxes, FolderTree, Bot, ChevronRight, ExternalLink, Folder, FolderGit2, GitBranch, GitCompare, Link2, Monitor, RefreshCw, Server, Star, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { call, useHub } from "../hub.ts";
-import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo } from "../repo.tsx";
+import { hostLabel, RepoActions, repoSync, SyncCounts, SyncDot, timeAgo, VcsLogo } from "../repo.tsx";
 import { AssociateItemDialog, LinkChips, TrackerIcon, useSessionLinks } from "../trackers.tsx";
 import { attempt, cx, IconButton } from "../ui.tsx";
 import { agentLabel } from "./meta.tsx";
@@ -23,16 +23,18 @@ const label = "text-[11px] text-faint";
 const value = "min-w-0 break-words text-[12.5px]";
 
 const DETAIL_SECTIONS: DetailSection[] = [
+  // The project, where the session runs and its work items: what it is and where, at a glance.
   { id: "project", title: "Project", icon: Boxes, render: (c) => <ProjectSection {...c} /> },
-  { id: "location", title: "Runs in", icon: MapPin, render: (c) => <MainLocationSection {...c} /> },
   { id: "locations", title: "Other locations", icon: FolderTree, render: (c) => <OtherLocationsSection {...c} /> },
   // A checkout: what changed since the session started, to open in your diff tool.
   { id: "changes", title: "Changes", icon: GitCompare, render: (c) => (mainRepo(c) && isVersioned(mainRepo(c)!) ? <ChangesSection {...c} /> : null) },
-  { id: "work-items", title: "Work items", icon: Star, render: (c) => <WorkItemsSection {...c} /> },
   // Only for sessions in a worktree (a section returns null to be left out).
   { id: "worktree", title: "Worktree", icon: GitBranch, render: (c) => (mainRepo(c)?.worktreeOf ? <WorktreeSection {...c} /> : null) },
   { id: "session", title: "Session", icon: Bot, render: (c) => <SessionSection {...c} /> },
 ];
+
+/** Sections that are folded until you open them (rarely needed). */
+const STARTS_FOLDED = new Set(["session"]);
 
 /** Toggles for the panel (the session header's button) and its sections, stored on the hub. */
 export function useSessionPanel() {
@@ -42,8 +44,12 @@ export function useSessionPanel() {
   return {
     open: state.open,
     setOpen: (open: boolean) => save({ ...state, open }),
-    folded: (id: string) => state.collapsed.includes(id),
-    toggle: (id: string) => save({ ...state, collapsed: state.collapsed.includes(id) ? state.collapsed.filter((x) => x !== id) : [...state.collapsed, id] }),
+    // Sections in STARTS_FOLDED are folded until opened: the list holds "open:<id>" for them instead of "<id>".
+    folded: (id: string) => (STARTS_FOLDED.has(id) ? !state.collapsed.includes(`open:${id}`) : state.collapsed.includes(id)),
+    toggle: (id: string) => {
+      const key = STARTS_FOLDED.has(id) ? `open:${id}` : id;
+      save({ ...state, collapsed: state.collapsed.includes(key) ? state.collapsed.filter((x) => x !== key) : [...state.collapsed, key] });
+    },
   };
 }
 
@@ -113,29 +119,59 @@ function Row({ k, children }: { k: string; children: ReactNode }) {
   );
 }
 
-function ProjectSection({ session, snapshot }: Ctx) {
+/** A labelled part of a section (the Project section's "Work items"). */
+function Part({ title, icon: Icon, children }: { title: string; icon: LucideIcon; children: ReactNode }) {
+  return (
+    <div className="mt-1 flex flex-col gap-2 border-t border-line/60 pt-2.5">
+      <span className="inline-flex items-center gap-1.5 text-[11px] text-faint">
+        <Icon className="size-3" />
+        {title}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function ProjectSection(ctx: Ctx) {
+  return (
+    <>
+      <ProjectLines {...ctx} />
+      <MainLocationSection {...ctx} />
+      <Part title="Work items" icon={Star}>
+        <WorkItemsSection {...ctx} />
+      </Part>
+    </>
+  );
+}
+
+function ProjectLines({ session, snapshot }: Ctx) {
   const project = snapshot.projects.find((p) => p.id === session.projectId);
   if (!project) return <p className={label}>This session's project was removed.</p>;
   const trackers = snapshot.projectTrackers.filter((t) => t.projectId === project.id);
   const group = snapshot.projectGroups.find((g) => g.id === project.groupId);
+  const repo = snapshot.repos.find((r) => r.id === session.repoId);
   return (
     <>
       <Link to="/projects/$projectId" params={{ projectId: project.id }} className="inline-flex items-center gap-1.5 text-[13px] font-medium hover:underline">
         {project.name}
       </Link>
       {group && <Row k="Group">{group.name}</Row>}
-      {trackers.map((t) => (
-        <a key={t.id} href={t.url} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1.5 text-[12px] text-muted hover:text-fg">
-          <TrackerIcon kind={t.kind} />
-          <span className="truncate">{t.identifier}</span>
-          <ExternalLink className="size-3 shrink-0" />
-        </a>
+      {trackers.map((t, i) => (
+        <div key={t.id} className="flex min-w-0 items-center gap-1.5">
+          <a href={t.url} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1.5 text-[12px] text-muted hover:text-fg">
+            <TrackerIcon kind={t.kind} />
+            <span className="truncate">{t.identifier}</span>
+            <ExternalLink className="size-3 shrink-0" />
+          </a>
+          {/* The first tracker line also says what the session's checkout is (it replaces the location's name line). */}
+          {i === 0 && repo && isVersioned(repo) && <VcsLogo vcs={repo.kind} />}
+        </div>
       ))}
     </>
   );
 }
 
-function LocationLines({ loc, snapshot, actions }: { loc: SessionLocationView; snapshot: Snapshot; actions: boolean }) {
+function LocationLines({ loc, snapshot, actions, hideName = false }: { loc: SessionLocationView; snapshot: Snapshot; actions: boolean; hideName?: boolean }) {
   const status = snapshot.repoStatuses.find((s) => s.repoId === loc.repo.id);
   const hostState = snapshot.hostStates.find((h) => h.hostId === loc.repo.hostId);
   const sync = repoSync(status, hostState);
@@ -143,17 +179,22 @@ function LocationLines({ loc, snapshot, actions }: { loc: SessionLocationView; s
   const g = status?.vcs;
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
-        {loc.repo.kind === "folder" ? <Folder className="size-3.5 shrink-0 text-faint" /> : <FolderGit2 className="size-3.5 shrink-0 text-faint" />}
-        <span className="truncate">{loc.repo.name}</span>
-        <span className="text-[11px] font-normal text-faint">{loc.repo.kind === "folder" ? "folder" : "repository"}</span>
-      </div>
+      {!hideName && (
+        <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
+          {loc.repo.kind === "folder" ? <Folder className="size-3.5 shrink-0 text-faint" /> : <FolderGit2 className="size-3.5 shrink-0 text-faint" />}
+          <span className="truncate">{loc.repo.name}</span>
+          {isVersioned(loc.repo) ? <VcsLogo vcs={loc.repo.kind} /> : <span className="text-[11px] font-normal text-faint">folder</span>}
+        </div>
+      )}
       <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted">
         <HostIcon className="size-3.5 shrink-0 text-faint" />
         {hostLabel(loc.host)}
         {hostState && hostState.state !== "connected" && <span className="text-warn">({hostState.state})</span>}
       </div>
-      <div className="font-mono text-[11px] break-all text-faint">{loc.repo.path}</div>
+      <div className="flex min-w-0 items-start gap-1.5 text-faint">
+        <Folder className="mt-px size-3.5 shrink-0" />
+        <span className="min-w-0 font-mono text-[11px] break-all">{loc.repo.path}</span>
+      </div>
       {isVersioned(loc.repo) && (
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <SyncDot state={sync.state} detail={sync.detail} />
@@ -168,17 +209,18 @@ function LocationLines({ loc, snapshot, actions }: { loc: SessionLocationView; s
   );
 }
 
-function MainLocationSection({ snapshot, locations }: Ctx) {
+function MainLocationSection({ session, snapshot, locations }: Ctx) {
   const main = locations.find((l) => l.main);
   if (!main) return <p className={label}>This session's location was removed.</p>;
-  return <LocationLines loc={main} snapshot={snapshot} actions />;
+  // With a tracker, its line (with the version-control logo) names the repository already.
+  const hasTracker = snapshot.projectTrackers.some((t) => t.projectId === session.projectId);
+  return <LocationLines loc={main} snapshot={snapshot} actions hideName={hasTracker && isVersioned(main.repo)} />;
 }
 
 function OtherLocationsSection({ snapshot, locations, onEditLocations }: Ctx) {
   const others = locations.filter((l) => !l.main);
   return (
     <>
-      {others.length === 0 && <p className={label}>Only its main location.</p>}
       {others.map((l) => (
         <div key={l.repo.id} className="flex flex-col gap-0.5 rounded-md border border-line p-2">
           <LocationLines loc={l} snapshot={snapshot} actions={false} />
@@ -264,7 +306,7 @@ function WorkItemsSection({ session, snapshot }: Ctx) {
   const [associating, setAssociating] = useState(false);
   return (
     <>
-      {links.length === 0 ? <p className={label}>Not associated with a work item.</p> : <LinkChips links={links} snapshot={snapshot} show="items" />}
+      {links.length > 0 && <LinkChips links={links} snapshot={snapshot} show="items" />}
       {links.length > 0 && <SessionLogLine sessionId={session.id} />}
       <button type="button" onClick={() => setAssociating(true)} className="inline-flex items-center gap-1 self-start text-[12px] text-accent hover:underline">
         <Link2 className="size-3" /> Associate…

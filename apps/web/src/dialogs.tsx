@@ -1,4 +1,4 @@
-import type { Host, TrackerAccount, TrackerSource } from "@projai/contracts";
+import type { Host, Repo, TrackerAccount, TrackerSource } from "@projai/contracts";
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { FolderPicker } from "./FolderPicker.tsx";
@@ -79,11 +79,14 @@ export function AddRepoDialog({
   open,
   onOpenChange,
   kind = "instance",
+  onAdded,
 }: {
   projectId: string;
   open: boolean;
   onOpenChange: (o: boolean) => void;
   kind?: "instance" | "folder";
+  /** Called with the new location (e.g. to tick it in a session's Locations dialog). */
+  onAdded?: (repo: Repo) => void;
 }) {
   const folder = kind === "folder";
   const hosts = useHub((s) => s.snapshot?.hosts ?? NO_HOSTS);
@@ -111,7 +114,8 @@ export function AddRepoDialog({
       submitLabel={folder ? "Add folder" : "Add instance"}
       onSubmit={async () => {
         if (!path) throw new Error(folder ? "Open the folder to add first." : "Select a checkout first (the green folders).");
-        await call("repos.add", { projectId, hostId, path, name: name || null, kind });
+        const repo = await call("repos.add", { projectId, hostId, path, name: name || null, kind });
+        onAdded?.(repo);
       }}
     >
       <Field label="Computer" hint={hosts.length < 2 ? "Add other computers under Computers in the sidebar." : undefined}>

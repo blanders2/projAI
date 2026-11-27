@@ -1,13 +1,13 @@
 import { activeMention, IMAGE_TYPES, mentionText, reduceTranscript, type Attachment } from "@projai/contracts";
-import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowUp, CircleCheck, ImageIcon, Pin, ListPlus, Loader2, PanelRightClose, PanelRightOpen, Paperclip, Send, Square, Trash2, X } from "lucide-react";
+import { useParams } from "@tanstack/react-router";
+import { ArrowUp, CircleCheck, ImageIcon, Pin, ListPlus, Loader2, PanelRightClose, PanelRightOpen, Paperclip, Send, Square, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { attachmentUrl, call, useHub, useTranscript } from "../hub.ts";
 import { clearSessionNotifications } from "../notifications.ts";
 import { AgentWorkbench } from "../plugins.tsx";
 import { LocationsDialog, useSessionLocations, type SessionLocationView } from "./locations.tsx";
 import { DetailsPanel, useSessionPanel } from "./DetailsPanel.tsx";
-import { attempt, Button, cx, IconButton, MenuButton, toast } from "../ui.tsx";
+import { attempt, cx, IconButton, MenuButton, toast } from "../ui.tsx";
 import { create } from "zustand";
 import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
 import type { QueuedMessage, Session, SessionControls, SessionUsage } from "@projai/contracts";
@@ -28,7 +28,6 @@ export function SessionView() {
   const { sessionId } = useParams({ from: "/sessions/$sessionId" });
   const snapshot = useHub((s) => s.snapshot);
   const events = useTranscript(sessionId);
-  const navigate = useNavigate();
   const session = snapshot?.sessions.find((s) => s.id === sessionId);
   const repo = snapshot?.repos.find((r) => r.id === session?.repoId) ?? null;
   const project = snapshot?.projects.find((p) => p.id === session?.projectId) ?? null;
@@ -66,8 +65,6 @@ export function SessionView() {
     useDraftImages.setState((d) => ({ ...d, [sessionId]: attachments }));
   };
 
-  const live = session.status === "running" || session.status === "awaiting-approval";
-  const stoppable = live || session.status === "idle";
 
   return (
     <div className="flex h-full flex-col">
@@ -95,22 +92,6 @@ export function SessionView() {
           )}
         </span>
         <SessionMenu session={session} className="ml-auto" />
-        {stoppable && (
-          <Button variant="ghost" title="End the agent process (the transcript is kept)" onClick={() => void attempt(() => call("sessions.stop", { sessionId }))}>
-            End
-          </Button>
-        )}
-        <Button
-          variant="ghost"
-          title="Delete this session and its transcript"
-          onClick={async () => {
-            if (!confirm(`Delete "${session.title}" and its transcript?`)) return;
-            const ok = await attempt(() => call("sessions.remove", { sessionId }));
-            if (ok) await navigate({ to: "/projects/$projectId", params: { projectId: session.projectId } });
-          }}
-        >
-          <Trash2 className="size-3.5" />
-        </Button>
         {/* The Details panel, on the right: a column on wide screens (remembered on the hub), a drawer on phones. */}
         <IconButton
           label={panel.open ? "Hide details" : "Show details"}
@@ -162,6 +143,7 @@ export function SessionView() {
             usage={session.usage}
             queue={session.queue}
             queuePaused={session.queuePaused}
+            suggestion={snapshot?.settings.promptSuggestions ? session.suggestion : null}
             isClaude={session.agent === "claude"}
             localCommands={session.agent === "claude" ? [{ name: "rewind", description: "Go back to an earlier message (conversation and/or code)" }] : []}
             onLocalCommand={(name) => {
@@ -222,6 +204,7 @@ function Composer({
   usage,
   queue,
   queuePaused,
+  suggestion,
   isClaude,
 }: {
   sessionId: string;
@@ -240,6 +223,8 @@ function Composer({
   usage: SessionUsage | null;
   queue: QueuedMessage[];
   queuePaused: boolean;
+  /** The agent's guess at your next message: shown greyed out in the empty box; Tab (or the chip) takes it. */
+  suggestion: string | null;
   isClaude: boolean;
 }) {
   // The draft lives in a small store so "rewind" can put the rewound message back here for editing.
@@ -372,8 +357,21 @@ function Composer({
   const active = suggestions.length ? Math.min(highlight, suggestions.length - 1) : 0;
   const exactCommand = !mention && commands.some((c) => text === `/${c.name}`);
 
-  const placeholder =
-    status === "stopped"
+  // Offered only in an empty box while the agent waits for you, like Claude Code's terminal.
+  const offered = suggestion && !text && !images.length && !working && !blocked ? suggestion : null;
+  const takeSuggestion = () => {
+    if (!offered) return;
+    setText(offered);
+    setCursor(offered.length);
+    requestAnimationFrame(() => {
+      box.current?.focus();
+      box.current?.setSelectionRange(offered.length, offered.length);
+    });
+  };
+
+  const placeholder = offered
+    ? offered
+    : status === "stopped"
       ? canResume
         ? `Send a message to resume ${agent}`
         : "This session has ended and cannot be resumed"
@@ -506,6 +504,12 @@ function Composer({
                   if (next) void setMode(sessionId, next);
                   return;
                 }
+                // Tab or → takes the suggested message (to edit or send), like Claude Code.
+                if (offered && (e.key === "Tab" || e.key === "ArrowRight") && !e.shiftKey) {
+                  e.preventDefault();
+                  takeSuggestion();
+                  return;
+                }
                 if (suggestions.length > 0) {
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                     e.preventDefault();
@@ -530,6 +534,17 @@ function Composer({
               }}
               className="max-h-60 min-h-[28px] flex-1 resize-none bg-transparent px-1.5 py-1 text-[13px] leading-relaxed text-fg outline-none placeholder:text-faint"
             />
+            {offered && (
+              <button
+                type="button"
+                title="Use the suggested message (Tab)"
+                onMouseDown={(e) => e.preventDefault()} // keep the cursor in the message box
+                onClick={takeSuggestion}
+                className="mb-1 shrink-0 rounded border border-line px-1.5 text-[10.5px] text-faint hover:border-faint hover:text-muted"
+              >
+                Tab
+              </button>
+            )}
             {working && (
               <button
                 type="button"

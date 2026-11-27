@@ -270,6 +270,11 @@ export const Session = z.object({
   queue: z.array(QueuedMessage),
   /** The queue stopped auto-sending (after you stopped a turn or it failed); send or clear it yourself. */
   queuePaused: z.boolean(),
+  /**
+   * The agent's guess at your next message (Claude's prompt suggestions), offered in the message box after a turn;
+   * cleared when you send. Null when there is none, or suggestions are off (`HubSettings.promptSuggestions`).
+   */
+  suggestion: z.string().nullable(),
   /** You named it: automatic titles (first message, the agent's suggestion) no longer replace it. */
   renamed: z.boolean(),
   /** Pinned to the top of its project's session list; pinned sessions keep the order they were pinned in. */
@@ -397,6 +402,10 @@ export const HubSettings = z.object({
   logs: z.object({ maxMB: z.number().int().min(1).max(100_000), keepDays: z.number().int().min(0).max(36_500) }),
   /** Your diff tool on the computer running projAI, with {left} {right} {leftLabel} {rightLabel}; null: the first found. */
   diffTool: z.array(z.string().min(1)).min(1).nullable(),
+  /** The terminal "Open in shell" uses on the computer running projAI, with {cwd} {title} {command}; null: the first found. */
+  terminal: z.array(z.string().min(1)).min(1).nullable(),
+  /** Claude suggests your next message after each turn (greyed out in the message box; Tab takes it). */
+  promptSuggestions: z.boolean(),
   /** The session window's Details panel (left): shown or not on wide screens, and which sections are folded up. */
   sessionPanel: z.object({ open: z.boolean(), collapsed: z.array(z.string()) }),
   /** The sidebar's sections ("sessions": active sessions of every project, "projects") that are folded up. */
@@ -424,8 +433,25 @@ export const DEFAULT_SETTINGS: HubSettings = {
   sessionPanel: { open: true, collapsed: [] },
   sidebar: { collapsed: [] },
   diffTool: null,
+  terminal: null,
+  promptSuggestions: true,
   notify: { approvals: true, turnEnd: false, failures: true },
 };
+
+/** Settings from storage or from a hub of another version: each missing or invalid field (and each missing
+ * notification switch) falls back to its default, so one new or changed field never discards the rest. */
+export function settingsWithDefaults(raw: unknown): HubSettings {
+  const saved = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const out: Record<string, unknown> = {};
+  for (const [key, schema] of Object.entries(HubSettings.shape)) {
+    const fallback = DEFAULT_SETTINGS[key as keyof HubSettings];
+    let value = saved[key];
+    if (key === "notify" && value !== null && typeof value === "object") value = { ...DEFAULT_SETTINGS.notify, ...value };
+    const parsed = (schema as z.ZodType).safeParse(value);
+    out[key] = parsed.success ? parsed.data : fallback;
+  }
+  return out as HubSettings;
+}
 
 export const Snapshot = z.object({
   hosts: z.array(Host),

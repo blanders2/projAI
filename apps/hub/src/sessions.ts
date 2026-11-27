@@ -346,7 +346,7 @@ export class SessionManager {
     this.record(sessionId, { kind: "user", text, messageId, ...(attachments.length ? { attachments } : {}) });
     // @-mentioned files are read where they are when the message goes out (other locations included).
     const { files, read } = await this.splitMentions(session, parseMentions(text));
-    this.update(sessionId, { status: "running", error: null });
+    this.update(sessionId, { status: "running", error: null, suggestion: null });
 
     const hostId = this.live.get(sessionId)!;
     void this.hosts
@@ -593,6 +593,15 @@ export class SessionManager {
         if (c.success) this.update(key, { controls: c.data });
         return;
       }
+      // Claude's guess at your next message: offered in the message box, not part of the conversation.
+      if (update.sessionUpdate === "prompt_suggestion") {
+        const text = typeof update.suggestion === "string" ? update.suggestion.trim() : "";
+        // Only while waiting for you: a suggestion arriving after you already sent something is stale.
+        if (text && this.store.getHubSettings().promptSuggestions && this.store.getSession(key)?.status === "idle") {
+          this.update(key, { suggestion: text });
+        }
+        return;
+      }
       this.record(key, { kind: "update", update });
     } else if (method === "agent.permissionRequest") {
       const p = HostdNotifications["agent.permissionRequest"].safeParse(params);
@@ -664,6 +673,7 @@ export class SessionManager {
           workItemTools: this.hasWorkItems(session.id),
           locations: this.agentLocations(session),
           skills: skills.bundle,
+          promptSuggestions: this.store.getHubSettings().promptSuggestions,
         },
         { timeoutMs: START_TIMEOUT_MS },
       );

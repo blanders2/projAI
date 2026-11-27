@@ -1,5 +1,8 @@
 import { spawn } from "node:child_process";
-import { remoteShellCommand, vscodeArgs, type Host, type Repo } from "@projai/contracts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { remoteShellCommand, terminalArgv, terminalsFor, vscodeArgs, type Host, type Repo } from "@projai/contracts";
 
 /**
  * "Open in VS Code" and "Open in shell" run on the machine the hub runs on
@@ -35,36 +38,53 @@ export function openInEditor(repo: Repo, host: Host): Promise<string> {
   return launch(editor, vscodeArgs(repo, host));
 }
 
-/** Picks a terminal emulator for the hub's own OS. Override with PROJAI_TERMINAL ("kitty -e", "wezterm start --"). */
-function terminalCommand(inner: string[] | null, cwd: string | null): { cmd: string; args: string[]; cwd?: string } {
+/** Is `cmd` an executable on this computer's PATH (Windows: with its extensions)? */
+export function onPath(cmd: string): boolean {
+  if (path.isAbsolute(cmd)) return fs.existsSync(cmd);
+  const exts = process.platform === "win32" ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
+  return (process.env.PATH ?? "").split(path.delimiter).some((d) => d && exts.some((e) => fs.existsSync(path.join(d, cmd + e))));
+}
+
+/** Terminal presets found on this computer. */
+export function installedTerminals(): string[] {
+  return terminalsFor(process.platform)
+    .filter((t) => onPath(t.command[0]!))
+    .map((t) => t.id);
+}
+
+/**
+ * The terminal to open: PROJAI_TERMINAL ("kitty -e", for tests), your choice in Settings (`saved`), else the first
+ * preset found for this OS. macOS without one of those uses Terminal.app through osascript.
+ */
+function terminalCommand(saved: string[] | null, run: string[] | null, cwd: string, title: string): { cmd: string; args: string[]; cwd?: string } {
   const override = process.env.PROJAI_TERMINAL?.trim();
   if (override) {
     const [cmd, ...pre] = override.split(/\s+/);
-    return { cmd: cmd!, args: [...pre, ...(inner ?? [])], cwd: cwd ?? undefined };
+    return { cmd: cmd!, args: [...pre, ...(run ?? [])], cwd };
   }
-  switch (process.platform) {
-    case "darwin":
-      if (!inner) return { cmd: "open", args: ["-a", "Terminal", cwd ?? "."] };
-      return {
-        cmd: "osascript",
-        args: ["-e", `tell application "Terminal" to do script ${JSON.stringify(inner.map(quoteForDisplay).join(" "))}`, "-e", 'tell application "Terminal" to activate'],
-      };
-    case "win32":
-      // Windows Terminal; `start` keeps a console window open if wt is missing.
-      if (!inner) return { cmd: "wt", args: ["-d", cwd ?? "."] };
-      return { cmd: "wt", args: inner };
-    default:
-      return { cmd: "x-terminal-emulator", args: inner ? ["-e", ...inner] : [], cwd: cwd ?? undefined };
+  const template = saved ?? terminalsFor(process.platform).find((t) => onPath(t.command[0]!))?.command ?? null;
+  if (template) {
+    const [cmd, ...args] = terminalArgv(template, { cwd, title, run });
+    return { cmd: cmd!, args, cwd };
   }
+  if (process.platform === "darwin") {
+    if (!run) return { cmd: "open", args: ["-a", "Terminal", cwd] };
+    return {
+      cmd: "osascript",
+      args: ["-e", `tell application "Terminal" to do script ${JSON.stringify(run.map(quoteForDisplay).join(" "))}`, "-e", 'tell application "Terminal" to activate'],
+    };
+  }
+  throw new Error("No terminal found on this computer. Choose one in Settings → General.");
 }
 
-export function openInShell(repo: Repo, host: Host): Promise<string> {
+export function openInShell(repo: Repo, host: Host, terminal: string[] | null): Promise<string> {
+  const title = host.kind === "local" ? repo.name : `${repo.name} on ${host.name}`;
   if (host.kind === "local") {
-    const t = terminalCommand(null, repo.path);
+    const t = terminalCommand(terminal, null, repo.path, title);
     return launch(t.cmd, t.args, { cwd: t.cwd });
   }
   const remote = remoteShellCommand(repo.path, host.platform);
-  const t = terminalCommand(["ssh", "-t", host.sshTarget ?? "", remote], null);
+  const t = terminalCommand(terminal, ["ssh", "-t", host.sshTarget ?? "", remote], os.homedir(), title);
   return launch(t.cmd, t.args, { cwd: t.cwd });
 }
 
