@@ -98,10 +98,17 @@ export class SessionManager {
     return this.store.getSession(session.id)!;
   }
 
-  /** Sends now, or queues the message while the agent is busy (it goes out when the current turn ends). */
-  async prompt(sessionId: string, text: string, attachments: Attachment[] = []): Promise<{ queued: boolean }> {
+  /**
+   * Sends now. While the agent is busy, a Claude session takes the message into the running turn (steering); other
+   * agents, or `queue`, keep it in the queue until the current turn ends.
+   */
+  async prompt(sessionId: string, text: string, attachments: Attachment[] = [], queue = false): Promise<{ queued: boolean; steered?: boolean }> {
     const session = this.require(sessionId);
     if (attachments.length && !session.acceptsImages) throw new Error(`${AGENTS[session.agent].label} doesn't accept images`);
+    if (!queue && this.canSteer(session)) {
+      await this.steer(sessionId, text, attachments);
+      return { queued: false, steered: true };
+    }
     if (session.status === "running" || session.status === "awaiting-approval" || session.status === "starting") {
       const item = { id: randomUUID(), text, ...(attachments.length ? { attachments } : {}) };
       this.update(sessionId, { queue: [...session.queue, item] });
@@ -296,10 +303,17 @@ export class SessionManager {
     const session = this.require(sessionId);
     const item = session.queue.find((q) => q.id === id);
     if (!item) throw new Error("That message is no longer queued");
-    if (send && (session.status === "running" || session.status === "awaiting-approval" || session.status === "starting")) {
+    const steer = send && this.canSteer(session);
+    if (send && !steer && (session.status === "running" || session.status === "awaiting-approval" || session.status === "starting")) {
       throw new Error("The agent is still working; this message will go out when it finishes");
     }
     const rest = session.queue.filter((q) => q.id !== id);
+    if (steer) {
+      // Into the running turn; the rest of the queue keeps waiting for it to end.
+      this.update(sessionId, { queue: rest });
+      await this.steer(sessionId, item.text, item.attachments ?? []);
+      return;
+    }
     // Sending one by hand resumes the queue: the rest follow after this turn.
     this.update(sessionId, { queue: rest, queuePaused: send ? false : rest.length > 0 && session.queuePaused });
     if (send) await this.sendNow(sessionId, item.text, item.attachments ?? []);
@@ -320,6 +334,34 @@ export class SessionManager {
       this.record(sessionId, { kind: "error", message: errorText(err) });
       this.update(sessionId, { queuePaused: true });
     });
+  }
+
+  /** Claude sessions take messages while they work (a turn of yours or of their own); ACP agents can't. */
+  private canSteer(session: Session) {
+    return session.agent === "claude" && this.live.has(session.id) && (session.status === "running" || session.status === "awaiting-approval");
+  }
+
+  /**
+   * Steering: the message goes to Claude now and joins the running turn at its next step. The turn's own end (or,
+   * if it ended before Claude read the message, the turn Claude then starts for it) settles the session's status.
+   */
+  private async steer(sessionId: string, text: string, attachments: Attachment[]) {
+    const session = this.require(sessionId);
+    const images = attachments.length ? (this.attachments?.read(attachments) ?? []) : [];
+    const hostId = this.live.get(sessionId);
+    if (!hostId) throw new Error("The agent for this session is no longer running");
+    const messageId = randomUUID();
+    const { files, read } = await this.splitMentions(session, parseMentions(text));
+    await (await this.hosts.peer(hostId)).call("agent.steer", {
+      key: sessionId,
+      text,
+      messageId,
+      ...(images.length ? { images } : {}),
+      ...(files.length ? { files, exports: this.mentionExports() } : {}),
+      ...(read.length ? { mentions: read } : {}),
+    });
+    this.record(sessionId, { kind: "user", text, messageId, ...(attachments.length ? { attachments } : {}), steered: true });
+    this.update(sessionId, { suggestion: null });
   }
 
   private async sendNow(sessionId: string, text: string, attachments: Attachment[] = []): Promise<void> {

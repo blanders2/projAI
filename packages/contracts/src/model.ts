@@ -313,7 +313,14 @@ export type QuestionAnswers = z.infer<typeof QuestionAnswers>;
 
 export const SessionEvent = z.discriminatedUnion("kind", [
   /** `messageId` identifies the prompt to the agent (Claude: the user message UUID, used for rewinding). */
-  z.object({ kind: z.literal("user"), text: z.string(), messageId: z.string().optional(), attachments: z.array(Attachment).optional() }),
+  z.object({
+    kind: z.literal("user"),
+    text: z.string(),
+    messageId: z.string().optional(),
+    attachments: z.array(Attachment).optional(),
+    /** Sent while the agent was working (Claude): it joins the running turn instead of waiting for it to end. */
+    steered: z.boolean().optional(),
+  }),
   z.object({ kind: z.literal("update"), update: z.record(z.string(), z.unknown()) }),
   z.object({
     kind: z.literal("permission"),

@@ -240,6 +240,8 @@ function Composer({
   const box = useRef<HTMLTextAreaElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
   const working = status === "running" || status === "awaiting-approval";
+  // Claude takes messages while it works (steering), like typing into the terminal; other agents queue them.
+  const steers = working && isClaude;
   const blocked = status === "starting" || status === "error" || (status === "stopped" && !canResume);
 
   // Grow with content up to a limit.
@@ -270,14 +272,16 @@ function Composer({
     onLocalCommand(name);
   };
 
-  const send = async () => {
+  /** While the agent works: Claude gets the message now (steering) unless `queue`; other agents always queue it. */
+  const send = async (queue = false) => {
     const t = text.trim();
     const local = localCommands.find((c) => t === `/${c.name}`);
     if (local) return runLocal(local.name);
-    // While the agent works, sending queues the message (it goes out when the turn ends).
     if (!t || blocked || sending || uploading) return;
     setSending(true);
-    const ok = await attempt(() => call("sessions.prompt", { sessionId, text: t, ...(images.length ? { attachments: images } : {}) }));
+    const ok = await attempt(() =>
+      call("sessions.prompt", { sessionId, text: t, ...(images.length ? { attachments: images } : {}), ...(queue ? { queue: true } : {}) }),
+    );
     if (ok) {
       setText("");
       setImages(() => []);
@@ -377,7 +381,9 @@ function Composer({
         : "This session has ended and cannot be resumed"
       : status === "error"
         ? "The agent could not start"
-        : working
+        : steers
+          ? `Steer ${agent}: it reads this at its next step (Alt+Enter queues it for after this turn)`
+          : working
           ? `Queue a message; it goes to ${agent} when this turn ends`
           : `Message ${agent} — @ for files${commands.length ? ", / for commands" : ""}`;
 
@@ -402,7 +408,9 @@ function Composer({
             ))}
           </div>
         )}
-        {queue.length > 0 && <QueueList sessionId={sessionId} queue={queue} paused={queuePaused} busy={working || status === "starting"} agent={agent} />}
+        {queue.length > 0 && (
+          <QueueList sessionId={sessionId} queue={queue} paused={queuePaused} busy={(working && !steers) || status === "starting"} steers={steers} agent={agent} />
+        )}
         <ControlsBar
           sessionId={sessionId}
           controls={controls}
@@ -529,7 +537,8 @@ function Composer({
                 }
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
-                  void send();
+                  // Alt+Enter queues instead of steering (until this turn ends).
+                  void send(e.altKey && steers);
                 }
               }}
               className="max-h-60 min-h-[28px] flex-1 resize-none bg-transparent px-1.5 py-1 text-[13px] leading-relaxed text-fg outline-none placeholder:text-faint"
@@ -555,15 +564,26 @@ function Composer({
                 <Square className="size-3 fill-current" />
               </button>
             )}
+            {steers && text.trim() && (
+              <button
+                type="button"
+                title="Queue (Alt+Enter): sends when this turn ends"
+                disabled={blocked || sending || uploading > 0}
+                onClick={() => void send(true)}
+                className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-line text-muted hover:bg-raised hover:text-fg disabled:opacity-30"
+              >
+                <ListPlus className="size-4" />
+              </button>
+            )}
             {(!working || text.trim()) && (
               <button
                 type="button"
-                title={working ? "Queue (Enter): sends when this turn ends" : "Send (Enter)"}
+                title={steers ? `Send now (Enter): ${agent} reads it at its next step` : working ? "Queue (Enter): sends when this turn ends" : "Send (Enter)"}
                 disabled={!text.trim() || blocked || sending || uploading > 0}
                 onClick={() => void send()}
                 className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-fg text-bg hover:bg-fg/85 disabled:opacity-30"
               >
-                {working ? <ListPlus className="size-4" /> : <ArrowUp className="size-4" />}
+                {working && !steers ? <ListPlus className="size-4" /> : <ArrowUp className="size-4" />}
               </button>
             )}
           </div>
@@ -574,7 +594,23 @@ function Composer({
 }
 
 /** Messages typed while the agent worked: they go out one by one as turns end. */
-function QueueList({ sessionId, queue, paused, busy, agent }: { sessionId: string; queue: QueuedMessage[]; paused: boolean; busy: boolean; agent: string }) {
+function QueueList({
+  sessionId,
+  queue,
+  paused,
+  busy,
+  steers,
+  agent,
+}: {
+  sessionId: string;
+  queue: QueuedMessage[];
+  paused: boolean;
+  /** Sending one now isn't possible (the agent is working and can't take messages mid-turn). */
+  busy: boolean;
+  /** "Send now" steers it into the running turn. */
+  steers: boolean;
+  agent: string;
+}) {
   return (
     <div className="mb-1.5 overflow-hidden rounded-lg border border-line bg-panel">
       <div className={cx("px-3 py-1 text-[11px]", paused ? "text-warn" : "text-faint")}>
@@ -594,7 +630,7 @@ function QueueList({ sessionId, queue, paused, busy, agent }: { sessionId: strin
           {!busy && (
             <button
               type="button"
-              title="Send now"
+              title={steers ? `Send now: ${agent} reads it at its next step` : "Send now"}
               onClick={() => void attempt(() => call("sessions.dequeue", { sessionId, id: q.id, send: true }))}
               className="inline-flex size-6 items-center justify-center rounded text-faint hover:bg-raised hover:text-fg"
             >

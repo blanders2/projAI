@@ -120,6 +120,11 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
 - **Usage and the queue live on the session, not the transcript** (`usage`, `queue`, `queuePaused`). Agents report
   context/cost as `usage_update` and limits as `rate_limit_update`; the hub stores them and doesn't record them.
   The queue only auto-sends after a normal turn end; never auto-send after a stop, failure or exit.
+- **Steering (Claude only):** a message sent while a Claude session works goes straight in (`agent.steer`; Claude
+  Code folds it into the running turn) and is recorded with `steered: true`; Alt+Enter or `queue: true` queues it
+  instead. Stop interrupts with `cancelQueued` so unread steered messages die with the turn. Turns nobody prompted
+  (Monitor events, background tasks, a steer that missed its turn) are reported as `agent.selfTurn`; the hub sets
+  the session running/idle from them unless one of your prompts is in flight (`prompting`).
 - **Real Claude calls cost the user's plan quota** (the container's account was at 92% of its 5-hour limit when
   usage display was built). Prefer the scripted `query` tests; ask before any real-Claude verification.
 - **Claude-only features live in the Claude driver** (questions via `canUseTool("AskUserQuestion")`, info command

@@ -110,6 +110,12 @@ const scripts: Record<string, (c: Ctx) => Promise<void>> = {
     background = emit;
     emit({ type: "result", subtype: "success", is_error: false });
   },
+  // A long turn, still running while you steer.
+  slow: async ({ emit }) => {
+    emit({ type: "assistant", uuid: "entry-slow", parent_tool_use_id: null, message: { id: "msl", content: [{ type: "text", text: "Working" }] } });
+    await new Promise<void>((r) => (releaseSlow = r));
+    emit({ type: "result", subtype: "success", is_error: false });
+  },
 };
 /** Sends messages as "Claude" outside any prompt (set by the `watch` script). */
 let background: ((m: Obj) => void) | null = null;
@@ -117,7 +123,17 @@ let background: ((m: Obj) => void) | null = null;
 /** Minimal stand-in for the SDK Query object. */
 let lastContent: unknown = null;
 let mcpEnabled = true;
-const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content: string | Obj[] } }>; options: Obj }) => {
+type Msg = { message: { content: string | Obj[] }; uuid?: string };
+const textOf = (msg: Msg) => {
+  const c = msg.message.content;
+  return typeof c === "string" ? c : String(c.find((b) => b.type === "text")?.text ?? "");
+};
+/** Every message Claude Code was handed, when it was handed it (before its turn runs). */
+const arrivals: { text: string; uuid?: string }[] = [];
+const interruptOptions: unknown[] = [];
+/** Lets the `slow` script finish its turn. */
+let releaseSlow: (() => void) | null = null;
+const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<Msg>; options: Obj }) => {
   lastOptions = args.options;
   const queue: Obj[] = [];
   let wake: (() => void) | null = null;
@@ -128,12 +144,35 @@ const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content:
     queue.push(m);
     wake?.();
   };
+  // Like Claude Code: messages are taken in as they arrive (steering sends them mid-turn), and run one by one.
+  const pending: Msg[] = [];
+  let more: (() => void) | null = null;
+  let inputEnded = false;
+  void (async () => {
+    for await (const msg of args.prompt) {
+      arrivals.push({ text: textOf(msg), uuid: msg.uuid });
+      pending.push(msg);
+      more?.();
+    }
+    inputEnded = true;
+    more?.();
+  })();
+  async function* taken() {
+    for (;;) {
+      if (pending.length) {
+        yield pending.shift()!;
+        continue;
+      }
+      if (inputEnded) return;
+      await new Promise<void>((r) => (more = r));
+      more = null;
+    }
+  }
   void (async () => {
     try {
-      for await (const msg of args.prompt) {
+      for await (const msg of taken()) {
         lastContent = msg.message.content;
-        const c = msg.message.content;
-        const key = typeof c === "string" ? c : String(c.find((b) => b.type === "text")?.text ?? "");
+        const key = textOf(msg);
         const script = scripts[key];
         if (!script) throw new Error(`no script for ${key}`);
         await script({
@@ -174,8 +213,9 @@ const fakeQuery: QueryFn = ((args: { prompt: AsyncIterable<{ message: { content:
       // Like the real CLI: a real rewind may not list the files.
       return id === "no-backup" ? { canRewind: false, error: "No file checkpoint for that message" } : { canRewind: true };
     },
-    interrupt: async () => {
+    interrupt: async (o?: unknown) => {
       interrupted++;
+      interruptOptions.push(o);
       onInterrupt?.();
     },
     async *[Symbol.asyncIterator]() {
@@ -334,6 +374,26 @@ describe("Claude driver (Agent SDK)", () => {
     expect(selfTurns).toEqual([{ state: "started" }, expect.objectContaining({ state: "ended", checkpoint: "entry-self2" })]);
   });
 
+  it("steers a message into the running turn at once", async () => {
+    selfTurns.length = 0;
+    arrivals.length = 0;
+    const turn = driver.prompt("k1", "slow", "33333333-3333-4333-8333-333333333333");
+    await new Promise((r) => setTimeout(r, 10));
+    driver.steer("k1", "hi", "44444444-4444-4444-8444-444444444444");
+    await new Promise((r) => setTimeout(r, 10));
+    // Claude Code has it while the turn still runs, with its id (for linking replies to it).
+    expect(arrivals).toEqual([
+      { text: "slow", uuid: "33333333-3333-4333-8333-333333333333" },
+      { text: "hi", uuid: "44444444-4444-4444-8444-444444444444" },
+    ]);
+    releaseSlow!();
+    expect(await turn).toMatchObject({ stopReason: "end_turn", checkpoint: "entry-slow" });
+    // This stand-in answers it in a turn of its own (real Claude folds it into the running one, when it can):
+    // nothing waits on that turn, so it is reported like one Claude started itself.
+    await new Promise((r) => setTimeout(r, 10));
+    expect(selfTurns).toEqual([{ state: "started" }, expect.objectContaining({ state: "ended", checkpoint: "entry-hi" })]);
+  });
+
   it("shows TodoWrite as the plan, edits as diffs, and asks permission with the tool's title", async () => {
     updates.length = 0;
     const turn = driver.prompt("k1", "edit");
@@ -420,6 +480,8 @@ describe("Claude driver (Agent SDK)", () => {
     await driver.cancel("k1");
     expect(await turn).toMatchObject({ stopReason: "cancelled" });
     expect(interrupted).toBe(1);
+    // Stop also drops messages steered in that Claude hasn't read yet.
+    expect(interruptOptions.at(-1)).toEqual({ cancelQueued: true });
   });
 
   it("asks your questions as questions, and returns the answers to Claude", async () => {

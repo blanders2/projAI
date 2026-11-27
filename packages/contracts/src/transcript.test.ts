@@ -9,6 +9,21 @@ const upd = (update: Record<string, unknown>) => ev({ kind: "update", update });
 const text = (t: string) => ({ type: "text", text: t });
 
 describe("reduceTranscript", () => {
+  it("stops a tool's spinner when its turn ends without a result for it (stopped, failed, cut off by a restart)", () => {
+    const { items } = reduceTranscript([
+      ev({ kind: "user", text: "take a screenshot" }),
+      upd({ sessionUpdate: "tool_call", toolCallId: "done", title: "Build", kind: "execute", status: "pending" }),
+      upd({ sessionUpdate: "tool_call_update", toolCallId: "done", status: "completed" }),
+      upd({ sessionUpdate: "tool_call", toolCallId: "cut", title: "Screenshot", kind: "execute", status: "pending" }),
+      upd({ sessionUpdate: "tool_call_update", toolCallId: "cut", status: "in_progress" }),
+      ev({ kind: "error", message: "projAI restarted while the agent was working" }),
+    ]);
+    expect(items.filter((i) => i.type === "tool").map((i) => [i.title, i.status])).toEqual([
+      ["Build", "completed"],
+      ["Screenshot", "failed"],
+    ]);
+  });
+
   it("merges streamed chunks and keeps message order", () => {
     const { items } = reduceTranscript([
       ev({ kind: "user", text: "hi" }),

@@ -128,6 +128,12 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
       const mentions = [...(files?.length ? await readMentions(cwdOf.get(key) ?? process.cwd(), files, exports ?? []) : []), ...(fromElsewhere ?? [])];
       return claude.owns(key) ? claude.prompt(key, text, messageId, images, mentions) : agents.prompt(key, text, images, mentions);
     },
+    "agent.steer": async ({ key, text, messageId, images, files, exports, mentions: fromElsewhere }) => {
+      if (!claude.owns(key)) throw new Error("Only Claude sessions take messages while they work");
+      const mentions = [...(files?.length ? await readMentions(cwdOf.get(key) ?? process.cwd(), files, exports ?? []) : []), ...(fromElsewhere ?? [])];
+      claude.steer(key, text, messageId, images, mentions);
+      return ok;
+    },
     "agent.answer": ({ key, requestId, answers }) => {
       if (!claude.owns(key)) throw new Error("Only Claude sessions ask questions this way");
       claude.answerQuestion(key, requestId, answers);

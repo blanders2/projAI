@@ -379,11 +379,13 @@ export const HubMethods = {
   "sessions.setLocations": { params: z.object({ sessionId: z.string(), repoIds: z.array(z.string()) }), result: Session },
   /**
    * Sends a message. Returns once accepted; the turn streams in via `sessionEvents`. Resumes a stopped session
-   * first. While the agent is busy the message is queued instead (`queued: true`) and sent when the turn ends.
+   * first. While the agent is working, a Claude session takes it at once ("steering": Claude reads it at
+   * its next step, like typing into the terminal while it works); other agents, or `queue: true`, put it in the
+   * queue to go out when the turn ends.
    */
   "sessions.prompt": {
-    params: z.object({ sessionId: z.string(), text: z.string().min(1), attachments: z.array(Attachment).optional() }),
-    result: z.object({ queued: z.boolean() }),
+    params: z.object({ sessionId: z.string(), text: z.string().min(1), attachments: z.array(Attachment).optional(), queue: z.boolean().optional() }),
+    result: z.object({ queued: z.boolean(), steered: z.boolean().optional() }),
   },
   /** Claude Code conversations on the repo's machine, newest first (e.g. ones you had in the terminal). */
   "sessions.claudeHistory": { params: z.object({ repoId: z.string() }), result: z.object({ sessions: z.array(ClaudeHistorySession) }) },
@@ -392,7 +394,7 @@ export const HubMethods = {
    * (resuming the same Claude session) when you send a message. Returns the existing session if already imported.
    */
   "sessions.importClaude": { params: z.object({ repoId: z.string(), claudeSessionId: z.string() }), result: Session },
-  /** Removes a queued message; with `send`, sends it now instead (if the agent is free). */
+  /** Removes a queued message; with `send`, sends it now instead (if the agent is free, or steers it into a Claude turn). */
   "sessions.dequeue": { params: z.object({ sessionId: z.string(), id: z.string(), send: z.boolean() }), result: Ok },
   /** Asks the agent to stop the current turn. */
   "sessions.cancel": { params: z.object({ sessionId: z.string() }), result: Ok },
@@ -696,6 +698,22 @@ export const HostdMethods = {
       code: z.boolean(),
     }),
     result: z.object({ acpSessionId: z.string(), filesChanged: z.array(z.string()), codeError: z.string().nullable() }),
+  },
+  /**
+   * Claude sessions: a message for the turn that is running (or about to). Claude Code folds it into that turn at its
+   * next step; if the turn ends first, it starts a turn of its own (reported through `agent.selfTurn`).
+   */
+  "agent.steer": {
+    params: z.object({
+      key: z.string(),
+      text: z.string(),
+      messageId: z.string().optional(),
+      images: z.array(PromptImage).optional(),
+      files: z.array(z.string()).optional(),
+      exports: z.array(z.object({ patterns: z.array(z.string()), command: ArtifactCommand })).optional(),
+      mentions: z.array(ReadMention).optional(),
+    }),
+    result: Ok,
   },
   "agent.cancel": { params: z.object({ key: z.string() }), result: Ok },
   "agent.permission": {

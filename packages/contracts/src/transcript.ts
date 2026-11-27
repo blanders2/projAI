@@ -41,7 +41,8 @@ export interface PlanEntry {
 
 export type TranscriptItem =
   /** `seq` and `messageId` let the UI offer "rewind to before this message". */
-  | { type: "user"; key: string; seq: number; text: string; messageId: string | null; attachments: Attachment[] }
+  /** `steered`: sent while the agent worked; it joined that turn (no rewind point of its own). */
+  | { type: "user"; key: string; seq: number; text: string; messageId: string | null; attachments: Attachment[]; steered: boolean }
   | { type: "agent"; key: string; text: string }
   | { type: "thought"; key: string; text: string }
   | {
@@ -162,11 +163,15 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
   const questions = new Map<string, Extract<TranscriptItem, { type: "question" }>>();
 
   const last = () => items[items.length - 1];
-  const appendText = (type: "agent" | "thought" | "user", key: string, text: string) => {
+  /** The turn is over (ended, stopped, failed, or cut off by a restart): a tool it left unfinished never will. */
+  const endOpenTools = () => {
+    for (const t of tools.values()) if (t.status === "pending" || t.status === "in_progress") t.status = "failed";
+  };
+  const appendText =(type: "agent" | "thought" | "user", key: string, text: string) => {
     if (!text) return;
     const l = last();
     if (l && l.type === type) l.text += text;
-    else if (type === "user") items.push({ type, key, seq: Number(key), text, messageId: null, attachments: [] });
+    else if (type === "user") items.push({ type, key, seq: Number(key), text, messageId: null, attachments: [], steered: false });
     else items.push({ type, key, text });
   };
 
@@ -174,15 +179,25 @@ export function reduceTranscript(events: StoredEvent[]): Transcript {
     const key = String(seq);
     switch (event.kind) {
       case "user":
-        items.push({ type: "user", key, seq, text: event.text, messageId: event.messageId ?? null, attachments: event.attachments ?? [] });
+        items.push({
+          type: "user",
+          key,
+          seq,
+          text: event.text,
+          messageId: event.messageId ?? null,
+          attachments: event.attachments ?? [],
+          steered: event.steered === true,
+        });
         lastUserIndex = items.length - 1;
         // Tool call ids only need to be unique within a turn; agents may reuse them later.
         tools.clear();
         break;
       case "turn_end":
+        endOpenTools();
         items.push({ type: "turn_end", key, stopReason: event.stopReason, stats: event.stats ?? null });
         break;
       case "error":
+        endOpenTools();
         items.push({ type: "error", key, message: event.message });
         break;
       case "notice":

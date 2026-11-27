@@ -258,7 +258,12 @@ export class Store {
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
     this.migrate();
-    // No agent process survives a hub restart.
+    // No agent process survives a hub restart. Sessions it caught mid-turn say so in their transcript, so the
+    // cut-off turn (and any tool still spinning in it) ends there instead of looking like it is still running.
+    const cutOff = this.db.prepare("SELECT id FROM sessions WHERE status IN ('starting','running','awaiting-approval')").all() as { id: string }[];
+    for (const { id } of cutOff) {
+      this.appendEvent(id, { kind: "error", message: "projAI restarted while the agent was working, so this turn was cut off. Send a message to continue." });
+    }
     this.db
       .prepare("UPDATE sessions SET status = 'stopped' WHERE status IN ('starting','idle','running','awaiting-approval')")
       .run();

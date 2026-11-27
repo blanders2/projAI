@@ -492,7 +492,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       return store.getSession(s.id) ?? s;
     },
     "sessions.setLocations": ({ sessionId, repoIds }) => sessions.setLocations(sessionId, repoIds),
-    "sessions.prompt": ({ sessionId, text, attachments: images }) => sessions.prompt(sessionId, text, images ?? []),
+    "sessions.prompt": ({ sessionId, text, attachments: images, queue }) => sessions.prompt(sessionId, text, images ?? [], queue === true),
     "sessions.claudeHistory": async ({ repoId }) => ({ sessions: await sessions.claudeHistory(repoId) }),
     "sessions.importClaude": ({ repoId, claudeSessionId }) => sessions.importClaude(repoId, claudeSessionId),
     "attachments.upload": ({ name, mimeType, data }) => attachments.save(name, mimeType, data),

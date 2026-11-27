@@ -71,12 +71,14 @@ function Item({ item, sessionId, rewind }: { item: TranscriptItem; sessionId: st
     case "user":
       return (
         <div className="group flex items-start justify-end gap-1">
-          {rewind.enabled && item.messageId && <RewindMenu sessionId={sessionId} seq={item.seq} onRewound={rewind.onRewound} />}
+          {/* A steered message joined a running turn: files can only go back to that turn's start, so no rewind here. */}
+          {rewind.enabled && item.messageId && !item.steered && <RewindMenu sessionId={sessionId} seq={item.seq} onRewound={rewind.onRewound} />}
           <div className="flex max-w-[85%] flex-col items-end gap-1.5">
             {item.attachments.length > 0 && <Thumbnails images={item.attachments} />}
             <div className="rounded-xl rounded-br-sm bg-raised px-3.5 py-2 whitespace-pre-wrap">
               <WithMentions text={item.text} />
             </div>
+            {item.steered && <div className="text-[10.5px] text-faint">Sent while it worked</div>}
           </div>
         </div>
       );

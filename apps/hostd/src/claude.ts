@@ -320,19 +320,34 @@ class ClaudeSession {
   prompt(text: string, messageId?: string, images: PromptImage[] = [], mentions: MentionContent[] = []): Promise<TurnResult> {
     if (this.ended) return Promise.reject(new Error("Claude Code is not running"));
     if (this.turn) return Promise.reject(new Error("Claude is still working on the previous message"));
-    const message: SDKUserMessage = {
-      type: "user",
-      message: { role: "user", content: claudeContent(text, images, mentions) as SDKUserMessage["message"]["content"] },
-      parent_tool_use_id: null,
-      session_id: this.sessionId,
-      ...(messageId ? { uuid: messageId as `${string}-${string}-${string}-${string}-${string}` } : {}),
-    };
+    const message = this.userMessage(text, messageId, images, mentions);
     return new Promise((resolve, reject) => {
       this.turn = { resolve, reject };
       // Claude is busy with a turn of its own: its next result ends that turn, so this message waits for it.
       if (this.selfTurn) this.deferred = message;
       else this.send(message);
     });
+  }
+
+  /**
+   * Steering: a message for the running turn, sent at once. Claude Code queues it and folds it into the turn at its
+   * next step, as when you type while the terminal `claude` works. Nothing waits for an answer here: the running
+   * turn's result covers it, or, if that turn ends before the message is read, Claude answers it in a turn of its
+   * own (reported through `selfTurn`).
+   */
+  steer(text: string, messageId?: string, images: PromptImage[] = [], mentions: MentionContent[] = []) {
+    if (this.ended) throw new Error("Claude Code is not running");
+    this.input.push(this.userMessage(text, messageId, images, mentions));
+  }
+
+  private userMessage(text: string, messageId: string | undefined, images: PromptImage[], mentions: MentionContent[]): SDKUserMessage {
+    return {
+      type: "user",
+      message: { role: "user", content: claudeContent(text, images, mentions) as SDKUserMessage["message"]["content"] },
+      parent_tool_use_id: null,
+      session_id: this.sessionId,
+      ...(messageId ? { uuid: messageId as `${string}-${string}-${string}-${string}-${string}` } : {}),
+    };
   }
 
   private deferred: SDKUserMessage | null = null;
@@ -466,7 +481,10 @@ class ClaudeSession {
   async cancel() {
     this.cancelled = true;
     this.cancelPermissions();
-    await this.q.interrupt().catch(() => {});
+    // Stop means stop: messages you steered in that Claude hasn't read yet are dropped too, instead of starting a
+    // turn after the stop. (The SDK accepts `cancelQueued` though its types don't list it; older CLIs ignore it.)
+    const q = this.q as unknown as { interrupt(o: { cancelQueued: boolean }): Promise<unknown> };
+    await q.interrupt({ cancelQueued: true }).catch(() => {});
   }
 
   answerPermission(requestId: string, optionId: string | null) {
@@ -855,6 +873,10 @@ export class ClaudeDriver {
 
   prompt(key: string, text: string, messageId?: string, images?: PromptImage[], mentions?: MentionContent[]) {
     return this.get(key).prompt(text, messageId, images, mentions);
+  }
+
+  steer(key: string, text: string, messageId?: string, images?: PromptImage[], mentions?: MentionContent[]) {
+    this.get(key).steer(text, messageId, images, mentions);
   }
 
   answerQuestion(key: string, requestId: string, answers: QuestionAnswers | null) {
