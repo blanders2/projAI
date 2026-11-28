@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { RpcPeer, type HubMethods, type Snapshot, type WireMessage, type WorkItem } from "@projai/contracts";
@@ -10,6 +9,7 @@ import { startHub, type RunningHub } from "../src/hub.ts";
 import { Store } from "../src/store.ts";
 import { TrackerService } from "../src/trackerService.ts";
 import { startFakeTrackers, type FakeTrackers } from "./fixtures/fakeTrackers.ts";
+import { runTurn, useFakeClaude } from "./fixtures/nativeSessions.ts";
 
 /**
  * Work items drive sessions (roadmap 12): reports back to the trackers (comment, status, time), workflow
@@ -17,7 +17,7 @@ import { startFakeTrackers, type FakeTrackers } from "./fixtures/fakeTrackers.ts
  */
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-workitems-"));
-const fakeAgent = fileURLToPath(new URL("./fixtures/fake-agent.mjs", import.meta.url));
+let restore: () => void = () => {};
 let hub: RunningHub;
 let ws: WebSocket;
 let client: RpcPeer<typeof HubMethods>;
@@ -36,8 +36,8 @@ async function until<T>(what: string, fn: () => T | undefined | null | false, ms
 
 beforeAll(async () => {
   fakes = await startFakeTrackers();
-  process.env.PROJAI_AGENT_GEMINI = JSON.stringify([process.execPath, fakeAgent]);
-  process.env.FAKE_AGENT_STATE = path.join(tmp, "fake-agent-state.json");
+  restore = useFakeClaude(tmp);
+  process.env.CLAUDE_CONFIG_DIR = path.join(tmp, "claude-config");
   hub = await startHub({ port: 0, dataDir: path.join(tmp, "data"), webDist: null, log: () => {} });
   ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws`);
   client = new RpcPeer<typeof HubMethods>({
@@ -51,13 +51,15 @@ beforeAll(async () => {
     ws.once("open", r);
     ws.once("error", j);
   });
+  await client.call("integration.install", { hostId: "local" });
 });
 
 afterAll(async () => {
   ws?.close();
   await hub?.close();
   fakes.close();
-  delete process.env.PROJAI_AGENT_GEMINI;
+  restore();
+  delete process.env.CLAUDE_CONFIG_DIR;
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -84,11 +86,21 @@ describe("reporting back to trackers", () => {
     fs.mkdirSync(repo);
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
     const repoId = (await client.call("repos.add", { projectId, hostId: "local", path: repo, name: null })).id;
-    sessionId = (await client.call("sessions.create", { repoId, agent: "gemini" })).id;
+    sessionId = (await client.call("sessions.create", { repoId, agent: "claude" })).id;
     await client.call("workItems.associate", { item: ghItem, sessionId, repoId: null, note: null });
-    await client.call("sessions.prompt", { sessionId, text: "fix it" });
-    await until("turn", () => snap?.sessions.find((s) => s.id === sessionId)?.status === "idle");
-    await new Promise((r) => setTimeout(r, 200));
+    await runTurn(client, sessionId, "fix it", () => snap?.sessions ?? []);
+    // What Claude said, in its own session file (where projAI reads the agent's last reply from).
+    const agentId = snap!.sessions.find((s) => s.id === sessionId)!.agentSessionId!;
+    const real = fs.realpathSync(repo);
+    const dir = path.join(process.env.CLAUDE_CONFIG_DIR!, "projects", real.replace(/[^a-zA-Z0-9]/g, "-"));
+    fs.mkdirSync(dir, { recursive: true });
+    const base = { isSidechain: false, sessionId: agentId, cwd: real, userType: "external", entrypoint: "cli", version: "2.1.332" };
+    const lines = [
+      { ...base, parentUuid: null, type: "user", uuid: "00000000-0000-4000-8000-000000000001", timestamp: "2026-11-24T10:00:00.000Z", message: { role: "user", content: "fix it" } },
+      { ...base, parentUuid: "00000000-0000-4000-8000-000000000001", type: "assistant", uuid: "00000000-0000-4000-8000-000000000002", timestamp: "2026-11-24T10:00:05.000Z",
+        message: { id: "m1", type: "message", role: "assistant", model: "x", content: [{ type: "text", text: "Hello world" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } } },
+    ];
+    fs.writeFileSync(path.join(dir, `${agentId}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
   });
 
   it("knows each tracker's statuses and guesses a workflow until you set one", async () => {

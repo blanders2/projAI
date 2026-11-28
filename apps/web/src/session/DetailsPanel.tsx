@@ -348,12 +348,18 @@ function WorktreeSection(ctx: Ctx) {
 function SessionSection({ session }: Ctx) {
   return (
     <>
-      <Row k="Agent">
-        {agentLabel(session.agent)}
-        {session.agentInfo ? <span className="text-faint"> · {session.agentInfo}</span> : null}
-      </Row>
-      {session.controls?.model && (
-        <Row k="Model">{session.controls.models.find((m) => m.id === session.controls!.model)?.name ?? session.controls.model}</Row>
+      <Row k="Agent">{agentLabel(session.agent)}</Row>
+      {session.agentSessionId && (
+        <Row k="Its session">
+          <span className="font-mono text-[11px] break-all text-faint" title="The agent's own session id (e.g. for claude --resume)">
+            {session.agentSessionId}
+          </span>
+        </Row>
+      )}
+      {session.agentCwd && (
+        <Row k="Works in">
+          <span className="font-mono text-[11px] break-all text-faint">{session.agentCwd}</span>
+        </Row>
       )}
       <Row k="Started">{timeAgo(session.createdAt)}</Row>
       <Row k="Last activity">{timeAgo(session.updatedAt)}</Row>

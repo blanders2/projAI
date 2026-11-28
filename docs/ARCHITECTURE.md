@@ -84,9 +84,12 @@ Decided:
  │ apps/hostd     │              │ apps/hostd     │   one per machine,
  │ (this machine) │              │ (Linux/Windows)│   single bundled file
  └───────┬────────┘              └───────┬────────┘
-   one process per session, in the repo folder:
-   ACP (JSON-RPC over stdio): gemini --acp · opencode acp · grok agent stdio
-   Claude Agent SDK:          your installed `claude`
+   installs the `projai` Claude plugin on its computer; passes on what its hooks note
+   (~/.projai/events) and answers its MCP server (local socket ~/.projai/hostd.sock)
+
+ Sessions run in the agents' own apps, opened from projAI on this computer:
+   Claude's desktop app (claude://code/new?folder=…) or `claude` in your terminal (`ssh -t` for other computers);
+   grok / gemini / opencode in your terminal
 ```
 
 ### Packages
@@ -118,6 +121,12 @@ Decided:
 - **Status polling.** `git status` every 30s per connected repo; `git fetch --prune` every 5 minutes (and on
   connect / manual refresh), with `GIT_TERMINAL_PROMPT=0` so fetches never block on credentials. A failed fetch keeps
   the last counts and shows the error.
+- **Sessions run in the agents' own apps (November 2026; replaces the next bullets).** After building sessions inside
+  projAI (ACP for Gemini/OpenCode/Grok, the Agent SDK for Claude, with streaming, steering, a queue, rewind, pickers,
+  usage and approvals), the user decided the native apps are simply better, and re-creating every feature Claude
+  ships isn't worth it. projAI now organizes sessions, opens them in the agents' own apps and follows them; see
+  "Sessions in the agents' own apps" below. The bullets from here to "Transcripts" describe the earlier design, kept
+  for history; that code was removed.
 - **Agents speak ACP, except Claude.** Gemini, OpenCode and Grok have Agent Client Protocol modes (verified:
   `gemini --acp` and `opencode acp` from their `--help`; `grok agent stdio` from T3 Code's Grok provider). hostd
   implements the client side with a ~150-line JSON-RPC layer and takes only *types* from `@agentclientprotocol/sdk`.
@@ -254,10 +263,51 @@ Code names (see [Vocabulary](#vocabulary) for the product terms): `Host` = compu
 
 `Host` (local | ssh target, platform) · `Project` · `Repo` (project, host, native path) ·
 `RepoStatus` (in memory: branch, upstream, ahead, behind, dirty, fetchedAt, fetchError) ·
-`Session` (project, repo, agent, status, ACP session id, canResume) · `session_events` (seq, ts, event JSON).
+`Session` (project, repo, agent, status, the agent's own session id, the folder it reported) · `session_events` (seq,
+ts, event JSON: your prompts and turn ends from Claude's hooks; older sessions also have their in-app transcripts).
 
-Session status: `starting → idle ⇄ running ⇄ awaiting-approval`, and `stopped` (no agent process; resumable) or
-`error` (could not start).
+Session status, from Claude's hooks: `starting` (opened, waiting for Claude to report it) → `idle` ⇄ `running` ⇄
+`awaiting-approval`, and `stopped` (not open anywhere projAI knows of; Open continues it) or `error`. Other agents are
+`idle` once opened: projAI doesn't see inside them.
+
+## Sessions in the agents' own apps
+
+The user's decision (November 2026): Claude's own apps are better than anything projAI can rebuild around the Agent
+SDK, so projAI keeps the organization and hands the session to the agent.
+
+- **Opening** (`sessions.open`, this computer only). Claude on this computer opens in Claude's desktop app,
+  `claude://code/new?folder=<location>&q=<first message>` (the app asks you to confirm the folder each time); a session
+  that already has Claude's id uses `claude://code/continue?session=<id>` (not documented by Anthropic: the app's own
+  `.desktop` file uses `session=last`). `HubSettings.claudeOpenIn = "terminal"`, the menu's other choice, other
+  computers and the other agents open the agent's CLI in your terminal (Settings → Terminal), through `ssh -t` and
+  `remoteRunCommand` for other computers. The command comes from hostd on the session's computer (`native.prepare`:
+  its executable found there plus `launchArgs`): Claude and Grok get a session id chosen by projAI (`--session-id`,
+  later `--resume`), same-computer locations as `--add-dir`, and Grok the locations and skills as `--rules`.
+- **The `projai` Claude plugin**, installed for your user on each computer by hostd with Claude Code's own
+  `claude plugin marketplace add <dir>` and `claude plugin install projai@projai` (`integration.ts`), kept up to date
+  by the hub on connect and when skills change (`IntegrationService`), and removed when Settings turns it off. It lives
+  in `~/.projai/claude-plugin`: the shared skills plus the work-item skill, `hooks/hooks.json`, `.mcp.json`, `hook.cjs`
+  and a copy of hostd. Its version is a hash of its files. It works in every Claude session on that computer, desktop
+  app or terminal, started from projAI or not, and does nothing outside projAI's folders.
+- **Hooks → status.** Each hook runs `hook.cjs`, which appends one JSON line to `~/.projai/events/<day>.jsonl` and
+  always exits 0. hostd's `EventPump` sends new lines to the hub (`native.events`), remembering what was taken in
+  `.offsets.json`, so events from while projAI was closed arrive later (they update status but don't notify). The hub
+  finds the session (by Claude's id; else a session projAI just opened in that folder, which the desktop app names
+  itself; else it adopts the session as a new one of the project whose location holds the folder) and applies
+  `hookEffect`: status, your prompts and turn ends recorded with their real times (for `sessionTime`, the work-item
+  report and the session page), and push for permission prompts (and finished turns if you want).
+- **Context and tools.** At SessionStart the hook script also asks hostd over the bridge (a Unix socket, or a named
+  pipe on Windows) for the session's context; the hub's answer names the project, the other locations and the work
+  item, and Claude gets it as `additionalContext`. The plugin's MCP server (`hostd mcp`) offers the work-item and
+  location tools in project folders only; each call goes bridge → hostd → hub, which picks the session working in that
+  folder (`sessionAt`). Claude's own permission prompt guards the writes. Without a running projAI they say so.
+- **History.** The conversation is Claude's (`~/.claude/projects` on its computer): "Show the conversation", logs and
+  the report's summary read it with the Agent SDK's `getSessionMessages` (`sessions.history`).
+- **What projAI no longer does:** stream or store conversations, steer, queue, rewind, switch models or modes, show
+  context/usage, answer permission prompts or questions, or send images and @-mentions. All of that is in the agents'
+  apps. From the phone you see status, get notifications, and manage sessions, but can't type to the agent.
+- **Not verified with the real apps yet:** the `continue?session=` link, and that the desktop app's sessions run the
+  plugin's hooks and MCP server like the CLI does. Grok has no hooks or MCP from projAI yet, so projAI only opens it.
 
 ## Roadmap
 
@@ -625,6 +675,11 @@ Version control beyond git:
       server, so it goes through the agent's permission prompts as usual); Claude's rewind uses its own checkpoints.
     - *Signing in* is svn's own: `svn+ssh://` uses the computer's SSH keys (as git does), `https://` the credentials
       svn has cached (`~/.subversion/auth`), set up once on each computer by running `svn` there. projAI stores none.
+19. **Sessions in the agents' own apps (in progress, branch `big-change`).** projAI stops driving agents and opens
+    them instead: Claude's desktop app or CLI, Grok/Gemini/OpenCode CLIs, followed through the `projai` Claude plugin
+    (see "Sessions in the agents' own apps"). Done: the plugin (skills, hooks, MCP tools), opening, claiming and adopting
+    sessions, status and push from hooks, logs from Claude's history, the session page, Settings. Not yet: checking the
+    desktop app's `continue` link and plugin behaviour with the real app; Grok hooks/MCP.
     - *Computers* need `svn` on PATH (Linux/macOS packages; on Windows the command-line tools from TortoiseSVN's
       installer, or SlikSVN). Without it, SVN checkouts there aren't recognized and calls say svn isn't installed.
     Tested against real repositories made with `svnadmin create` over `file://` (`apps/hostd/test/vcs.test.ts`,

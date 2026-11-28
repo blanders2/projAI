@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { remoteShellCommand, terminalArgv, terminalsFor, vscodeArgs, type Host, type Repo } from "@projai/contracts";
+import { remoteRunCommand, remoteShellCommand, terminalArgv, terminalsFor, vscodeArgs, type Host, type Repo } from "@projai/contracts";
 
 /**
  * "Open in VS Code" and "Open in shell" run on the machine the hub runs on
@@ -14,7 +14,7 @@ function quoteForDisplay(a: string) {
 }
 
 /** Starts a program on this computer, detached; resolves with the command as you could type it. */
-export function launch(cmd: string, args: string[], opts: { cwd?: string } = {}): Promise<string> {
+export function launch(cmd: string, args: string[], opts: { cwd?: string; shell?: boolean } = {}): Promise<string> {
   const display = [cmd, ...args].map(quoteForDisplay).join(" ");
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {
@@ -23,7 +23,7 @@ export function launch(cmd: string, args: string[], opts: { cwd?: string } = {})
       stdio: "ignore",
       windowsHide: false,
       // `code` is a .cmd shim on Windows, which needs a shell to run.
-      shell: process.platform === "win32",
+      shell: opts.shell ?? process.platform === "win32",
     });
     child.once("error", (err) => reject(new Error(`Could not run ${cmd}: ${err.message}`)));
     child.once("spawn", () => {
@@ -86,6 +86,32 @@ export function openInShell(repo: Repo, host: Host, terminal: string[] | null): 
   const remote = remoteShellCommand(repo.path, host.platform);
   const t = terminalCommand(terminal, ["ssh", "-t", host.sshTarget ?? "", remote], os.homedir(), title);
   return launch(t.cmd, t.args, { cwd: t.cwd });
+}
+
+/**
+ * Runs an agent's CLI (`argv`, as found on its computer) in a terminal on this computer: in `cwd` here, or through
+ * `ssh -t` in `cwd` on another computer.
+ */
+export function openInTerminal(argv: string[], cwd: string, host: Host, title: string, terminal: string[] | null): Promise<string> {
+  if (host.kind === "local") {
+    const t = terminalCommand(terminal, argv, cwd, title);
+    return launch(t.cmd, t.args, { cwd: t.cwd });
+  }
+  const t = terminalCommand(terminal, ["ssh", "-t", host.sshTarget ?? "", remoteRunCommand(cwd, argv, host.platform)], os.homedir(), title);
+  return launch(t.cmd, t.args, { cwd: t.cwd });
+}
+
+/** Opens a link with the app that handles it (claude:// is Claude's desktop app). PROJAI_OPENER overrides it (tests). */
+export function openUrl(url: string): Promise<string> {
+  const override = process.env.PROJAI_OPENER?.trim();
+  if (override) {
+    const [cmd, ...pre] = override.split(/\s+/);
+    return launch(cmd!, [...pre, url], { shell: false });
+  }
+  if (process.platform === "darwin") return launch("open", [url], { shell: false });
+  // No shell: the link's "&" would split the command in cmd.exe.
+  if (process.platform === "win32") return launch("rundll32", ["url.dll,FileProtocolHandler", url], { shell: false });
+  return launch("xdg-open", [url], { shell: false });
 }
 
 /**

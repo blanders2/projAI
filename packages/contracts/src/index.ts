@@ -19,3 +19,4 @@ export * from "./compare.ts";
 export * from "./terminal.ts";
 export * from "./vcs.ts";
 export * from "./svn.ts";
+export * from "./native.ts";

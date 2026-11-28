@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import { BUILTIN_ARTIFACT_RULES, reduceTranscript, RpcPeer, type HubMethods, type Snapshot, type WireMessage } from "@projai/contracts";
+import { BUILTIN_ARTIFACT_RULES, RpcPeer, type HubMethods, type Snapshot, type WireMessage } from "@projai/contracts";
 import { startHub, type RunningHub } from "../src/hub.ts";
 
 /** Artifacts end to end: a real hub and hostd scan a folder, render previews with a stand-in kicad-cli, open files. */
@@ -49,8 +49,6 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(bin, "fake-open"), `#!/bin/sh\necho "$1" >> ${opened}\n`, { mode: 0o755 });
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
   process.env.PROJAI_OPEN_COMMAND = path.join(bin, "fake-open");
-  process.env.PROJAI_AGENT_GEMINI = JSON.stringify([process.execPath, path.join(fixtures, "fake-agent.mjs")]);
-  process.env.FAKE_AGENT_STATE = path.join(tmp, "fake-agent-state.json");
   hub = await startHub({ port: 0, dataDir: path.join(tmp, "data"), webDist: null, log: () => {} });
   ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws`);
   client = new RpcPeer<typeof HubMethods>({
@@ -72,7 +70,6 @@ afterAll(async () => {
   ws?.close();
   await hub?.close();
   delete process.env.PROJAI_OPEN_COMMAND;
-  delete process.env.PROJAI_AGENT_GEMINI;
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -114,16 +111,5 @@ describe("artifacts", () => {
   it("opens a file on this computer in place", async () => {
     expect(await client.call("artifacts.open", { repoId, artifactId: "drawing:docs/datasheet.pdf" })).toEqual({ path: path.join(bench, "docs/datasheet.pdf"), copied: false });
     await until("opened", () => fs.existsSync(opened) && fs.readFileSync(opened, "utf8").includes("datasheet.pdf"));
-  });
-
-  it("gives agents the netlist when a schematic is @-mentioned", async () => {
-    const s = await client.call("sessions.create", { repoId, agent: "gemini" });
-    await client.call("sessions.prompt", { sessionId: s.id, text: "describe @hw/power.kicad_sch" });
-    await until("reply", () => snap?.sessions.find((x) => x.id === s.id)?.status === "idle");
-    await new Promise((r) => setTimeout(r, 200));
-    const items = reduceTranscript((await client.call("sessions.transcript", { sessionId: s.id })).events).items;
-    const reply = items.find((i) => i.type === "agent");
-    expect(reply?.type === "agent" && reply.text).toContain("<value>LM1117</value>");
-    expect(reply?.type === "agent" && reply.text).toContain("kicad-cli exported this");
   });
 });

@@ -1,4 +1,4 @@
-import { AGENT_KINDS, AGENTS, normalizeRemote, planningMode, validBranchName, workItemBranch, workItemPrompt, type WorkItemStart, type AgentAvailability, type AgentKind, type ClaudeHistorySession, type Repo, type Snapshot, type TrackerStatus, type WorkItem, isVersioned } from "@projai/contracts";
+import { AGENT_KINDS, AGENTS, normalizeRemote, validBranchName, workItemBranch, workItemPrompt, type WorkItemStart, type AgentAvailability, type AgentKind, type ClaudeHistorySession, type Repo, type Snapshot, type TrackerStatus, type WorkItem, isVersioned } from "@projai/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { GitBranch, History, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -9,6 +9,7 @@ import { createWorktrees } from "../createWorktrees.ts";
 import { hostLabel, timeAgo } from "../repo.tsx";
 import { attempt, cx, Field, FormDialog, Input, toast } from "../ui.tsx";
 import { AgentBadge } from "./meta.tsx";
+import { openSession } from "./open.ts";
 
 /**
  * Where a session on a work item should run: a location associated with the item, else an instance of the
@@ -46,6 +47,7 @@ export function NewSessionDialog({
   fromItem?: WorkItem;
 }) {
   const snapshot = useHub((s) => s.snapshot);
+  const remote = useHub((s) => s.client?.remote ?? false);
   const preferred = snapshot?.settings.defaultAgent ?? null;
   const repos = snapshot?.repos.filter((r) => r.projectId === projectId && !r.archived) ?? [];
   const [repoId, setRepoId] = useState(initialRepoId ?? "");
@@ -124,7 +126,7 @@ export function NewSessionDialog({
           ? `${fromItem.ref === "local" ? "" : `${fromItem.ref} `}${fromItem.title}`
           : "The agent runs on the computer that holds the repository instance or folder, working in it."
       }
-      submitLabel="Start session"
+      submitLabel={remote ? "Add session" : "Start session"}
       onSubmit={async () => {
         if (!repo) throw new Error("Add a repository instance or a folder to this project first.");
         if (!agent) throw new Error("Pick an agent.");
@@ -145,14 +147,10 @@ export function NewSessionDialog({
             const r = await call("workItems.report", { item: fromItem, sessionId: s.id, comment: null, statusId: move.status.id, hours: null });
             for (const e of r.errors) toast(e, "error");
           }
-          // Planning first: the agent's read-only mode where it has one (Claude: plan mode, which asks you to approve
-          // its plan before it changes anything).
-          if (start === "plan") {
-            const mode = planningMode(s.controls?.modes ?? []);
-            if (mode && mode !== s.controls?.mode) await attempt(() => call("sessions.setMode", { sessionId: s.id, mode }));
-          }
-          if (start !== "none" && message.trim()) await attempt(() => call("sessions.prompt", { sessionId: s.id, text: message.trim() }));
         }
+        // The session runs in the agent's own app, opened on this computer (a phone just adds it, to open later).
+        // From a work item, the first message is prefilled there (Claude's app) or sent to start with (a terminal).
+        if (!remote) await openSession(s.id, undefined, fromItem && start !== "none" && message.trim() ? message.trim() : undefined);
         await navigate({ to: "/sessions/$sessionId", params: { sessionId: s.id } });
       }}
     >
@@ -279,12 +277,10 @@ export function NewSessionDialog({
             label="How it starts"
             hint={
               start === "plan"
-                ? agent === "claude"
-                  ? "Claude starts in plan mode: it researches and can't change anything until you approve its plan."
-                  : "The agent is asked to research and plan without changing anything (in its read-only mode, if it has one)."
+                ? "The agent is asked to research and plan without changing anything (switch Claude to plan mode in its window if you like)."
                 : start === "work"
-                  ? "The agent starts working on it right away."
-                  : "Nothing is sent: the session waits for your first message."
+                  ? "The agent is asked to start working on it right away."
+                  : "Nothing is prefilled: the session waits for your first message."
             }
           >
             <div className="flex flex-wrap gap-2">
@@ -312,7 +308,7 @@ export function NewSessionDialog({
             </div>
           </Field>
           {start !== "none" && (
-            <Field label="First message" hint="Sent when the session starts. Edit it as you like.">
+            <Field label="First message" hint="Prefilled in Claude's app (press Enter there), or sent first in a terminal. Edit it as you like.">
               <textarea
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
@@ -341,7 +337,7 @@ export function NewSessionDialog({
 
 /**
  * Claude Code conversations saved for this repo on its machine (what `claude --resume` lists there, e.g. ones
- * you had in the terminal). Opening one brings its history in; your next message continues it.
+ * you had in the terminal). Picking one adds it to projAI as a session; opening that continues the conversation.
  */
 function ClaudeHistory({ repo, onOpened }: { repo: Repo; onOpened: () => void }) {
   const [list, setList] = useState<ClaudeHistorySession[] | null>(null);

@@ -96,7 +96,7 @@ export class WorktreeService {
     // Its sessions end, and those linked to work items keep their logs (on this computer).
     for (const s of this.sessionsIn(repoId)) {
       if (!s.completedAt) await this.deps.sessions.setCompleted(s.id, true);
-      this.deps.logs.trySave(s.id);
+      await this.deps.logs.trySave(s.id);
     }
     await peer.call("vcs.checkoutRemove", { vcs: repo.kind, path: parent?.path ?? repo.path, dir: repo.path, force: force || state.dirty > 0 }, { timeoutMs: 120_000 });
     this.store.archiveRepo(repoId, repo.path);
@@ -112,7 +112,7 @@ export class WorktreeService {
     let logs = 0;
     for (const id of sessionIds) {
       const before = this.deps.logs.list().find((l) => l.sessionId === id)?.savedAt;
-      this.deps.logs.trySave(id);
+      await this.deps.logs.trySave(id);
       if (this.deps.logs.list().find((l) => l.sessionId === id)?.savedAt !== before) logs++;
     }
     const removed: string[] = [];

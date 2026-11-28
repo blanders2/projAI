@@ -49,6 +49,6 @@ describe("installing an agent on a computer", () => {
     expect(before.agents.find((a) => a.kind === "gemini")?.available).toBe(false);
     const r = await client.call("agents.install", { hostId: "local", agent: "gemini" });
     expect(r).toMatchObject({ ok: true, output: expect.stringContaining("Installed gemini") });
-    expect(r.agents.find((a) => a.kind === "gemini")).toMatchObject({ available: true, command: ["gemini", "--acp"] });
+    expect(r.agents.find((a) => a.kind === "gemini")).toMatchObject({ available: true, command: [path.join(process.env.HOME!, ".local", "bin", "gemini")] });
   });
 });

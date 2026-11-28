@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import zlib from "node:zlib";
-import { slugify, transcriptMarkdown, type SessionLog } from "@projai/contracts";
+import { slugify, transcriptMarkdown, type SessionLog, type StoredEvent } from "@projai/contracts";
 import type { Store } from "./store.ts";
 
 /**
@@ -57,6 +57,8 @@ export class LogService {
     private log: (m: string) => void,
     /** The session's main work item, if it has one. */
     private itemOf: (sessionId: string) => LogItem | null,
+    /** The session's conversation from the agent's own history (null when it can't be read; projAI's record is used then). */
+    private historyOf: (sessionId: string) => Promise<StoredEvent[] | null> = async () => null,
   ) {
     this.db = store.database;
     this.db.exec(SCHEMA);
@@ -68,11 +70,13 @@ export class LogService {
   }
 
   /** Writes (or rewrites) a session's log; it must be linked to a work item. */
-  save(sessionId: string): SessionLog {
+  async save(sessionId: string): Promise<SessionLog> {
+    if (!this.store.getSession(sessionId)) throw new Error("No such session");
+    if (!this.itemOf(sessionId)) throw new Error("This session isn't linked to a work item, so no log is kept for it");
+    const events = (await this.historyOf(sessionId).catch(() => null)) ?? this.store.listEvents(sessionId);
     const session = this.store.getSession(sessionId);
-    if (!session) throw new Error("No such session");
     const item = this.itemOf(sessionId);
-    if (!item) throw new Error("This session isn't linked to a work item, so no log is kept for it");
+    if (!session || !item) throw new Error("The session or its work item went away");
     const project = this.store.getProject(session.projectId);
     const where = [session.repoId, ...session.locations]
       .map((id) => {
@@ -82,7 +86,7 @@ export class LogService {
       })
       .join(" + ");
     const head = `> Work item: ${item.ref === "local" ? "" : `${item.ref} `}${item.title}${item.url ? ` (${item.url})` : ""}\n> Project: ${project?.name ?? "?"}\n\n`;
-    const md = head + transcriptMarkdown(session, this.store.listEvents(sessionId), where);
+    const md = head + transcriptMarkdown(session, events, where);
     const data = zlib.gzipSync(md, { level: 9 });
     const rel = path.join(slugify(project?.name ?? "project", 40) || "project", slugify(`${item.ref === "local" ? "" : item.ref} ${item.title}`, 60) || "item", `${slugify(session.title, 50) || "session"}-${session.id.slice(0, 8)}.md.gz`);
     const file = path.join(this.dir, rel);
@@ -104,9 +108,9 @@ export class LogService {
   }
 
   /** Saves the log if the session has a work item; never fails (used on completing and deleting sessions). */
-  trySave(sessionId: string) {
+  async trySave(sessionId: string): Promise<void> {
     try {
-      if (this.itemOf(sessionId)) this.save(sessionId);
+      if (this.itemOf(sessionId)) await this.save(sessionId);
     } catch (err) {
       this.log(`[logs] couldn't save the log of ${sessionId.slice(0, 8)}: ${err instanceof Error ? err.message : String(err)}`);
     }

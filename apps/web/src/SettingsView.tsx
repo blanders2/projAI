@@ -1,4 +1,4 @@
-import type { Host } from "@projai/contracts";
+import type { Host, IntegrationStatus } from "@projai/contracts";
 import { AGENT_KINDS, AGENTS, DIFF_TOOLS, diffPresetOf, parseCommandOverride, terminalPresetOf, TERMINALS, terminalsFor, type AgentAvailability, type AgentKind, type HubSettings } from "@projai/contracts";
 import { Link, useParams } from "@tanstack/react-router";
 import { Bell, Bot, CircuitBoard, ClipboardList, Loader2, Server, ScrollText, SlidersHorizontal, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
@@ -178,6 +178,66 @@ function DiffToolSetting({ value }: { value: string[] | null }) {
   );
 }
 
+const INTEGRATION_STATE: Record<IntegrationStatus["state"], string> = {
+  installed: "Installed",
+  outdated: "Out of date",
+  missing: "Not installed",
+  "no-claude": "Claude Code isn't installed there",
+  error: "Couldn't check",
+};
+
+/** The plugin's switch, and how it stands on each computer (install, update or remove it there). */
+function ClaudeIntegrationSetting({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  const hosts = useHub((s) => s.snapshot?.hosts ?? NO_HOSTS);
+  const remote = useHub((s) => s.client?.remote ?? true);
+  const [status, setStatus] = useState<Record<string, IntegrationStatus> | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const refresh = () =>
+    call("integration.status", {})
+      .then((r) => setStatus(Object.fromEntries(r.hosts.map((h) => [h.hostId, h.status]))))
+      .catch(() => setStatus({}));
+  useEffect(() => {
+    void refresh();
+  }, [hosts.length, on]);
+  const act = async (hostId: string, what: "install" | "remove") => {
+    setBusy(hostId);
+    const r = await attempt(() => call(what === "install" ? "integration.install" : "integration.remove", { hostId }));
+    if (r) setStatus((s) => ({ ...s, [hostId]: r }));
+    setBusy(null);
+  };
+  return (
+    <div className="flex flex-col gap-3 text-[13px]">
+      <label className="flex cursor-pointer items-center gap-2.5">
+        <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-[var(--color-accent)]" />
+        Keep it installed on every computer (turning this off removes it)
+      </label>
+      <div className="flex flex-col divide-y divide-line rounded-lg border border-line">
+        {hosts.map((h) => {
+          const s = status?.[h.id];
+          return (
+            <div key={h.id} className="flex items-center gap-2 px-3 py-2">
+              <span className="min-w-0 flex-1 truncate">{hostLabel(h)}</span>
+              <span className={cx("text-[12px]", s?.state === "installed" ? "text-ok" : s?.state === "error" || s?.state === "outdated" ? "text-warn" : "text-faint")} title={s?.error ?? s?.version ?? undefined}>
+                {s ? INTEGRATION_STATE[s.state] : "…"}
+              </span>
+              {!remote && s && s.state !== "no-claude" && s.error !== "Not connected" && (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void act(h.id, s.state === "installed" ? "remove" : "install")}
+                  className="text-[12px] text-accent hover:underline disabled:opacity-50"
+                >
+                  {busy === h.id ? <Loader2 className="size-3.5 animate-spin" /> : s.state === "installed" ? "Remove" : s.state === "missing" ? "Install" : "Update"}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /** The terminal "Open in shell" uses on this computer: automatic (first found), a preset, or your own command. */
 function TerminalSetting({ value }: { value: string[] | null }) {
   const conn = useHub((s) => s.conn);
@@ -276,23 +336,21 @@ function GeneralSettings() {
         <TerminalSetting value={settings.terminal} />
       </Card>
 
-      <Card title="Suggested messages" hint="Claude Code only. Other agents don't suggest messages.">
-        <label className="flex cursor-pointer items-start gap-2.5">
-          <input
-            type="checkbox"
-            checked={settings.promptSuggestions}
-            onChange={(e) => save({ promptSuggestions: e.target.checked })}
-            className="mt-0.5 size-4 accent-[var(--color-accent)]"
-          />
-          <span>
-            <span className="block text-[13px]">Suggest my next message after each turn</span>
-            <span className="block text-[12px] text-faint">
-              Shown greyed out in the empty message box; Tab or → takes it to edit or send. Turning this on applies to agents started after
-              the change (sessions pick it up when they resume). Claude Code skips suggestions in plan mode, after errors, near your plan's
-              usage limit, and when <code className="font-mono">promptSuggestionEnabled</code> is false in your Claude settings.
-            </span>
-          </span>
-        </label>
+      <Card
+        title="Claude sessions"
+        hint="Sessions run in Claude's own app. Folders on other computers open in the terminal (over ssh), and so do Grok, Gemini and OpenCode."
+      >
+        <select value={settings.claudeOpenIn} onChange={(e) => save({ claudeOpenIn: e.target.value as "app" | "terminal" })} className={select}>
+          <option value="app">Open in Claude's desktop app</option>
+          <option value="terminal">Open the claude CLI in my terminal</option>
+        </select>
+      </Card>
+
+      <Card
+        title="projAI's Claude plugin"
+        hint="Installed for Claude Code on every connected computer: your shared skills, the projAI tools (work items, other locations), and hooks that tell projAI what each session is doing (status, notifications, time). It applies to every Claude session there, and stays quiet in folders that aren't in a project."
+      >
+        <ClaudeIntegrationSetting on={settings.claudeIntegration} onChange={(v) => save({ claudeIntegration: v })} />
       </Card>
 
       <Card title="Sessions from a work item" hint="How a session started from a work item begins; you can change it each time in the New session dialog.">

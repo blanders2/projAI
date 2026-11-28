@@ -25,11 +25,11 @@ export function AgentBadge({ agent, className }: { agent: AgentKind; className?:
 export const agentLabel = (agent: AgentKind) => AGENTS[agent].label;
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
-  starting: "Starting",
+  starting: "Opening",
   idle: "Ready",
   running: "Working",
   "awaiting-approval": "Needs you",
-  stopped: "Stopped",
+  stopped: "Closed",
   error: "Failed",
 };
 

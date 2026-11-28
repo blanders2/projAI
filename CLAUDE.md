@@ -6,9 +6,18 @@ and stack follow T3 Code (https://github.com/pingdotgg/t3code), but this is a fr
 TypeScript. Do not introduce Effect.**
 
 Read `docs/ARCHITECTURE.md` for the design and roadmap. Current state: milestones 1 and 2 are done: hosts,
-projects, repos with live git status, open in VS Code / shell, Electron shell, plugin slots, agent sessions over
-ACP (Agent Client Protocol), and phone access (paired devices over Tailscale, background service, phone layout,
-push notifications for approvals).
+projects, repos with live git status, open in VS Code / shell, Electron shell, plugin slots, and phone access (paired
+devices over Tailscale, background service, phone layout, push notifications for approvals).
+
+**Sessions run in the agents' own apps** (decided after building in-app sessions): projAI organizes, opens and
+follows them, and never drives an agent itself. Claude opens in Claude's desktop app (`claude://code/new`) or the
+`claude` CLI in your terminal (`ssh -t` for other computers); Grok, Gemini and OpenCode open their CLI in a terminal.
+projAI's integration is a Claude plugin, `projai`, that hostd installs per computer (`apps/hostd/src/integration.ts`,
+with `claude plugin marketplace add` / `claude plugin install`): the shared skills, hooks that note what every Claude
+session does (`hook.cjs` → `~/.projai/events/*.jsonl` → hostd's `EventPump` → hub `native.events`), and the `projai`
+MCP server (`hostd mcp`, `mcpStdio.ts`, tools in `tools.ts`) for work items and other computers' locations. The hook
+script and MCP server reach the running hostd over a local socket (`bridge.ts`), which asks the hub. Pure helpers in
+contracts `native.ts`.
 
 ## Vocabulary
 
@@ -26,9 +35,10 @@ hub DB, `TrackerStore` in `trackerStore.ts`, clients in `trackerClients.ts`, log
 projects that follow their tracker's name (`Project.nameTrackerId`), work items (`workItems.*`; tracker items are
 fetched on demand, the project's own are in the snapshot) and associations (`workItemLinks` in the snapshot).
 Work items drive sessions (roadmap 12): writes to trackers (comment, status, Plan.io time) always reviewed in a
-dialog or approved in a permission prompt; per-tracker workflow; `sessionTime` in contracts; Claude's work-item tools
-are an in-process MCP server in hostd (`workItemTools.ts`) whose calls go hostd → hub (`HubFromHostdMethods`,
-`workItem.tool`). Tests use fake GitHub / Plan.io servers (`apps/hub/test/fixtures/fakeTrackers.ts`).
+dialog or approved in Claude's permission prompt; per-tracker workflow; `sessionTime` in contracts (from the hook-recorded
+prompts and turn ends); Claude's work-item tools are in the plugin's `projai` MCP server (`tools.ts`), whose calls go
+bridge → hostd → hub (`HubFromHostdMethods` `workItem.tool`, by the folder Claude works in: `SessionManager.sessionAt`).
+Tests use fake GitHub / Plan.io servers (`apps/hub/test/fixtures/fakeTrackers.ts`).
 GitHub accounts can use the GitHub CLI's login instead of a token (`auth: "gh-cli"`, `ghCli.ts`, nothing stored), and
 Settings → Computers checks git over SSH per computer (`hosts.checkGitSsh`); see "Signing in to GitHub" in the docs.
 Artifacts (roadmap 13): rules in contracts (`artifacts.ts`, built-ins plus your own in Settings → Files), scanning and
@@ -36,14 +46,17 @@ rendering in hostd (`apps/hostd/src/artifacts.ts`), `ArtifactService` on the hub
 `<dataDir>/previews`, served at `/api/previews` with a sandbox CSP; working copies of other computers' files in
 `<dataDir>/copies` with a hash manifest, sent back only on request); tests use `fixtures/fake-kicad-cli.mjs`.
 Sessions across several locations (roadmap 14): `Session.locations`, `sessions.setLocations`; same-computer ones are
-extra directories, other computers' ones reach Claude through the `projai_locations` MCP server in hostd
-(`locationTools.ts` → hub `location.tool` → hostd `locationFiles.ts` there); pure helpers in contracts `locations.ts`.
+`--add-dir` in a terminal, all of them are named in the context the SessionStart hook gives Claude
+(`SessionManager.context`), and the plugin's location tools reach them (hub `location.tool` → hostd `locationFiles.ts`
+there); pure helpers in contracts `locations.ts`.
 Worktrees (roadmap 17, replacing work-item workspaces): `git worktree add` per session or work item (`worktrees.*`,
 hostd `vcs.checkout*`, `WorktreeService`, `Repo.worktreeOf`, `worktreePath` in contracts `worktrees.ts`); removed
 worktrees keep their instance archived (`Repo.archived`: hidden from lists, polling and scans). Sessions linked to work
-items keep a gzip Markdown log on the hub's computer only (`LogService`, `logs.*`, `/api/logs/<id>`), pruned oldest
-first to `HubSettings.logs` (Settings → Logs). Skill directories (Settings → Skills, `HubSettings.skillDirs`): read on their computers by `SkillService`, installed per
-agent computer by hostd `skills.ts` as a `projai-skills` plugin for Claude; ACP agents get `skillsContext` paths.
+items keep a gzip Markdown log on the hub's computer only (`LogService`, `logs.*`, `/api/logs/<id>`; the conversation is
+read from Claude's own history, `sessions.history` → hostd `claude.history`), pruned oldest first to `HubSettings.logs`
+(Settings → Logs). Skill directories (Settings → Skills, `HubSettings.skillDirs`): read on their computers by
+`SkillService`, carried by the `projai` plugin to every computer (`IntegrationService` reinstalls when they change);
+Grok gets their paths as `--rules`.
 Agents can be installed from projAI on Linux, macOS and Windows computers (`agents.install`, hostd `install.ts`,
 `installCommand` in contracts); hostd adds the login-shell/registry PATH and installer folders to its own PATH.
 Sidebar: a Sessions section (active sessions of every project) above the Projects section; project groups
@@ -68,9 +81,10 @@ instances and sessions can (optionally) be associated with their work items.
 packages/contracts   zod data model, RPC method tables, RPC peer, pure git/VS Code helpers (TS source, no build)
 packages/plugin-api  types for UI plugins (TS source, no build)
 apps/hostd           per-machine daemon, JSON-RPC over stdio, bundled to one file and copied to remote hosts;
-                     runs agent CLIs as ACP clients (src/agents.ts, src/jsonrpc.ts) and Claude Code via the
-                     Agent SDK (src/claude.ts)
-apps/hub             server: node:sqlite store, host connections, repo status polling, SessionManager, WebSocket API;
+                     installs projAI's Claude plugin (integration.ts), passes hook events on (native.ts), answers the
+                     plugin over a local socket (bridge.ts); `hostd mcp` is the plugin's MCP server (mcpStdio.ts)
+apps/hub             server: node:sqlite store, host connections, repo status polling, SessionManager (opens sessions,
+                     follows hook events), IntegrationService, WebSocket API;
                      remote access (frontend.ts listeners, deviceAuth.ts pairing, remoteAccess.ts, tailscale.ts),
                      background service (service.ts), Web Push (push.ts)
 apps/web             React 19 + Vite + TanStack Router + Tailwind v4 + Base UI + zustand
@@ -93,69 +107,62 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
   `StartupWMClass`)
 - CI (`.github/workflows/ci.yml`): typecheck, build and `pnpm test` on Ubuntu and Windows for every push. Results
   can't be read from the cloud container (no working `gh` login); ask the user for the run's log.
-- `pnpm test`: vitest; end-to-end tests run a real hub and hostd against temp git repos, and drive a scripted ACP
-  agent (`apps/hub/test/fixtures/fake-agent.mjs`, built on the official SDK) through every session feature
-- Try the UI without real agents: start the hub with
-  `PROJAI_AGENT_GEMINI="node $PWD/apps/hub/test/fixtures/fake-agent.mjs"` (absolute: agents start in the repo
-  folder), then pick "Gemini CLI". Prompts: `use tool`,
-  `wait`, `crash`, or anything else.
+- `pnpm test`: vitest; end-to-end tests run a real hub and hostd (the built bundle: `pnpm build` first) against temp
+  repos, with a fake `claude` (`apps/hub/test/fixtures/fake-claude.mjs`: the `plugin` commands, and sessions that run
+  the installed plugin's hooks) opened through a fake terminal and opener; helpers in `fixtures/nativeSessions.ts`
+  (`useFakeClaude`, `runTurn`). vitest sets `PROJAI_AUTO_INTEGRATION=0`; tests must also set `PROJAI_HOSTD_HOME` (via
+  `useFakeClaude`) before they run Claude sessions, so nothing touches the real `~/.claude` or `~/.projai`.
+- Try the UI next to the real hub: run `node apps/hub/dist/hub.js` with `PROJAI_PORT`, `PROJAI_REMOTE_PORT`,
+  `PROJAI_HOME`, `PROJAI_HOSTD_HOME` (or its hostd takes over the real bridge socket and events) and
+  `PROJAI_AUTO_INTEGRATION=0`.
 
 ## Conventions
 
 - **Contracts first.** Every hub or hostd method is declared in `packages/contracts/src/api.ts` (zod params and
   result) before it is implemented. Servers validate params against the table; clients get types from it.
 - **The hub owns state and the UI renders the snapshot.** Mutations go through hub methods, and the hub pushes a
-  fresh `snapshot` to every client. Transcripts are the one exception: they are too big for the snapshot, so the
-  UI loads an open session's events and applies `sessionEvents` pushes (`useTranscript` in `apps/web/src/hub.ts`).
+  fresh `snapshot` to every client. A session's recorded events (your prompts and turn ends, with times) are the one
+  exception: the UI loads them and applies `sessionEvents` pushes (`useTranscript` in `apps/web/src/hub.ts`).
   Don't add other client-side caches of server state.
-- **Agents: ACP, except Claude.** Gemini, OpenCode and Grok (and any new agent) run in ACP mode: add them in
-  `packages/contracts/src/agents.ts` (command candidates plus an install hint). **Claude Code does not use ACP**, by
-  the user's decision: hostd drives the user's installed `claude` through `@anthropic-ai/claude-agent-sdk`
-  (`apps/hostd/src/claude.ts`, mapping in `claudeMap.ts`), translating SDK messages into the same `session/update`
-  shapes, so the hub, transcript and UI stay agent-agnostic. Don't reintroduce `claude-agent-acp`. Keep raw updates
-  in the transcript and teach `reduceTranscript` new update kinds; unknown kinds must be ignored, not errors.
-- **Model/mode pickers are agent-neutral** (`SessionControls`): Claude fills them from the SDK, ACP agents from
-  session modes and the `"model"` config option (`apps/hostd/src/acpControls.ts`). Agents report changes with a
-  `controls_update` update, which the hub stores on the session instead of the transcript.
-- **Usage and the queue live on the session, not the transcript** (`usage`, `queue`, `queuePaused`). Agents report
-  context/cost as `usage_update` and limits as `rate_limit_update`; the hub stores them and doesn't record them.
-  The queue only auto-sends after a normal turn end; never auto-send after a stop, failure or exit.
-- **Steering (Claude only):** a message sent while a Claude session works goes straight in (`agent.steer`; Claude
-  Code folds it into the running turn) and is recorded with `steered: true`; Alt+Enter or `queue: true` queues it
-  instead. Stop interrupts with `cancelQueued` so unread steered messages die with the turn. Turns nobody prompted
-  (Monitor events, background tasks, a steer that missed its turn) are reported as `agent.selfTurn`; the hub sets
-  the session running/idle from them unless one of your prompts is in flight (`prompting`).
-- **Real Claude calls cost the user's plan quota** (the container's account was at 92% of its 5-hour limit when
-  usage display was built). Prefer the scripted `query` tests; ask before any real-Claude verification.
-- **Claude-only features live in the Claude driver** (questions via `canUseTool("AskUserQuestion")`, info command
-  output, rewind via file checkpoints and forked resumes). Every prompt carries a `messageId` and every
-  `turn_end` a `checkpoint`; don't drop them. Rewind planning is the pure `planRewind` in contracts.
-  Terminal sessions are imported with the SDK's `listSessions`/`getSessionMessages` (local files, no model calls),
-  mapped by `historyEvents` in `claudeMap.ts`; keep it in step with the live mapping in `claude.ts`.
-- **Subagents and tasks:** subagent messages arrive as `subagent_update` (wrapping a step) and Claude Code's task
-  messages as `task_update`; the reducer attaches both to the parent tool card (`steps`, `task`). Effort is an
-  optional `efforts`/`effort` pair on `SessionControls` (Claude: `applyFlagSettings`; ACP: `thought_level` option).
+- **projAI never drives an agent.** No Agent SDK `query`, no ACP: by the user's decision the native apps are better,
+  and rebuilding their steering, context, rewind and pickers isn't worth it. Agents are in
+  `packages/contracts/src/agents.ts` (`command` plus an install hint); how each CLI is started is `launchArgs` in
+  contracts `native.ts`. Opening is local-only (`sessions.open`): `claude://` links via `openUrl`, CLIs via
+  `openInTerminal` (`actions.ts`). Hub methods for opening and the plugin go in `LOCAL_ONLY_METHODS`.
+- **What projAI knows of a session comes from Claude's hooks** (`hookEffect` in contracts): SessionStart → idle,
+  UserPromptSubmit → running (recorded as `user`, which also titles it), Notification `permission_prompt` →
+  awaiting-approval (push), Stop → idle (`turn_end`, push if wanted), SessionEnd → stopped. A hook event belongs to the
+  session with that `agentSessionId`, else to one projAI just opened in that folder (a claim, for the desktop app,
+  which picks its own ids), else to a new session of the project whose location holds the folder (sessions you start
+  yourself are adopted; the deepest location wins, `locationOf`). Old events replayed after projAI was closed update
+  status but don't notify. Sessions outlive the hub: don't mark them stopped on restart.
+- **The plugin applies to every Claude session on a computer**, so it must stay harmless outside projAI: the hook
+  script always exits 0 and only appends a line (plus a short bridge call at SessionStart); the MCP server lists no
+  tools outside project folders. hostd copies itself into the plugin (`hostd.cjs`) so the MCP server survives hostd
+  updates; the plugin's version is a hash of its files, so any change is installed with `claude plugin update`.
+- **Real Claude calls cost the user's plan quota.** Tests use the fake `claude`; ask before any real-Claude
+  verification, and let the user click anything that opens their real Claude app.
+- Claude Code conversations are read with the Agent SDK's `listSessions`/`getSessionMessages` (local files, no model
+  calls; the SDK is in hostd only for this), mapped by `historyEvents` in `claudeMap.ts`: for adding terminal
+  conversations (`sessions.importClaude`), "Show the conversation", logs and report summaries.
 - **Settings** (gear, bottom left; `apps/web/src/SettingsView.tsx`) has sections General, Notifications, Computers,
   Agents, Trackers, Files, Skills, Logs and Remote access. Hub-wide preferences are `HubSettings` in the snapshot (`settings.update` to change; the
   hub stores them in its `settings` table). Add new preferences there rather than in browser storage, and add a
   section to `SECTIONS` for new configuration UI. Zustand selectors must not return a fresh `[]`/`{}` (use a shared
   constant), or React re-renders forever.
-- **Session Details panel** (`apps/web/src/session/DetailsPanel.tsx`): the collapsible column right of the transcript
+- **Session page** (`apps/web/src/session/SessionView.tsx`): Open/Continue (in the usual place, the other in a menu;
+  hidden on phones), what the session is doing, your messages with times, and the conversation from Claude's history.
+- **Session Details panel** (`apps/web/src/session/DetailsPanel.tsx`): the collapsible column right of the session page
   (a drawer on phones) with project, where it runs, other locations, work items, worktree and session info. New
   per-session features go in as a section in `DETAIL_SECTIONS` (return null to hide it); its open/folded state is
   `HubSettings.sessionPanel`.
 - **Session lists** are ordered by `groupSessions` (contracts): pinned, open, then completed. Use it for any new
   session list. The sidebar's Sessions section lists every project's active (not completed) sessions, waiting-for-you ones
   first (`activeSessions`); the project
-  tree below it shows projects, instances and folders only; a project's page lists all its sessions. `renamed` sessions keep their title; completing ends an idle agent and unpins.
-- **Attachments:** images are uploaded to the hub (`attachments.upload`, files in `<dataDir>/attachments`) and
-  messages carry only references; the hub reads them at send time. `@path` mentions are parsed from the text
-  (`parseMentions` in contracts) and read by hostd on the repo's machine. ACP agents only get image or embedded
-  blocks their `promptCapabilities` allow. Tests: `CLAUDE_CONFIG_DIR` points the SDK at a fake session file.
-- **The Agent SDK is bundled into hostd** (CJS, with an `import.meta.url` shim in the build script). Its
-  per-platform Claude Code binaries (~380 MB each) are stripped by `.pnpmfile.cjs`; projAI always passes
-  `pathToClaudeCodeExecutable`. Keep `systemPrompt: { type: "preset", preset: "claude_code" }` and
-  `settingSources: ["user", "project", "local"]`, or Claude stops behaving like the user's terminal `claude`.
+  tree below it shows projects, instances and folders only; a project's page lists all its sessions. `renamed` sessions keep their title; completing unpins.
+- **The Agent SDK is bundled into hostd** (CJS, with an `import.meta.url` shim in the build script), for reading
+  history only. Its per-platform Claude Code binaries (~380 MB each) are stripped by `.pnpmfile.cjs`. Tests:
+  `CLAUDE_CONFIG_DIR` points it at fake session files.
 - **Remote access is a separate listener.** Never relax the local listener's checks to make remote work. New hub
   methods are available to paired devices by default; add them to `LOCAL_ONLY_METHODS` if they change remote access
   or act on the desktop itself (launching programs). UI for such features is hidden when `client.remote` is true.
@@ -200,7 +207,7 @@ Don't build plugins unless asked.**
   @anthropic-ai/claude-code`). Gemini/OpenCode have no credentials here, so they stop at the first model call.
   **Claude is different:** this container's environment and network give child processes working Claude access, so
   a real `claude` started by tests makes real model calls on the user's account. Keep real-Claude runs to a few
-  deliberate, tiny prompts and say so; automated tests use the scripted `query` in `apps/hostd/test/claude.test.ts`.
+  deliberate, tiny prompts and say so; automated tests use the fake `claude` in `apps/hub/test/fixtures/`.
 - No Tailscale and no systemd here: remote access is tested with `apps/hub/test/fixtures/fake-tailscale.mjs`
   (`PROJAI_TAILSCALE` points at it; it reports node "box.tail123.ts.net" at 127.0.0.1), and phone views with
   Playwright device emulation against the remote listener on 127.0.0.1:4318.

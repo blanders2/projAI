@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { resolveAgentCommand } from "../src/agents.ts";
+import { resolveAgentCommand } from "../src/which.ts";
 import { augmentPath, installAgent, userPathDirs } from "../src/install.ts";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-install-"));

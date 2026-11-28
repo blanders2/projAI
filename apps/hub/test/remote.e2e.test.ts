@@ -119,10 +119,14 @@ describe("remote access", () => {
     await expect(phone.client.call("remote.createPairing", {})).rejects.toThrow(/Not available/);
     await expect(phone.client.call("actions.openInShell", { repoId: "x" })).rejects.toThrow(/Not available/);
 
-    // Images sent with messages: only paired devices may download them.
+    await expect(phone.client.call("sessions.open", { sessionId: "x" })).rejects.toThrow(/Not available/);
+
+    // Images sent with messages in older sessions: only paired devices may download them.
     const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-    const image = await phone.client.call("attachments.upload", { name: "dot.png", mimeType: "image/png", data: PNG });
-    const url = `http://127.0.0.1:${remotePort}/api/attachments/${image.id}`;
+    const id = "0b0b0b0b-0000-4000-8000-000000000000.png";
+    fs.mkdirSync(path.join(tmp, "data", "attachments"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "data", "attachments", id), Buffer.from(PNG, "base64"));
+    const url = `http://127.0.0.1:${remotePort}/api/attachments/${id}`;
     expect((await fetch(url)).status).toBe(401);
     expect((await fetch(url, { headers: { cookie } })).status).toBe(200);
     phone.ws.close();

@@ -19,7 +19,8 @@ import {
   type Snapshot,
   type WireMessage,
 } from "@projai/contracts";
-import { installedTerminals, openInEditor, openInShell } from "./actions.ts";
+import { installedTerminals, openInEditor, openInShell, openInTerminal, openUrl } from "./actions.ts";
+import { IntegrationService } from "./integrationService.ts";
 import { AttachmentStore } from "./attachments.ts";
 import { DeviceAuth } from "./deviceAuth.ts";
 import { closeServer, createFrontend, HUB_VERSION, listen, type ClientIdentity } from "./frontend.ts";
@@ -112,23 +113,32 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
   const hosts: HostManager = new HostManager(
     store,
     changed,
-    (hostId) => statuses.refreshHost(hostId, true),
+    (hostId) => {
+      void statuses.refreshHost(hostId, true);
+      integration.onConnected(hostId);
+    },
     (hostId, msg) => log(`[${store.getHost(hostId)?.name ?? hostId}] ${msg}`),
     {
-      onNotification: (hostId, method, params) => sessions.onHostNotification(hostId, method, params),
-      onDisconnected: (hostId, reason) => sessions.onHostDisconnected(hostId, reason),
-      // The agents' work-item tools: hostd forwards each call, keyed by session.
-      handlers: {
-        // Location tools: the session's agent works in a location on another computer.
-        "location.tool": ({ key, tool, input }) => sessions.locationTool(key, tool, input),
-        "workItem.tool": async ({ key, tool, input }) => {
+      // What a computer's hostd asks: hook events from Claude sessions there, and the projAI tools (by the folder the
+      // session works in).
+      handlers: (hostId) => ({
+        "native.events": ({ events }) => {
+          sessions.onHookEvents(hostId, events);
+          return { ok: true as const };
+        },
+        "native.context": ({ sessionId, cwd }) => ({ context: sessions.context(hostId, sessionId, cwd) }),
+        "native.scope": ({ cwd }) => ({ inProject: sessions.inProject(hostId, cwd) }),
+        "location.tool": ({ cwd, tool, input }) => sessions.locationTool(hostId, cwd, tool, input),
+        "workItem.tool": async ({ cwd, tool, input }) => {
+          const session = sessions.sessionAt(hostId, cwd);
+          if (!session) return { text: "No projAI session works in this folder", isError: true };
           try {
-            return await trackers.tool(key, tool, input);
+            return await trackers.tool(session.id, tool, input);
           } catch (err) {
             return { text: err instanceof Error ? err.message : String(err), isError: true };
           }
         },
-      },
+      }),
     },
   );
   const intervalsFrom = (s: HubSettings): PollIntervals => ({ statusMs: s.statusIntervalSec * 1000, fetchMs: s.fetchIntervalMin * 60_000 });
@@ -141,8 +151,15 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     log,
     (repoId) => statuses.list().find((s) => s.repoId === repoId)?.vcs?.branch ?? null,
     opts.trackerClient,
-    (sessionId) => void sessions.syncWorkItemTools(sessionId),
   );
+  /** What a session's agent is told about its work items. */
+  const workItemContext = (sessionId: string): string | null => {
+    const links = trackers.data.listLinks().filter((l) => l.sessionId === sessionId);
+    const main = links.find((l) => l.main) ?? links[0];
+    if (!main) return null;
+    const name = `${main.itemRef === "local" ? "" : `${main.itemRef} `}"${main.itemTitle}"${main.itemUrl ? ` (${main.itemUrl})` : ""}`;
+    return `This session works on the work item ${name}. Use the projai MCP tools for it (read_work_item, comment_on_work_item, set_work_item_status, log_time_on_work_item), as the work-item skill describes.`;
+  };
   const sessions: SessionManager = new SessionManager(
     store,
     hosts,
@@ -171,12 +188,15 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
         url: `/sessions/${session.id}`,
       });
     },
-    attachments,
-    (sessionId) => trackers.sessionHasItems(sessionId),
-    () => artifacts.exports(),
-    () => skills.bundle(),
+    {
+      openUrl,
+      openInTerminal: (argv, cwd, host, title) => openInTerminal(argv, cwd, host, title, store.getHubSettings().terminal),
+    },
+    workItemContext,
+    async () => (await skills.bundle()).bundle?.skills ?? [],
   );
   const skills = new SkillService(store, hosts, log);
+  const integration: IntegrationService = new IntegrationService(store, hosts, skills, log, changed);
   const compare = new CompareService(store, hosts, dataDir, log, artifacts);
   /** A checkout's current revision (from the poller, else asked), so a session's changes can be compared later. */
   const revisionOf = async (repoId: string): Promise<string | null> => {
@@ -196,7 +216,8 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     const l = links.find((x) => x.main) ?? links[0];
     return l ? { key: l.itemKey, ref: l.itemRef, title: l.itemTitle, url: l.itemUrl } : null;
   };
-  const logs = new LogService(store, dataDir, changed, log, mainItemOf);
+  const logs = new LogService(store, dataDir, changed, log, mainItemOf, (sessionId) => sessions.history(sessionId));
+  trackers.historyOf = (sessionId) => sessions.history(sessionId);
   const worktrees: WorktreeService = new WorktreeService(store, hosts, changed, log, {
     sessions,
     logs,
@@ -213,11 +234,6 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       for (const id of ids) statuses.forget(id);
     },
   });
-  /** Stops the agents of sessions that are about to disappear with their repo or project. */
-  const stopSessionsWhere = async (match: (s: { repoId: string; projectId: string }) => boolean) => {
-    await Promise.all(store.listSessions().filter(match).map((s) => sessions.stop(s.id).catch(() => {})));
-  };
-
   const repoAndHost = (repoId: string) => {
     const repo = store.getRepo(repoId);
     if (!repo) throw new Error("No such repo");
@@ -238,6 +254,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       const current = store.getHubSettings();
       const next = HubSettingsSchema.parse({ ...current, ...patch, notify: { ...current.notify, ...(patch.notify ?? {}) } });
       store.saveHubSettings(next);
+      integration.onSettings(current, next);
       if (patch.logs) logs.prune();
       if (!opts.intervals) statuses.setIntervals(intervalsFrom(next));
       changed();
@@ -351,8 +368,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       changed();
       return p;
     },
-    "projects.remove": async ({ projectId }) => {
-      await stopSessionsWhere((s) => s.projectId === projectId);
+    "projects.remove": ({ projectId }) => {
       for (const r of store.listRepos()) if (r.projectId === projectId) statuses.forget(r.id);
       store.removeProject(projectId);
       changed();
@@ -460,8 +476,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       void artifacts.scan(repo.id);
       return repo;
     },
-    "repos.remove": async ({ repoId }) => {
-      await stopSessionsWhere((s) => s.repoId === repoId);
+    "repos.remove": ({ repoId }) => {
       store.removeRepo(repoId);
       statuses.forget(repoId);
       changed();
@@ -484,59 +499,27 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     "sessions.create": async ({ repoId, agent, locations }) => {
       // Before the agent starts: the revision its changes are compared against.
       const base = await revisionOf(repoId);
-      const s = await sessions.create(repoId, agent, locations ?? []);
+      const s = sessions.create(repoId, agent, locations ?? []);
       if (base) {
         store.updateSession(s.id, { baseRevision: base });
         changed();
       }
       return store.getSession(s.id) ?? s;
     },
+    "sessions.open": ({ sessionId, in: where, prompt }) => sessions.open(sessionId, where, prompt),
     "sessions.setLocations": ({ sessionId, repoIds }) => sessions.setLocations(sessionId, repoIds),
-    "sessions.prompt": ({ sessionId, text, attachments: images, queue }) => sessions.prompt(sessionId, text, images ?? [], queue === true),
     "sessions.claudeHistory": async ({ repoId }) => ({ sessions: await sessions.claudeHistory(repoId) }),
     "sessions.importClaude": ({ repoId, claudeSessionId }) => sessions.importClaude(repoId, claudeSessionId),
-    "attachments.upload": ({ name, mimeType, data }) => attachments.save(name, mimeType, data),
-    "sessions.dequeue": async ({ sessionId, id, send }) => {
-      await sessions.dequeue(sessionId, id, send);
-      return { ok: true as const };
-    },
-    "sessions.cancel": async ({ sessionId }) => {
-      await sessions.cancel(sessionId);
-      return { ok: true as const };
-    },
-    "sessions.respondPermission": async ({ sessionId, requestId, optionId }) => {
-      await sessions.respondPermission(sessionId, requestId, optionId);
-      return { ok: true as const };
-    },
-    "sessions.setModel": async ({ sessionId, model }) => {
-      await sessions.setControl(sessionId, "model", model);
-      return { ok: true as const };
-    },
-    "sessions.setMode": async ({ sessionId, mode }) => {
-      await sessions.setControl(sessionId, "mode", mode);
-      return { ok: true as const };
-    },
-    "sessions.setEffort": async ({ sessionId, effort }) => {
-      await sessions.setControl(sessionId, "effort", effort);
-      return { ok: true as const };
-    },
-    "sessions.mcpStatus": async ({ sessionId }) => ({ servers: await sessions.mcp(sessionId) }),
-    "sessions.mcpAction": async ({ sessionId, server, action }) => ({ servers: await sessions.mcp(sessionId, { server, action }) }),
-    "sessions.answerQuestion": async ({ sessionId, requestId, answers }) => {
-      await sessions.answerQuestion(sessionId, requestId, answers);
-      return { ok: true as const };
-    },
-    "sessions.rewind": ({ sessionId, seq, conversation, code }) => sessions.rewind(sessionId, seq, conversation, code),
-    "sessions.stop": async ({ sessionId }) => {
-      await sessions.stop(sessionId);
-      return { ok: true as const };
-    },
+    "sessions.history": async ({ sessionId }) => ({ events: (await sessions.history(sessionId)) ?? [] }),
     "sessions.remove": async ({ sessionId }) => {
       // A session linked to a work item keeps its log (on this computer) after it's deleted.
-      logs.trySave(sessionId);
+      await logs.trySave(sessionId);
       await sessions.remove(sessionId);
       return { ok: true as const };
     },
+    "integration.status": async () => ({ hosts: await integration.status() }),
+    "integration.install": ({ hostId }) => integration.install(hostId),
+    "integration.remove": ({ hostId }) => integration.remove(hostId),
     "sessions.rename": ({ sessionId, title }) => {
       sessions.rename(sessionId, title);
       return { ok: true as const };
@@ -547,7 +530,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     },
     "sessions.setCompleted": async ({ sessionId, completed }) => {
       await sessions.setCompleted(sessionId, completed);
-      if (completed) logs.trySave(sessionId);
+      if (completed) void logs.trySave(sessionId);
       return { ok: true as const };
     },
     "sessions.transcript": ({ sessionId }) => ({ events: sessions.transcript(sessionId) }),

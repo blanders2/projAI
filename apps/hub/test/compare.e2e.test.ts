@@ -14,7 +14,6 @@ import { startHub, type RunningHub } from "../src/hub.ts";
  */
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-compare-"));
-const fakeAgent = fileURLToPath(new URL("./fixtures/fake-agent.mjs", import.meta.url));
 const fakeDiff = fileURLToPath(new URL("./fixtures/fake-diff.mjs", import.meta.url));
 const diffLog = path.join(tmp, "diff.log");
 let hub: RunningHub;
@@ -36,8 +35,6 @@ async function nextDiff(n: number): Promise<Seen> {
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, stdio: "pipe" }).toString();
 
 beforeAll(async () => {
-  process.env.PROJAI_AGENT_GEMINI = JSON.stringify([process.execPath, fakeAgent]);
-  process.env.FAKE_AGENT_STATE = path.join(tmp, "fake-agent-state.json");
   process.env.FAKE_DIFF_LOG = diffLog;
   hub = await startHub({ port: 0, dataDir: path.join(tmp, "data"), webDist: null, log: () => {} });
   ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws`);
@@ -58,7 +55,6 @@ beforeAll(async () => {
 afterAll(async () => {
   ws?.close();
   await hub?.close();
-  delete process.env.PROJAI_AGENT_GEMINI;
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

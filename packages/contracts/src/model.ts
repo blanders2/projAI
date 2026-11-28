@@ -159,52 +159,10 @@ export type DirListing = z.infer<typeof DirListing>;
 export const AgentKind = z.enum(["claude", "opencode", "gemini", "grok"]);
 export type AgentKind = z.infer<typeof AgentKind>;
 
-/** One choice in a session's model or mode picker. */
-export const ControlChoice = z.object({ id: z.string(), name: z.string(), description: z.string().nullable() });
-export type ControlChoice = z.infer<typeof ControlChoice>;
-
-/**
- * What the agent lets you switch mid-session, and what's selected. Claude: its models and permission modes
- * (Ask / Accept edits / Plan / Bypass). ACP agents: their session modes and "model" config option, if any.
- * `model`/`mode` are also remembered and reapplied when a stopped session resumes.
- */
-export const SessionControls = z.object({
-  models: z.array(ControlChoice),
-  model: z.string().nullable(),
-  modes: z.array(ControlChoice),
-  mode: z.string().nullable(),
-  /** Thinking effort (Claude: the model's effort levels; ACP: a "thought_level" config option). Empty: none. */
-  efforts: z.array(ControlChoice).optional(),
-  effort: z.string().nullable().optional(),
-});
-export type SessionControls = z.infer<typeof SessionControls>;
-
 export const Money = z.object({ amount: z.number(), currency: z.string() });
 export type Money = z.infer<typeof Money>;
 
-/**
- * How much the session is using. Claude: context from getContextUsage(), cost summed from its turns
- * (API-equivalent; subscription plans aren't billed per token), rate limits from rate_limit_event.
- * ACP agents: their usage_update (context used/size, running cost).
- */
-export const SessionUsage = z.object({
-  contextUsed: z.number().nullable(),
-  contextSize: z.number().nullable(),
-  cost: Money.nullable(),
-  rateLimit: z
-    .object({
-      status: z.enum(["ok", "warning", "limited"]),
-      /** e.g. "five_hour", "seven_day" */
-      window: z.string().nullable(),
-      /** 0..1 */
-      utilization: z.number().nullable(),
-      resetsAt: z.string().nullable(),
-    })
-    .nullable(),
-});
-export type SessionUsage = z.infer<typeof SessionUsage>;
-
-/** Per-turn numbers shown under a reply. */
+/** Per-turn numbers (kept in transcripts read from an agent's history). */
 export const TurnStats = z.object({
   durationMs: z.number().nullable(),
   inputTokens: z.number().nullable(),
@@ -213,36 +171,25 @@ export const TurnStats = z.object({
 });
 export type TurnStats = z.infer<typeof TurnStats>;
 
-/**
- * An image sent with a message. It is uploaded to the hub first (`attachments.upload`), stored there, and read
- * back when the message goes out. (Files are sent by @-mentioning them in the text; see mentions.ts.)
- */
+/** An image that was sent with a message (in transcripts from before sessions ran in the agents' own apps). */
 export const Attachment = z.object({ kind: z.literal("image"), id: z.string(), name: z.string(), mimeType: z.string() });
 export type Attachment = z.infer<typeof Attachment>;
-export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
-/** Claude rejects larger images; the UI scales them down first. */
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-
-/** An image as an agent receives it. */
-export const PromptImage = z.object({ mimeType: z.string(), data: z.string() });
-export type PromptImage = z.infer<typeof PromptImage>;
-
-/** A message typed while the agent was busy; sent when the current turn ends. */
-export const QueuedMessage = z.object({ id: z.string(), text: z.string(), attachments: z.array(Attachment).optional() });
-export type QueuedMessage = z.infer<typeof QueuedMessage>;
 
 /**
- * starting           agent process launching / session being created or resumed
- * idle               ready for a prompt
+ * Sessions run in the agent's own app (Claude's desktop app, or its CLI in a terminal); projAI follows them through
+ * the hooks of its Claude plugin (see native.ts).
+ *
+ * starting           projAI opened the agent and waits for it to report the session (you may need to confirm the folder)
+ * idle               open, waiting for you
  * running            a turn is in progress
- * awaiting-approval  the agent is blocked on a permission prompt
- * stopped            no agent process (stopped by the user, app restarted, host dropped); resumable if canResume
- * error              could not start; see `error`
+ * awaiting-approval  the agent waits for your permission (answer it in the agent's window)
+ * stopped            not open anywhere that projAI knows of; Open continues it
+ * error              could not be opened; see `error`
  */
 export const SessionStatus = z.enum(["starting", "idle", "running", "awaiting-approval", "stopped", "error"]);
 export type SessionStatus = z.infer<typeof SessionStatus>;
 
-/** An agent session working out of one repo. The agent runs on the repo's host. */
+/** An agent session working out of one location. The agent runs on that location's computer. */
 export const Session = z.object({
   id: z.string(),
   projectId: z.string(),
@@ -254,28 +201,12 @@ export const Session = z.object({
   agent: AgentKind,
   title: z.string(),
   status: SessionStatus,
-  /** The agent's own session id (ACP), used to resume. */
-  acpSessionId: z.string().nullable(),
-  /** "gemini-cli 0.70.0", as the agent reported itself. */
-  agentInfo: z.string().nullable(),
-  /** The agent supports session/load, so a stopped session can be continued. */
-  canResume: z.boolean(),
-  /** The agent accepts images in messages (Claude does; ACP agents say so when they start). */
-  acceptsImages: z.boolean(),
+  /** The agent's own session id (Claude Code's, Grok's), used to continue it. Null until it is known. */
+  agentSessionId: z.string().nullable(),
+  /** The folder the agent reported working in, when it isn't the location itself (e.g. a worktree the agent made). */
+  agentCwd: z.string().nullable(),
   error: z.string().nullable(),
-  /** Model and mode pickers; null until the agent has started once. */
-  controls: SessionControls.nullable(),
-  usage: SessionUsage.nullable(),
-  /** Messages waiting for the current turn to end, oldest first. */
-  queue: z.array(QueuedMessage),
-  /** The queue stopped auto-sending (after you stopped a turn or it failed); send or clear it yourself. */
-  queuePaused: z.boolean(),
-  /**
-   * The agent's guess at your next message (Claude's prompt suggestions), offered in the message box after a turn;
-   * cleared when you send. Null when there is none, or suggestions are off (`HubSettings.promptSuggestions`).
-   */
-  suggestion: z.string().nullable(),
-  /** You named it: automatic titles (first message, the agent's suggestion) no longer replace it. */
+  /** You named it: automatic titles (from your first message) no longer replace it. */
   renamed: z.boolean(),
   /** Pinned to the top of its project's session list; pinned sessions keep the order they were pinned in. */
   pinnedAt: z.string().nullable(),
@@ -357,19 +288,6 @@ export type SessionEvent = z.infer<typeof SessionEvent>;
 export const StoredEvent = z.object({ seq: z.number().int(), ts: z.string(), event: SessionEvent });
 export type StoredEvent = z.infer<typeof StoredEvent>;
 
-/** An MCP server as the agent sees it (Claude Code's mcpServerStatus). */
-export const McpServer = z.object({
-  name: z.string(),
-  /** connected | failed | needs-auth | pending | disabled */
-  status: z.string(),
-  error: z.string().nullable(),
-  /** Where it is configured: user, project, local, plugin, claudeai, ... */
-  scope: z.string().nullable(),
-  version: z.string().nullable(),
-  tools: z.array(z.string()),
-});
-export type McpServer = z.infer<typeof McpServer>;
-
 /** A Claude Code conversation found on the repo's machine (e.g. one you had in the terminal). */
 export const ClaudeHistorySession = z.object({
   claudeSessionId: z.string(),
@@ -385,7 +303,7 @@ export type ClaudeHistorySession = z.infer<typeof ClaudeHistorySession>;
 export const AgentAvailability = z.object({
   kind: AgentKind,
   available: z.boolean(),
-  /** The command that will be run, e.g. ["gemini", "--acp"]. */
+  /** The command that starts it, e.g. ["/home/me/.local/bin/claude"]. */
   command: z.array(z.string()),
   /** How to install it when unavailable. */
   hint: z.string().nullable(),
@@ -411,8 +329,13 @@ export const HubSettings = z.object({
   diffTool: z.array(z.string().min(1)).min(1).nullable(),
   /** The terminal "Open in shell" uses on the computer running projAI, with {cwd} {title} {command}; null: the first found. */
   terminal: z.array(z.string().min(1)).min(1).nullable(),
-  /** Claude suggests your next message after each turn (greyed out in the message box; Tab takes it). */
-  promptSuggestions: z.boolean(),
+  /** Where Claude sessions open on this computer: Claude's desktop app, or the `claude` CLI in your terminal. */
+  claudeOpenIn: z.enum(["app", "terminal"]),
+  /**
+   * projAI's Claude plugin (shared skills, status hooks, the projAI tools) is kept installed for Claude Code on every
+   * connected computer. Off: projAI removes it, and no longer sees what sessions are doing.
+   */
+  claudeIntegration: z.boolean(),
   /** The session window's Details panel (left): shown or not on wide screens, and which sections are folded up. */
   sessionPanel: z.object({ open: z.boolean(), collapsed: z.array(z.string()) }),
   /** The sidebar's sections ("sessions": active sessions of every project, "projects") that are folded up. */
@@ -441,7 +364,8 @@ export const DEFAULT_SETTINGS: HubSettings = {
   sidebar: { collapsed: [] },
   diffTool: null,
   terminal: null,
-  promptSuggestions: true,
+  claudeOpenIn: "app",
+  claudeIntegration: true,
   notify: { approvals: true, turnEnd: false, failures: true },
 };
 

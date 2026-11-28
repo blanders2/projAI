@@ -1,25 +1,17 @@
 import { z } from "zod";
 import {
   AgentAvailability,
-  Attachment,
   ClaudeHistorySession,
-  McpServer,
-  PromptImage,
   AgentKind,
   DirListing,
   Host,
   HubSettings,
-  AgentQuestion,
-  PermissionOption,
   Platform,
-  QuestionAnswers,
   Project,
   ProjectGroup,
   PushSubscriptionInfo,
   RemoteMode,
   RemoteStatus,
-  SessionControls,
-  TurnStats,
   Repo,
   VcsKind,
   VcsStatus,
@@ -33,7 +25,8 @@ import { GitSshCheck, TrackerAuth } from "./githubAuth.ts";
 import { ChangedFile } from "./compare.ts";
 import { SessionLog } from "./worktrees.ts";
 import { SkillBundle, SkillInfo } from "./skills.ts";
-import { AgentLocations, LocationToolName, ReadMention } from "./locations.ts";
+import { LocationToolName } from "./locations.ts";
+import { HookEvent, IntegrationStatus } from "./native.ts";
 import {
   LocalItemKind,
   ProjectTracker,
@@ -69,7 +62,6 @@ const ReportParams = z.object({
 export type MethodTable = Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 const Ok = z.object({ ok: z.literal(true) });
-const McpAction = z.enum(["reconnect", "enable", "disable"]);
 
 /** Hub <-> UI (web or desktop), over WebSocket. */
 export const HubMethods = {
@@ -347,12 +339,6 @@ export const HubMethods = {
     result: z.object({ files: z.array(z.string()) }),
   },
 
-  /** Stores an image to send with a message. `data` is base64. Shown again at /api/attachments/<id>. */
-  "attachments.upload": {
-    params: z.object({ name: z.string(), mimeType: z.string(), data: z.string().min(1) }),
-    result: Attachment,
-  },
-
   "actions.openInEditor": { params: z.object({ repoId: z.string() }), result: z.object({ command: z.string() }) },
   "actions.openInShell": { params: z.object({ repoId: z.string() }), result: z.object({ command: z.string() }) },
 
@@ -367,76 +353,50 @@ export const HubMethods = {
     result: z.object({ ok: z.boolean(), command: z.string(), output: z.string(), agents: z.array(AgentAvailability) }),
   },
 
-  /** Starts the agent on the repo's host and opens an ACP session. Resolves once the session is ready. */
+  /** A new session in a location (not opened yet: `sessions.open` does that, on this computer). */
   "sessions.create": {
     params: z.object({ repoId: z.string(), agent: AgentKind, locations: z.array(z.string()).optional() }),
     result: Session,
   },
   /**
-   * The other locations a session works in. Only while the agent isn't in a turn; a running agent is stopped and
-   * picks them up when it resumes at the next message. Other computers' locations need Claude Code.
+   * Opens a session in its agent: Claude in its desktop app (on this computer, unless `in: "terminal"` or
+   * `HubSettings.claudeOpenIn` says the terminal) or every agent's CLI in your terminal (`ssh -t` for other
+   * computers). A session that ran before is continued. Returns what was opened.
+   */
+  "sessions.open": {
+    /** `prompt`: a first message (prefilled in Claude's app, or sent at the start in a terminal). */
+    params: z.object({ sessionId: z.string(), in: z.enum(["app", "terminal"]).optional(), prompt: z.string().max(14_000).optional() }),
+    result: z.object({ command: z.string() }),
+  },
+  /**
+   * The other locations a session works in. Claude reads them when the session (re)opens: same-computer ones as
+   * extra folders, other computers' ones through the projAI tools.
    */
   "sessions.setLocations": { params: z.object({ sessionId: z.string(), repoIds: z.array(z.string()) }), result: Session },
-  /**
-   * Sends a message. Returns once accepted; the turn streams in via `sessionEvents`. Resumes a stopped session
-   * first. While the agent is working, a Claude session takes it at once ("steering": Claude reads it at
-   * its next step, like typing into the terminal while it works); other agents, or `queue: true`, put it in the
-   * queue to go out when the turn ends.
-   */
-  "sessions.prompt": {
-    params: z.object({ sessionId: z.string(), text: z.string().min(1), attachments: z.array(Attachment).optional(), queue: z.boolean().optional() }),
-    result: z.object({ queued: z.boolean(), steered: z.boolean().optional() }),
-  },
   /** Claude Code conversations on the repo's machine, newest first (e.g. ones you had in the terminal). */
   "sessions.claudeHistory": { params: z.object({ repoId: z.string() }), result: z.object({ sessions: z.array(ClaudeHistorySession) }) },
-  /**
-   * Brings a Claude Code conversation into projAI: a stopped session with its history, which continues it
-   * (resuming the same Claude session) when you send a message. Returns the existing session if already imported.
-   */
+  /** Adds a Claude Code conversation to projAI as a session (opening it continues it). Returns the existing one if already added. */
   "sessions.importClaude": { params: z.object({ repoId: z.string(), claudeSessionId: z.string() }), result: Session },
-  /** Removes a queued message; with `send`, sends it now instead (if the agent is free, or steers it into a Claude turn). */
-  "sessions.dequeue": { params: z.object({ sessionId: z.string(), id: z.string(), send: z.boolean() }), result: Ok },
-  /** Asks the agent to stop the current turn. */
-  "sessions.cancel": { params: z.object({ sessionId: z.string() }), result: Ok },
-  "sessions.respondPermission": {
-    params: z.object({ sessionId: z.string(), requestId: z.string(), optionId: z.string().nullable() }),
-    result: Ok,
-  },
-  /** Answers an agent's question; `answers: null` dismisses it. */
-  "sessions.answerQuestion": {
-    params: z.object({ sessionId: z.string(), requestId: z.string(), answers: QuestionAnswers.nullable() }),
-    result: Ok,
-  },
-  /**
-   * Claude sessions: go back to just before the user message at `seq`. `conversation` drops it and everything after
-   * (the message text comes back so it can be edited and resent); `code` restores files Claude edited since then.
-   */
-  "sessions.rewind": {
-    params: z.object({ sessionId: z.string(), seq: z.number().int(), conversation: z.boolean(), code: z.boolean() }),
-    result: z.object({ text: z.string().nullable(), attachments: z.array(Attachment), filesChanged: z.array(z.string()) }),
-  },
-  /** Ends the agent process. The transcript is kept; the session can be resumed if the agent supports it. */
-  "sessions.stop": { params: z.object({ sessionId: z.string() }), result: Ok },
+  /** Removes the session from projAI (the conversation stays in the agent's own history). */
   "sessions.remove": { params: z.object({ sessionId: z.string() }), result: Ok },
   "sessions.rename": { params: z.object({ sessionId: z.string(), title: z.string().trim().min(1).max(200) }), result: Ok },
   /** Pins the session to the top of its project's list (or unpins it). */
   "sessions.setPinned": { params: z.object({ sessionId: z.string(), pinned: z.boolean() }), result: Ok },
-  /**
-   * Marks the session complete (or reopens it). Completing ends its agent process if it's idle (the session stays
-   * resumable) and unpins it; it is refused while the agent is working.
-   */
+  /** Marks the session complete (or reopens it); completing unpins it. Refused while the agent is working. */
   "sessions.setCompleted": { params: z.object({ sessionId: z.string(), completed: z.boolean() }), result: Ok },
-  /** Switch model / mode. Applied now if the agent runs, and remembered for when it resumes. */
-  "sessions.setModel": { params: z.object({ sessionId: z.string(), model: z.string() }), result: Ok },
-  "sessions.setMode": { params: z.object({ sessionId: z.string(), mode: z.string() }), result: Ok },
-  "sessions.setEffort": { params: z.object({ sessionId: z.string(), effort: z.string() }), result: Ok },
-  /** Claude sessions: the MCP servers Claude Code loaded, with status and tools. The agent must be running. */
-  "sessions.mcpStatus": { params: z.object({ sessionId: z.string() }), result: z.object({ servers: z.array(McpServer) }) },
-  "sessions.mcpAction": {
-    params: z.object({ sessionId: z.string(), server: z.string(), action: McpAction }),
-    result: z.object({ servers: z.array(McpServer) }),
-  },
+  /** What projAI recorded of a session: your messages and the ends of turns, with their times. */
   "sessions.transcript": { params: z.object({ sessionId: z.string() }), result: z.object({ events: z.array(StoredEvent) }) },
+  /** The session's conversation, read from the agent's own history on its computer (Claude). */
+  "sessions.history": { params: z.object({ sessionId: z.string() }), result: z.object({ events: z.array(StoredEvent) }) },
+
+  // ---- projAI's Claude plugin on each computer ---------------------------------------------------------
+  "integration.status": {
+    params: z.object({}),
+    result: z.object({ hosts: z.array(z.object({ hostId: z.string(), status: IntegrationStatus })) }),
+  },
+  /** Installs (or updates) the plugin on a computer: skills, hooks and the projAI tools for every Claude session there. */
+  "integration.install": { params: z.object({ hostId: z.string() }), result: IntegrationStatus },
+  "integration.remove": { params: z.object({ hostId: z.string() }), result: IntegrationStatus },
 
   // Remote access. These are refused for remote clients (see LOCAL_ONLY_METHODS).
   "remote.status": { params: z.object({}), result: RemoteStatus },
@@ -481,6 +441,11 @@ export const LOCAL_ONLY_METHODS: readonly (keyof typeof HubMethods)[] = [
   "actions.openInEditor",
   "actions.openInShell",
   "terminal.tools",
+  // Opening a session launches the agent's app or a terminal on this computer.
+  "sessions.open",
+  // The plugin changes Claude Code's configuration on your computers.
+  "integration.install",
+  "integration.remove",
 ];
 export type HubMethods = typeof HubMethods;
 
@@ -589,15 +554,6 @@ export const HostdMethods = {
     params: z.object({ root: z.string(), tool: LocationToolName, input: z.record(z.string(), z.unknown()) }),
     result: z.object({ text: z.string(), isError: z.boolean() }),
   },
-  /** @-mentioned files in a location here, read for an agent on another computer. */
-  "location.mentions": {
-    params: z.object({
-      root: z.string(),
-      paths: z.array(z.string()),
-      exports: z.array(z.object({ patterns: z.array(z.string()), command: ArtifactCommand })).optional(),
-    }),
-    result: z.object({ mentions: z.array(ReadMention) }),
-  },
 
   /** Claude Code sessions recorded for the folder `cwd` (read from Claude's own files; no model calls). */
   "claude.sessions": {
@@ -626,103 +582,26 @@ export const HostdMethods = {
   },
   "agent.detect": { params: z.object({}), result: z.object({ agents: z.array(AgentAvailability) }) },
   /**
-   * Launches an agent and creates (or, with loadSessionId, reloads) an ACP session.
-   * `key` is the hub's session id; every later call and notification uses it.
+   * The command that opens an agent's CLI for a session here (its executable found on this computer), for a
+   * terminal (`ssh -t` from the hub's computer when this one is another).
    */
-  "agent.start": {
+  "native.prepare": {
     params: z.object({
-      key: z.string(),
       agent: AgentKind,
       cwd: z.string(),
-      loadSessionId: z.string().nullable(),
-      /** Model / mode to apply if the agent offers them (remembered from earlier). */
-      model: z.string().nullable().optional(),
-      mode: z.string().nullable().optional(),
-      effort: z.string().nullable().optional(),
-      /** The session has a work item: give the agent the work-item tools (Claude). */
-      workItemTools: z.boolean().optional(),
-      /** The session's other locations. */
-      locations: AgentLocations.nullable().optional(),
-      /** Skills from Settings → Skills, copied to this computer for the agent. */
-      skills: SkillBundle.nullable().optional(),
-      /** Claude: suggest the next message after each turn (a `prompt_suggestion` update). */
-      promptSuggestions: z.boolean().optional(),
+      sessionId: z.string().nullable(),
+      resume: z.boolean(),
+      addDirs: z.array(z.string()),
+      rules: z.string().nullable(),
+      prompt: z.string().nullable().optional(),
     }),
-    result: z.object({
-      acpSessionId: z.string(),
-      agentInfo: z.string().nullable(),
-      canResume: z.boolean(),
-      controls: SessionControls.nullable().optional(),
-      acceptsImages: z.boolean().optional(),
-    }),
+    result: z.object({ argv: z.array(z.string()) }),
   },
-  "agent.setModel": { params: z.object({ key: z.string(), model: z.string() }), result: Ok },
-  "agent.setMode": { params: z.object({ key: z.string(), mode: z.string() }), result: Ok },
-  "agent.setEffort": { params: z.object({ key: z.string(), effort: z.string() }), result: Ok },
-  "agent.mcpStatus": { params: z.object({ key: z.string() }), result: z.object({ servers: z.array(McpServer) }) },
-  "agent.mcpAction": {
-    params: z.object({ key: z.string(), server: z.string(), action: McpAction }),
-    result: z.object({ servers: z.array(McpServer) }),
-  },
-  /** Runs one turn. Resolves when the turn ends (can take many minutes). `messageId` is a UUID for the prompt. */
-  /** `files`: paths @-mentioned in the message (relative to cwd); hostd reads them and sends them along. */
-  "agent.prompt": {
-    params: z.object({
-      key: z.string(),
-      text: z.string(),
-      messageId: z.string().optional(),
-      images: z.array(PromptImage).optional(),
-      files: z.array(z.string()).optional(),
-      /** @-mentioned artifacts are sent as what these commands export (e.g. a schematic's netlist) when they work. */
-      exports: z.array(z.object({ patterns: z.array(z.string()), command: ArtifactCommand })).optional(),
-      /** Mentioned files from locations on other computers, already read there. */
-      mentions: z.array(ReadMention).optional(),
-    }),
-    result: z.object({ stopReason: z.string(), checkpoint: z.string().nullable().optional(), stats: TurnStats.nullable().optional() }),
-  },
-  "agent.answer": {
-    params: z.object({ key: z.string(), requestId: z.string(), answers: QuestionAnswers.nullable() }),
-    result: Ok,
-  },
-  /**
-   * Claude only. `code`: restore files to their state at the prompt `messageId`. `conversation`: fork the session
-   * so it ends at `resumeAt` (the kept turn's checkpoint; null = start over empty). Returns the session id to use now.
-   */
-  "agent.rewind": {
-    params: z.object({
-      key: z.string(),
-      cwd: z.string(),
-      messageId: z.string(),
-      resumeAt: z.string().nullable(),
-      conversation: z.boolean(),
-      code: z.boolean(),
-    }),
-    result: z.object({ acpSessionId: z.string(), filesChanged: z.array(z.string()), codeError: z.string().nullable() }),
-  },
-  /**
-   * Claude sessions: a message for the turn that is running (or about to). Claude Code folds it into that turn at its
-   * next step; if the turn ends first, it starts a turn of its own (reported through `agent.selfTurn`).
-   */
-  "agent.steer": {
-    params: z.object({
-      key: z.string(),
-      text: z.string(),
-      messageId: z.string().optional(),
-      images: z.array(PromptImage).optional(),
-      files: z.array(z.string()).optional(),
-      exports: z.array(z.object({ patterns: z.array(z.string()), command: ArtifactCommand })).optional(),
-      mentions: z.array(ReadMention).optional(),
-    }),
-    result: Ok,
-  },
-  "agent.cancel": { params: z.object({ key: z.string() }), result: Ok },
-  "agent.permission": {
-    params: z.object({ key: z.string(), requestId: z.string(), optionId: z.string().nullable() }),
-    result: Ok,
-  },
-  "agent.stop": { params: z.object({ key: z.string() }), result: Ok },
-  /** Claude sessions: turn the work-item tools (and the work-item skill's instructions) on or off. */
-  "agent.setWorkItemTools": { params: z.object({ key: z.string(), enabled: z.boolean() }), result: Ok },
+  /** projAI's Claude plugin on this computer. */
+  "integration.status": { params: z.object({}), result: IntegrationStatus },
+  /** Writes the plugin (skills from Settings → Skills, hooks, projAI tools) and installs or updates it for Claude Code. */
+  "integration.install": { params: z.object({ skills: SkillBundle.nullable() }), result: IntegrationStatus },
+  "integration.remove": { params: z.object({}), result: IntegrationStatus },
 } satisfies MethodTable;
 export type HostdMethods = typeof HostdMethods;
 
@@ -730,50 +609,28 @@ export const WORK_ITEM_TOOLS = ["read_work_item", "comment_on_work_item", "set_w
 export const WorkItemToolName = z.enum(WORK_ITEM_TOOLS);
 export type WorkItemToolName = z.infer<typeof WorkItemToolName>;
 
-/** hostd -> hub requests: the agents' work-item tools act through the hub, which holds the tracker credentials. */
+/**
+ * hostd -> hub requests. The projAI tools act through the hub (which holds the tracker credentials and reaches the
+ * other computers); they come from a Claude session working in `cwd` on hostd's computer.
+ */
 export const HubFromHostdMethods = {
-  /** A location tool call from a session's agent, for one of its locations on another computer. */
+  /** A location tool call, for one of the session's locations on another computer. */
   "location.tool": {
-    params: z.object({ key: z.string(), tool: LocationToolName, input: z.record(z.string(), z.unknown()) }),
+    params: z.object({ cwd: z.string(), tool: LocationToolName, input: z.record(z.string(), z.unknown()) }),
     result: z.object({ text: z.string(), isError: z.boolean() }),
   },
   "workItem.tool": {
-    params: z.object({ key: z.string(), tool: WorkItemToolName, input: z.record(z.string(), z.unknown()) }),
+    params: z.object({ cwd: z.string(), tool: WorkItemToolName, input: z.record(z.string(), z.unknown()) }),
     result: z.object({ text: z.string(), isError: z.boolean() }),
   },
+  /** What Claude's hooks reported on this computer, oldest first. hostd sends them again until they are acknowledged. */
+  "native.events": { params: z.object({ events: z.array(HookEvent) }), result: Ok },
+  /** A Claude session starts in `cwd`: what to tell it about its projAI session (other locations, work items). */
+  "native.context": { params: z.object({ sessionId: z.string(), cwd: z.string() }), result: z.object({ context: z.string().nullable() }) },
+  /** Whether `cwd` is in one of projAI's projects (the projAI tools are offered there only). */
+  "native.scope": { params: z.object({ cwd: z.string() }), result: z.object({ inProject: z.boolean() }) },
 } satisfies MethodTable;
 export type HubFromHostdMethods = typeof HubFromHostdMethods;
-
-/** hostd -> hub notifications. */
-export const HostdNotifications = {
-  /** A raw ACP session/update payload. `replay` is true while session/load replays history. */
-  "agent.update": z.object({ key: z.string(), update: z.record(z.string(), z.unknown()), replay: z.boolean() }),
-  "agent.permissionRequest": z.object({
-    key: z.string(),
-    requestId: z.string(),
-    toolCall: z.record(z.string(), z.unknown()).nullable(),
-    options: z.array(PermissionOption),
-  }),
-  "agent.questionRequest": z.object({ key: z.string(), requestId: z.string(), questions: z.array(AgentQuestion) }),
-  /**
-   * Claude started or finished a turn on its own, with no prompt from you (e.g. woken by a background command
-   * finishing or a Monitor event). Turns you started end through `agent.prompt`'s result instead.
-   */
-  "agent.selfTurn": z.discriminatedUnion("state", [
-    z.object({ key: z.string(), state: z.literal("started") }),
-    z.object({
-      key: z.string(),
-      state: z.literal("ended"),
-      stopReason: z.string(),
-      checkpoint: z.string().nullable(),
-      stats: TurnStats.nullable(),
-      /** Set when the turn failed. */
-      error: z.string().optional(),
-    }),
-  ]),
-  /** The agent process ended (crash, killed, host shutting down). */
-  "agent.exited": z.object({ key: z.string(), reason: z.string() }),
-} as const;
 
 export type ParamsOf<T extends MethodTable, M extends keyof T> = z.input<T[M]["params"]>;
 export type ResultOf<T extends MethodTable, M extends keyof T> = z.output<T[M]["result"]>;

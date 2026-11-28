@@ -1,20 +1,14 @@
 import type { AgentKind } from "./model.ts";
 
 /**
- * How each agent CLI is started. Gemini, OpenCode and Grok run in ACP (Agent
- * Client Protocol) mode, verified against the CLIs' own --help (gemini 0.70,
- * opencode 1.19) and T3 Code's Grok provider. Claude Code is the exception:
- * hostd runs the installed `claude` through the Claude Agent SDK, like T3 Code
- * and Orca do; its candidates here are only used to find that executable.
- *
- * `candidates` are tried in order; the first whose executable is on PATH wins.
- * Override per host with PROJAI_AGENT_<KIND>, e.g.
- *   PROJAI_AGENT_GEMINI="/opt/gemini/bin/gemini --acp"
+ * The agents' CLIs. projAI doesn't drive them: it opens them (Claude also in its desktop app) in the session's folder
+ * and follows them (see native.ts). `command` is found on PATH; override per computer with PROJAI_AGENT_<KIND>, e.g.
+ *   PROJAI_AGENT_GROK="/opt/grok/bin/grok"
  */
 export interface AgentSpec {
   kind: AgentKind;
   label: string;
-  candidates: string[][];
+  command: string;
   hint: string;
   /** How projAI installs it on a computer (the vendor's own installer, or npm), and how to sign in after. */
   install: { script: { posix: string; windows: string } } | { npm: string };
@@ -25,8 +19,7 @@ export const AGENTS: Record<AgentKind, AgentSpec> = {
   claude: {
     kind: "claude",
     label: "Claude Code",
-    // Not ACP: hostd drives your installed `claude` through Anthropic's Claude Agent SDK (apps/hostd/src/claude.ts).
-    candidates: [["claude"]],
+    command: "claude",
     hint: "Install Claude Code (https://claude.com/claude-code) and run `claude` once to log in",
     // Anthropic's native installer (code.claude.com/docs/en/setup).
     install: { script: { posix: "https://claude.ai/install.sh", windows: "https://claude.ai/install.ps1" } },
@@ -35,7 +28,7 @@ export const AGENTS: Record<AgentKind, AgentSpec> = {
   gemini: {
     kind: "gemini",
     label: "Gemini CLI",
-    candidates: [["gemini", "--acp"]],
+    command: "gemini",
     hint: "npm install -g @google/gemini-cli, then run `gemini` once to sign in",
     install: { npm: "@google/gemini-cli" },
     signIn: "Run `gemini` once on that computer and sign in",
@@ -43,7 +36,7 @@ export const AGENTS: Record<AgentKind, AgentSpec> = {
   opencode: {
     kind: "opencode",
     label: "OpenCode",
-    candidates: [["opencode", "acp"]],
+    command: "opencode",
     hint: "npm install -g opencode-ai, then run `opencode auth login`",
     install: { npm: "opencode-ai" },
     signIn: "Run `opencode auth login` on that computer",
@@ -51,7 +44,7 @@ export const AGENTS: Record<AgentKind, AgentSpec> = {
   grok: {
     kind: "grok",
     label: "Grok Build",
-    candidates: [["grok", "agent", "stdio"]],
+    command: "grok",
     hint: "Install xAI's Grok Build CLI and sign in",
     // xAI's installer (docs.x.ai/build/overview).
     install: { script: { posix: "https://x.ai/cli/install.sh", windows: "https://x.ai/cli/install.ps1" } },

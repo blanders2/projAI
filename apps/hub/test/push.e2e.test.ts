@@ -4,13 +4,13 @@ import fs from "node:fs";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 // @ts-expect-error http_ece ships no types
 import ece from "http_ece";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import { RpcPeer, type HubMethods, type WireMessage } from "@projai/contracts";
+import { RpcPeer, type HubMethods, type Snapshot, type WireMessage } from "@projai/contracts";
 import { startHub, type RunningHub } from "../src/hub.ts";
+import { nextSession, runTurn, useFakeClaude } from "./fixtures/nativeSessions.ts";
 
 /**
  * Web Push end to end: the hub encrypts and sends to a local HTTPS stand-in
@@ -19,7 +19,8 @@ import { startHub, type RunningHub } from "../src/hub.ts";
  */
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-push-"));
-const fakeAgent = fileURLToPath(new URL("./fixtures/fake-agent.mjs", import.meta.url));
+let restore: () => void = () => {};
+let snap: Snapshot | null = null;
 
 interface Delivery {
   path: string;
@@ -78,8 +79,7 @@ beforeAll(async () => {
   const repo = path.join(tmp, "repo");
   fs.mkdirSync(repo);
   execFileSync("git", ["init", "-q"], { cwd: repo });
-  process.env.PROJAI_AGENT_GEMINI = JSON.stringify([process.execPath, fakeAgent]);
-  process.env.FAKE_AGENT_STATE = path.join(tmp, "fake-agent-state.json");
+  restore = useFakeClaude(tmp);
 
   hub = await startHub({
     port: 0,
@@ -91,12 +91,16 @@ beforeAll(async () => {
   ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws`);
   client = new RpcPeer<typeof HubMethods>({
     send: (m) => ws.send(JSON.stringify(m)),
+    onNotification: (method, params) => {
+      if (method === "snapshot") snap = params as Snapshot;
+    },
   });
   ws.on("message", (d) => void client.receive(JSON.parse(String(d)) as WireMessage));
   await new Promise((r, j) => {
     ws.once("open", r);
     ws.once("error", j);
   });
+  await client.call("integration.install", { hostId: "local" });
   const project = await client.call("projects.create", { name: "P" });
   repoId = (await client.call("repos.add", { projectId: project.id, hostId: "local", path: repo, name: null })).id;
 });
@@ -105,7 +109,7 @@ afterAll(async () => {
   ws?.close();
   await hub?.close();
   await new Promise<void>((r) => pushServer.close(() => r()));
-  delete process.env.PROJAI_AGENT_GEMINI;
+  restore();
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -137,13 +141,20 @@ describe("push notifications", () => {
   it("notifies every browser when an agent needs approval, and drops expired subscriptions", async () => {
     await client.call("push.subscribe", { subscription: { endpoint: `${pushBase}/gone/2`, keys } });
     deliveries.length = 0;
-    const s = await client.call("sessions.create", { repoId, agent: "gemini" });
-    await client.call("sessions.prompt", { sessionId: s.id, text: "use tool" });
+    const s = await client.call("sessions.create", { repoId, agent: "claude" });
+    nextSession([
+      { hook: "SessionStart" },
+      { hook: "UserPromptSubmit", prompt: "use tool" },
+      { hook: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission to use Edit" },
+      { hook: "SessionEnd", reason: "exit" },
+    ]);
+    await client.call("sessions.open", { sessionId: s.id, in: "terminal" });
 
     const d = await until("approval push", () => deliveries.find((x) => x.path === "/ok/1"));
+    nextSession(null);
     expect(decrypt(d)).toEqual({
-      title: "Gemini CLI needs approval",
-      body: "Edit README.md\nuse tool · repo",
+      title: "Claude Code needs approval",
+      body: "Claude needs your permission to use Edit\nuse tool · repo",
       tag: `session-${s.id}`,
       url: `/sessions/${s.id}`,
     });
@@ -163,27 +174,19 @@ describe("push notifications", () => {
   });
 
   it("follows the notification settings: finished turns only when asked, approvals can be turned off", async () => {
-    const s = await client.call("sessions.create", { repoId, agent: "gemini" });
+    const s = await client.call("sessions.create", { repoId, agent: "claude" });
     // Default: no notification when a turn just finishes.
+    await new Promise((r) => setTimeout(r, 300));
     deliveries.length = 0;
-    await client.call("sessions.prompt", { sessionId: s.id, text: "hello" });
-    const idle = async () => {
-      for (let i = 0; i < 200; i++) {
-        const st = (await client.call("state.snapshot", {})).sessions.find((x) => x.id === s.id)?.status;
-        if (st === "idle") return;
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      throw new Error("session never went idle");
-    };
-    await idle();
+    await runTurn(client, s.id, "hello", () => snap?.sessions ?? []);
     await new Promise((r) => setTimeout(r, 300));
     expect(deliveries.filter((d) => d.path === "/ok/1")).toEqual([]);
 
     const updated = await client.call("settings.update", { notify: { turnEnd: true, approvals: false } });
     expect(updated.notify).toEqual({ approvals: false, turnEnd: true, failures: true });
-    await client.call("sessions.prompt", { sessionId: s.id, text: "hello again" });
+    await runTurn(client, s.id, "hello again", () => snap?.sessions ?? []);
     const d = await until("finished push", () => deliveries.find((x) => x.path === "/ok/1"));
-    expect(decrypt(d)).toMatchObject({ title: "Gemini CLI finished", url: `/sessions/${s.id}` });
+    expect(decrypt(d)).toMatchObject({ title: "Claude Code finished", body: expect.stringMatching(/^Finished its turn\n/), url: `/sessions/${s.id}` });
     await client.call("settings.update", { notify: { turnEnd: false, approvals: true } });
     await client.call("sessions.remove", { sessionId: s.id });
   });

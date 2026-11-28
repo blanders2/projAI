@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { RpcPeer, type HubMethods, type Snapshot, type WireMessage } from "@projai/contracts";
@@ -15,7 +14,6 @@ import { startFakeTrackers, type FakeTrackers } from "./fixtures/fakeTrackers.ts
  */
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-trackers-"));
-const fakeAgent = fileURLToPath(new URL("./fixtures/fake-agent.mjs", import.meta.url));
 let hub: RunningHub;
 let ws: WebSocket;
 let client: RpcPeer<typeof HubMethods>;
@@ -40,8 +38,6 @@ beforeAll(async () => {
   fakes = await startFakeTrackers();
   githubUrl = fakes.githubUrl;
   planioUrl = fakes.planioUrl;
-  process.env.PROJAI_AGENT_GEMINI = JSON.stringify([process.execPath, fakeAgent]);
-  process.env.FAKE_AGENT_STATE = path.join(tmp, "fake-agent-state.json");
   hub = await startHub({ port: 0, dataDir: path.join(tmp, "data"), webDist: null, log: () => {} });
   ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws`);
   client = new RpcPeer<typeof HubMethods>({
@@ -61,7 +57,6 @@ afterAll(async () => {
   ws?.close();
   await hub?.close();
   fakes.close();
-  delete process.env.PROJAI_AGENT_GEMINI;
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

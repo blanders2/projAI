@@ -4,6 +4,7 @@ import {
   parseItemReference,
   reduceTranscript,
   sessionTime,
+  type StoredEvent,
   type LocalItemKind,
   type ProjectTracker,
   type TrackerAuth,
@@ -32,6 +33,8 @@ export class TrackerService {
   readonly data: TrackerStore;
   private cache = new Map<string, { at: number; includeClosed: boolean; items: WorkItem[] }>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** A session's conversation from the agent's own history (set by the hub). */
+  historyOf: (sessionId: string) => Promise<StoredEvent[] | null> = async () => null;
 
   constructor(
     private store: Store,
@@ -346,7 +349,9 @@ export class TrackerService {
     let unloggedMs = 0;
     if (sessionId) {
       const events = this.store.listEvents(sessionId);
-      const last = [...reduceTranscript(events).items].reverse().find((i) => i.type === "agent");
+      // The agent's last reply, from its own history (projAI records only your messages and the ends of turns).
+      const history = (await this.historyOf(sessionId).catch(() => null)) ?? events;
+      const last = [...reduceTranscript(history).items].reverse().find((i) => i.type === "agent");
       summary = last?.type === "agent" ? last.text.trim().slice(0, 4000) : "";
       const time = sessionTime(events);
       const logged = this.data.loggedHours(item.key).get(sessionId) ?? 0;

@@ -25,18 +25,19 @@ describe("session log limits", () => {
   };
   const files = () => fs.readdirSync(path.join(tmp, "data", "logs"), { recursive: true }).map(String).filter((f) => f.endsWith(".gz"));
 
-  it("drops the oldest logs to stay under the size limit", () => {
+  it("drops the oldest logs to stay under the size limit", async () => {
     store.saveHubSettings({ ...store.getHubSettings(), logs: { maxMB: 3, keepDays: 0 } });
-    const ids = ["first", "second", "third"].map((t) => {
+    const ids: string[] = [];
+    for (const t of ["first", "second", "third"]) {
       const id = session(t);
-      logs.save(id);
-      return id;
-    });
+      await logs.save(id);
+      ids.push(id);
+    }
     expect(logs.list().map((l) => l.sessionTitle)).toEqual(["third", "second"]);
     expect(files()).toHaveLength(2);
     expect(logs.list().every((l) => l.bytes > 1_000_000)).toBe(true);
     // Saving again replaces a session's log rather than adding one.
-    logs.save(ids[2]!);
+    await logs.save(ids[2]!);
     expect(logs.list()).toHaveLength(2);
   });
 

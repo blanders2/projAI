@@ -15,7 +15,6 @@ import { startHub, type RunningHub } from "../src/hub.ts";
  */
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-svn-e2e-"));
-const fakeAgent = fileURLToPath(new URL("./fixtures/fake-agent.mjs", import.meta.url));
 let hub: RunningHub;
 let ws: WebSocket;
 let client: RpcPeer<typeof HubMethods>;
@@ -41,8 +40,6 @@ const hasSvn = (() => {
 })();
 
 beforeAll(async () => {
-  process.env.PROJAI_AGENT_GEMINI = JSON.stringify([process.execPath, fakeAgent]);
-  process.env.FAKE_AGENT_STATE = path.join(tmp, "fake-agent-state.json");
   hub = await startHub({ port: 0, dataDir: path.join(tmp, "data"), webDist: null, log: () => {} });
   ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws`);
   client = new RpcPeer<typeof HubMethods>({
@@ -61,7 +58,6 @@ beforeAll(async () => {
 afterAll(async () => {
   ws?.close();
   await hub?.close();
-  delete process.env.PROJAI_AGENT_GEMINI;
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

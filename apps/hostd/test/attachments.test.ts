@@ -3,8 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { acpPrompt } from "../src/agents.ts";
-import { listFiles, readMentions, searchFiles } from "../src/attachments.ts";
+import { listFiles, searchFiles } from "../src/attachments.ts";
 import { historyEvents, type HistoryMessage } from "../src/claudeMap.ts";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-attach-"));
@@ -20,34 +19,12 @@ fs.writeFileSync(path.join(tmp, "ignored.log"), "x");
 git("init", "-q");
 git("add", "src/app.ts", "README.md", ".gitignore");
 
-describe("@-mention files", () => {
+describe("files in a location", () => {
   it("lists tracked and untracked files (not ignored ones) plus their folders, and searches them", async () => {
     const files = await listFiles(tmp);
     expect(files).toEqual(expect.arrayContaining(["src/app.ts", "README.md", "src/components/AppShell.tsx", "src/", "src/components/"]));
     expect(files).not.toContain("ignored.log");
     expect((await searchFiles(tmp, "app", 5))[0]).toBe("src/app.ts");
-  });
-
-  it("reads text files, images and folders; skips binaries and missing paths", async () => {
-    const got = await readMentions(tmp, ["src/app.ts", "shot.png", "src", "blob.bin", "nope.ts"]);
-    expect(got.map((m) => [m.path, m.kind])).toEqual([["src/app.ts", "text"], ["shot.png", "image"], ["src", "dir"], ["blob.bin", "skipped"]]);
-    expect(got[0]).toMatchObject({ text: "export const app = 1;\n" });
-    expect(got[1]).toMatchObject({ mimeType: "image/png", data: "iVBORw==" });
-    expect(got[2]).toMatchObject({ entries: ["app.ts", "components/"] });
-  });
-
-  it("builds ACP prompt blocks according to what the agent supports", async () => {
-    const mentions = await readMentions(tmp, ["src/app.ts"]);
-    const uri = `file://${path.join(tmp, "src/app.ts")}`;
-    expect(acpPrompt("hi", [], mentions, { image: false, embeddedContext: false })).toEqual([
-      { type: "text", text: "hi" },
-      { type: "resource_link", uri, name: "app.ts" },
-    ]);
-    expect(acpPrompt("hi", [{ mimeType: "image/png", data: "AA==" }], mentions, { image: true, embeddedContext: true })).toEqual([
-      { type: "text", text: "hi" },
-      { type: "image", mimeType: "image/png", data: "AA==" },
-      { type: "resource", resource: { uri, mimeType: "text/plain", text: "export const app = 1;\n" } },
-    ]);
   });
 });
 

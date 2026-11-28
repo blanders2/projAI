@@ -18,8 +18,8 @@ export interface HostHooks {
   onNotification?: (hostId: string, method: string, params: unknown) => void;
   /** The hostd process for a host went away; anything it was running is gone. */
   onDisconnected?: (hostId: string, reason: string) => void;
-  /** Requests hostd makes of the hub (the agents' work-item tools). */
-  handlers?: Partial<Handlers<typeof HubFromHostdMethods>>;
+  /** Requests a host's hostd makes of the hub (hook events, the projAI tools). */
+  handlers?: (hostId: string) => Partial<Handlers<typeof HubFromHostdMethods>>;
 }
 
 /** Keeps one hostd connection per host, reconnecting with backoff. */
@@ -84,7 +84,7 @@ export class HostManager {
         host,
         (m) => this.log(host.id, m),
         (method, params) => this.hooks.onNotification?.(host.id, method, params),
-        this.hooks.handlers,
+        this.hooks.handlers?.(host.id) ?? {},
       );
       const info = await conn.peer.call("ping", {});
       if (e.removed) {

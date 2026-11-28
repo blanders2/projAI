@@ -157,6 +157,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["repos", "worktree_of", "TEXT"],
   ["repos", "identity", "TEXT"],
   ["sessions", "suggestion", "TEXT"],
+  ["sessions", "agent_cwd", "TEXT"],
 ];
 
 type Row = Record<string, unknown>;
@@ -200,16 +201,9 @@ const toSession = (r: Row): Session => ({
   agent: r.agent as Session["agent"],
   title: String(r.title),
   status: r.status as Session["status"],
-  acpSessionId: s(r.acp_session_id),
-  agentInfo: s(r.agent_info),
-  canResume: Number(r.can_resume) === 1,
-  acceptsImages: Number(r.accepts_images) === 1 || r.agent === "claude",
+  agentSessionId: s(r.acp_session_id),
+  agentCwd: s(r.agent_cwd),
   error: s(r.error),
-  controls: r.controls ? (JSON.parse(String(r.controls)) as Session["controls"]) : null,
-  usage: r.usage ? (JSON.parse(String(r.usage)) as Session["usage"]) : null,
-  queue: r.queue ? (JSON.parse(String(r.queue)) as Session["queue"]) : [],
-  queuePaused: Number(r.queue_paused) === 1,
-  suggestion: s(r.suggestion),
   renamed: Number(r.renamed) === 1,
   pinnedAt: s(r.pinned_at),
   completedAt: s(r.completed_at),
@@ -218,7 +212,7 @@ const toSession = (r: Row): Session => ({
 });
 
 export type SessionPatch = Partial<
-  Pick<Session, "title" | "locations" | "baseRevision" | "status" | "acpSessionId" | "agentInfo" | "canResume" | "acceptsImages" | "error" | "controls" | "usage" | "queue" | "queuePaused" | "suggestion" | "renamed" | "pinnedAt" | "completedAt">
+  Pick<Session, "title" | "locations" | "baseRevision" | "status" | "agentSessionId" | "agentCwd" | "error" | "renamed" | "pinnedAt" | "completedAt">
 >;
 
 const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
@@ -226,16 +220,9 @@ const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
   locations: "locations",
   baseRevision: "base_commit",
   status: "status",
-  acpSessionId: "acp_session_id",
-  agentInfo: "agent_info",
-  canResume: "can_resume",
-  acceptsImages: "accepts_images",
+  agentSessionId: "acp_session_id",
+  agentCwd: "agent_cwd",
   error: "error",
-  controls: "controls",
-  usage: "usage",
-  queue: "queue",
-  queuePaused: "queue_paused",
-  suggestion: "suggestion",
   renamed: "renamed",
   pinnedAt: "pinned_at",
   completedAt: "completed_at",
@@ -257,15 +244,11 @@ export class Store {
     }
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
-    this.migrate();
-    // No agent process survives a hub restart. Sessions it caught mid-turn say so in their transcript, so the
-    // cut-off turn (and any tool still spinning in it) ends there instead of looking like it is still running.
-    const cutOff = this.db.prepare("SELECT id FROM sessions WHERE status IN ('starting','running','awaiting-approval')").all() as { id: string }[];
-    for (const { id } of cutOff) {
-      this.appendEvent(id, { kind: "error", message: "projAI restarted while the agent was working, so this turn was cut off. Send a message to continue." });
-    }
+    const upgraded = this.migrate();
+    // Sessions run in the agents' own apps and outlive the hub; their hooks catch projAI up when it is back. Only an
+    // open request the app never answered is dropped. Upgrading from projAI's own agent processes: those are gone.
     this.db
-      .prepare("UPDATE sessions SET status = 'stopped' WHERE status IN ('starting','idle','running','awaiting-approval')")
+      .prepare(`UPDATE sessions SET status = 'stopped' WHERE status IN (${upgraded ? "'starting','idle','running','awaiting-approval'" : "'starting'"})`)
       .run();
     this.db
       .prepare("INSERT OR IGNORE INTO hosts (id, name, kind, ssh_target, platform, created_at) VALUES (?, ?, 'local', NULL, ?, ?)")
@@ -276,11 +259,17 @@ export class Store {
     this.db.close();
   }
 
-  private migrate() {
+  /** Adds missing columns; true when this database predates sessions in the agents' own apps (no agent_cwd yet). */
+  private migrate(): boolean {
+    let upgraded = false;
     for (const [table, column, def] of ADDED_COLUMNS) {
       const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-      if (!cols.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
+      if (!cols.some((c) => c.name === column)) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
+        if (column === "agent_cwd") upgraded = true;
+      }
     }
+    return upgraded;
   }
 
   // hosts
@@ -445,7 +434,7 @@ export class Store {
     const id = randomUUID();
     this.db
       .prepare(
-        "INSERT INTO sessions (id, project_id, repo_id, agent, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'starting', ?, ?)",
+        "INSERT INTO sessions (id, project_id, repo_id, agent, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'stopped', ?, ?)",
       )
       .run(id, input.projectId, input.repoId, input.agent, input.title, now, now);
     if (input.locations?.length) this.updateSession(id, { locations: input.locations });
@@ -481,8 +470,8 @@ export class Store {
       .get(sessionId) as Row | undefined;
     return r ? { seq: Number(r.seq), ts: String(r.ts), event: JSON.parse(String(r.data)) as SessionEvent } : undefined;
   }
-  appendEvent(sessionId: string, event: SessionEvent): StoredEvent {
-    const ts = new Date().toISOString();
+  appendEvent(sessionId: string, event: SessionEvent, at?: string): StoredEvent {
+    const ts = at ?? new Date().toISOString();
     const { n } = this.db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM session_events WHERE session_id = ?").get(sessionId) as {
       n: number;
     };

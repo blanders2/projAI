@@ -1,13 +1,11 @@
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
-import { parseSkillFrontmatter, skillSlug, type SkillBundle, type SkillInfo } from "@projai/contracts";
-import { inside } from "./locationFiles.ts";
+import { parseSkillFrontmatter, skillSlug, type SkillInfo } from "@projai/contracts";
 import { expandHome } from "./paths.ts";
 
 /**
- * Skill directories: reading the skills in one (on the computer that holds it), and installing a bundle of them on
- * the computer an agent runs on, laid out as a Claude Code plugin (`.claude-plugin/plugin.json` + `skills/`).
+ * Skill directories: reading the skills in one (on the computer that holds it). The hub bundles them and every
+ * computer's projAI Claude plugin carries them (integration.ts).
  */
 
 const MAX_FILE = 1024 * 1024;
@@ -68,32 +66,4 @@ export async function readSkills(dirInput: string) {
     }
   }
   return { skills, files };
-}
-
-/**
- * Puts a bundle of skills on this computer (once per content hash) under ~/.projai/skills/<hash>, as a Claude Code
- * plugin. Returns the plugin folder and where each skill's SKILL.md is.
- */
-export async function installSkills(bundle: SkillBundle): Promise<{ pluginDir: string; skills: { name: string; description: string; path: string }[] }> {
-  if (!/^[a-f0-9]{8,64}$/.test(bundle.hash)) throw new Error("Bad skill bundle");
-  const base = path.join(os.homedir(), ".projai", "skills", bundle.hash);
-  const done = path.join(base, ".complete");
-  if (!(await fs.stat(done).catch(() => null))) {
-    await fs.rm(base, { recursive: true, force: true });
-    for (const f of bundle.files) {
-      const abs = inside(path.join(base, "skills"), f.rel);
-      await fs.mkdir(path.dirname(abs), { recursive: true });
-      await fs.writeFile(abs, Buffer.from(f.data, "base64"));
-    }
-    await fs.mkdir(path.join(base, ".claude-plugin"), { recursive: true });
-    await fs.writeFile(
-      path.join(base, ".claude-plugin", "plugin.json"),
-      `${JSON.stringify({ name: "projai-skills", version: "1.0.0", description: "Skills from projAI's Settings → Skills" }, null, 2)}\n`,
-    );
-    await fs.writeFile(done, new Date().toISOString());
-  }
-  return {
-    pluginDir: base,
-    skills: bundle.skills.map((s) => ({ name: s.name, description: s.description, path: path.join(base, "skills", skillSlug(s.name), "SKILL.md") })),
-  };
 }

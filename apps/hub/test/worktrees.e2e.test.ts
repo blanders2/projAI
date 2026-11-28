@@ -2,11 +2,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { RpcPeer, type HubMethods, type Repo, type Snapshot, type WireMessage, type WorkItem } from "@projai/contracts";
 import { startHub, type RunningHub } from "../src/hub.ts";
+import { runTurn, useFakeClaude } from "./fixtures/nativeSessions.ts";
 
 /**
  * Worktrees and session logs end to end (roadmap 17): a real hub and hostd make a git worktree of an instance for a
@@ -15,7 +15,7 @@ import { startHub, type RunningHub } from "../src/hub.ts";
  */
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projai-wt-"));
-const fakeAgent = fileURLToPath(new URL("./fixtures/fake-agent.mjs", import.meta.url));
+let restore: () => void = () => {};
 let hub: RunningHub;
 let ws: WebSocket;
 let client: RpcPeer<typeof HubMethods>;
@@ -33,8 +33,7 @@ async function until<T>(what: string, fn: () => T | undefined | null | false, ms
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, stdio: "pipe" }).toString();
 
 beforeAll(async () => {
-  process.env.PROJAI_AGENT_GEMINI = JSON.stringify([process.execPath, fakeAgent]);
-  process.env.FAKE_AGENT_STATE = path.join(tmp, "fake-agent-state.json");
+  restore = useFakeClaude(tmp);
   hub = await startHub({ port: 0, dataDir: path.join(tmp, "data"), webDist: null, log: () => {} });
   ws = new WebSocket(`ws://127.0.0.1:${hub.port}/ws`);
   client = new RpcPeer<typeof HubMethods>({
@@ -48,12 +47,13 @@ beforeAll(async () => {
     ws.once("open", r);
     ws.once("error", j);
   });
+  await client.call("integration.install", { hostId: "local" });
 });
 
 afterAll(async () => {
   ws?.close();
   await hub?.close();
-  delete process.env.PROJAI_AGENT_GEMINI;
+  restore();
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -89,13 +89,11 @@ describe("worktrees and session logs", () => {
   });
 
   it("keeps a log of a work item's session on this computer when it's completed", async () => {
-    const s = await client.call("sessions.create", { repoId: wt.id, agent: "gemini" });
+    const s = await client.call("sessions.create", { repoId: wt.id, agent: "claude" });
     sessionId = s.id;
     await client.call("workItems.associate", { item, sessionId, repoId: null, note: null });
-    await until("the agent", () => snap?.sessions.find((x) => x.id === sessionId)?.status === "idle");
-    await client.call("sessions.prompt", { sessionId, text: "Look at the crash" });
-    await until("the reply", () => snap?.sessions.find((x) => x.id === sessionId)?.status === "idle" && snap.sessions.find((x) => x.id === sessionId)!.title === "Look at the crash");
-    await new Promise((r) => setTimeout(r, 300));
+    await runTurn(client, sessionId, "Look at the crash", () => snap?.sessions ?? []);
+    await until("the title", () => snap?.sessions.find((x) => x.id === sessionId)?.title === "Look at the crash");
     await client.call("sessions.setCompleted", { sessionId, completed: true });
     const log = await until("the log", () => snap?.sessionLogs.find((l) => l.sessionId === sessionId));
     expect(log).toMatchObject({ itemKey: item.key, itemTitle: "Crash on start", sessionTitle: "Look at the crash" });
@@ -129,7 +127,6 @@ describe("worktrees and session logs", () => {
   it("keeps the log when a work item's session is deleted, and none for other sessions", async () => {
     const other = await client.call("sessions.create", { repoId: instance.id, agent: "gemini" });
     await client.call("workItems.associate", { item, sessionId: other.id, repoId: null, note: null });
-    await until("the agent", () => snap?.sessions.find((x) => x.id === other.id)?.status === "idle");
     await client.call("sessions.remove", { sessionId: other.id });
     await until("its log", () => snap?.sessionLogs.some((l) => l.sessionId === other.id));
     const plain = await client.call("sessions.create", { repoId: instance.id, agent: "gemini" });

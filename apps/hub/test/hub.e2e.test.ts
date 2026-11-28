@@ -169,7 +169,8 @@ describe("hub end to end", () => {
       sidebar: { collapsed: [] },
       diffTool: null,
       terminal: null,
-      promptSuggestions: true,
+      claudeOpenIn: "app",
+      claudeIntegration: true,
       notify: { approvals: true, turnEnd: false, failures: true },
     });
     const next = await client.call("settings.update", { fetchIntervalMin: 0, defaultAgent: "claude", notify: { turnEnd: true } });
