@@ -21,6 +21,7 @@ import {
 } from "@projai/contracts";
 import { installedTerminals, openInEditor, openInShell, openInTerminal, openUrl } from "./actions.ts";
 import { IntegrationService } from "./integrationService.ts";
+import { appSessionFor } from "./claudeApp.ts";
 import { AttachmentStore } from "./attachments.ts";
 import { DeviceAuth } from "./deviceAuth.ts";
 import { closeServer, createFrontend, HUB_VERSION, listen, type ClientIdentity } from "./frontend.ts";
@@ -191,6 +192,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     {
       openUrl,
       openInTerminal: (argv, cwd, host, title) => openInTerminal(argv, cwd, host, title, store.getHubSettings().terminal),
+      appSessionFor,
     },
     workItemContext,
     async () => (await skills.bundle()).bundle?.skills ?? [],

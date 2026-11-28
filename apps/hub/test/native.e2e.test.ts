@@ -115,9 +115,38 @@ describe("sessions in Claude's own apps", () => {
     await until("Claude's report", () => session(s.id)?.agentSessionId !== null && session(s.id)?.status === "stopped");
     expect(session(s.id)!.agentSessionId).toBe(claudeRuns(tmp)[runs]!.sessionId);
     expect(sessions().filter((x) => x.projectId === projectId)).toHaveLength(2);
-    // Opening it again continues it in the app.
+    // Opening it again continues that conversation in the app, by the app's own id for it.
+    const agentId = session(s.id)!.agentSessionId!;
     const again = await client.call("sessions.open", { sessionId: s.id });
-    expect(again.command).toContain(`claude://code/continue?session=${session(s.id)!.agentSessionId}`);
+    expect(again).toMatchObject({ note: null, command: expect.stringMatching(/claude:\/\/code\/continue\?session=local_[0-9a-f-]+/) });
+    await until("the app's run", () => claudeRuns(tmp).length === runs + 2 && session(s.id)?.status === "stopped");
+    expect(claudeRuns(tmp).at(-1)!.sessionId).toBe(agentId);
+    expect(session(s.id)!.agentSessionId).toBe(agentId);
+  });
+
+  it("continues in the terminal a conversation Claude's app doesn't have", async () => {
+    // The first session was opened in the terminal, so the app never had it.
+    const s = sessions().find((x) => x.locations.includes(docsId))!;
+    const runs = claudeRuns(tmp).length;
+    const r = await client.call("sessions.open", { sessionId: s.id });
+    expect(r.note).toMatch(/continues in your terminal/);
+    expect(r.command).toContain("fake-terminal.mjs");
+    await until("the terminal run", () => claudeRuns(tmp).length === runs + 1 && session(s.id)?.status === "stopped");
+    expect(claudeRuns(tmp).at(-1)!.argv.slice(0, 2)).toEqual(["--resume", s.agentSessionId]);
+  });
+
+  it("starts over, in the same projAI session, when the conversation was deleted in Claude", async () => {
+    const s = await client.call("sessions.create", { repoId: appId, agent: "claude" });
+    await client.call("sessions.open", { sessionId: s.id, in: "terminal" });
+    await until("the first run", () => session(s.id)?.status === "stopped");
+    const gone = session(s.id)!.agentSessionId!;
+    // Deleted in Claude: its history file is gone.
+    const projects = path.join(tmp, "claude-config", "projects");
+    for (const d of fs.readdirSync(projects)) fs.rmSync(path.join(projects, d, `${gone}.jsonl`), { force: true });
+    const r = await client.call("sessions.open", { sessionId: s.id, in: "terminal" });
+    expect(r.note).toMatch(/no longer exists/);
+    await until("the new run", () => session(s.id)?.status === "stopped" && session(s.id)?.agentSessionId !== gone);
+    expect(claudeRuns(tmp).at(-1)!.argv.slice(0, 2)).toEqual(["--session-id", session(s.id)!.agentSessionId]);
   });
 
   it("adds Claude sessions you start yourself in a project's folder, and ignores other folders", async () => {

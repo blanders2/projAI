@@ -68,16 +68,50 @@ if (args[0] === "plugin") {
 let cwd = process.cwd();
 let sessionId = null;
 let resume = false;
+// Claude's desktop app names its sessions itself (local_<uuid>) and keeps one file per session, in $PROJAI_CLAUDE_APP_DIR.
+const appDir = process.env.PROJAI_CLAUDE_APP_DIR ? path.join(process.env.PROJAI_CLAUDE_APP_DIR, "claude-code-sessions", "acct", "org") : null;
+let appSession = null;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--session-id") sessionId = args[++i];
   else if (args[i] === "--resume") (sessionId = args[++i]), (resume = true);
   else if (args[i] === "--url") {
     const u = new URL(args[++i]);
     if (u.searchParams.get("folder")) cwd = u.searchParams.get("folder");
-    if (u.searchParams.get("session")) (sessionId = u.searchParams.get("session")), (resume = true);
+    const asked = u.searchParams.get("session");
+    if (asked) {
+      // Like the app: only its own ids open a session.
+      const file = appDir && /^local_[\w-]+$/.test(asked) ? path.join(appDir, `${asked}.json`) : null;
+      if (!file || !fs.existsSync(file)) {
+        console.error(`the app has no session ${asked}`);
+        process.exit(1);
+      }
+      const s = JSON.parse(fs.readFileSync(file, "utf8"));
+      (sessionId = s.cliSessionId), (cwd = s.cwd), (resume = true), (appSession = asked);
+    } else appSession = `local_${randomUUID()}`;
   }
 }
 sessionId ??= randomUUID();
+if (appSession && appDir) {
+  fs.mkdirSync(appDir, { recursive: true });
+  fs.writeFileSync(path.join(appDir, `${appSession}.json`), JSON.stringify({ sessionId: appSession, cliSessionId: sessionId, cwd }));
+}
+// Claude Code's own history file (in $CLAUDE_CONFIG_DIR), where projAI reads a conversation: your prompts, and "Done."
+// at each turn's end.
+let parentUuid = null;
+const history = (role, content) => {
+  if (!process.env.CLAUDE_CONFIG_DIR) return;
+  const real = fs.realpathSync(cwd);
+  const dir = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", real.replace(/[^a-zA-Z0-9]/g, "-"));
+  fs.mkdirSync(dir, { recursive: true });
+  const uuid = randomUUID();
+  const base = { uuid, parentUuid, isSidechain: false, sessionId, cwd: real, userType: "external", entrypoint: "cli", version: "2.1.999", timestamp: new Date().toISOString() };
+  const message =
+    role === "user"
+      ? { role, content }
+      : { id: `m-${uuid}`, type: "message", role, model: "fake", content: [{ type: "text", text: content }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } };
+  fs.appendFileSync(path.join(dir, `${sessionId}.jsonl`), `${JSON.stringify({ ...base, type: role, message })}\n`);
+  parentUuid = uuid;
+};
 
 const plugin = Object.values(load().plugins).find((p) => p.name === "projai" && p.enabled);
 const hooks = plugin ? JSON.parse(fs.readFileSync(path.join(plugin.dir, "hooks", "hooks.json"), "utf8")).hooks : {};
@@ -99,6 +133,8 @@ for (const step of steps) {
   }
   const { hook, ...extra } = step;
   if (hook === "SessionStart") extra.source ??= resume ? "resume" : "startup";
+  if (hook === "UserPromptSubmit") history("user", String(extra.prompt ?? ""));
+  if (hook === "Stop") history("assistant", "Done.");
   const printed = runHook(hook, extra);
   if (hook === "SessionStart" && printed) out.context = JSON.parse(printed).hookSpecificOutput.additionalContext;
 }

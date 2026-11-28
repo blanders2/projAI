@@ -133,7 +133,8 @@ describe("sessions", () => {
 
   it("lists Claude Code conversations for the repo, adds one, and reads its history from Claude's files", async () => {
     const { sessions: found } = await client.call("sessions.claudeHistory", { repoId });
-    expect(found).toEqual([expect.objectContaining({ claudeSessionId: TERMINAL_SESSION, title: "Explain the readme", gitBranch: "main", sessionId: null })]);
+    // Among the conversations this test's sessions had there (each kept by Claude), the one from the terminal.
+    expect(found).toContainEqual(expect.objectContaining({ claudeSessionId: TERMINAL_SESSION, title: "Explain the readme", gitBranch: "main", sessionId: null }));
     const s = await client.call("sessions.importClaude", { repoId, claudeSessionId: TERMINAL_SESSION });
     expect(s).toMatchObject({ agent: "claude", status: "stopped", agentSessionId: TERMINAL_SESSION, title: "Explain the readme" });
     const items = reduceTranscript((await client.call("sessions.history", { sessionId: s.id })).events).items;
@@ -141,7 +142,7 @@ describe("sessions", () => {
     expect(items[1]).toMatchObject({ text: "It is a heading." });
 
     // Already in projAI: listed as such, and adding it again returns the same session.
-    expect((await client.call("sessions.claudeHistory", { repoId })).sessions[0]!.sessionId).toBe(s.id);
+    expect((await client.call("sessions.claudeHistory", { repoId })).sessions.find((x) => x.claudeSessionId === TERMINAL_SESSION)!.sessionId).toBe(s.id);
     expect((await client.call("sessions.importClaude", { repoId, claudeSessionId: TERMINAL_SESSION })).id).toBe(s.id);
     await client.call("sessions.remove", { sessionId: s.id });
   });

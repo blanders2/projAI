@@ -18,6 +18,8 @@ const KEYS = [
   "FAKE_CLAUDE_STEPS",
   "PROJAI_TERMINAL",
   "PROJAI_OPENER",
+  "PROJAI_CLAUDE_APP_DIR",
+  "CLAUDE_CONFIG_DIR",
 ] as const;
 
 /** Points hostd, the terminal and Claude's app at the fakes, under `tmp`. Call before starting the hub; returns a restore. */
@@ -31,6 +33,8 @@ export function useFakeClaude(tmp: string): () => void {
     FAKE_CLAUDE_OUT: path.join(tmp, "claude-out.jsonl"),
     PROJAI_TERMINAL: `${process.execPath} ${fakeTerminal}`,
     PROJAI_OPENER: `${process.execPath} ${fakeClaude} --url`,
+    PROJAI_CLAUDE_APP_DIR: path.join(tmp, "claude-app"),
+    CLAUDE_CONFIG_DIR: path.join(tmp, "claude-config"),
   });
   delete process.env.FAKE_CLAUDE_STEPS;
   return () => {

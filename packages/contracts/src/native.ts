@@ -114,9 +114,12 @@ export function claudeNewLink(folder: string, prompt?: string | null): string {
   return `claude://code/new?folder=${encodeURIComponent(folder)}${prompt ? `&q=${encodeURIComponent(prompt.slice(0, 14_000))}` : ""}`;
 }
 
-/** Opens an existing Claude Code session in Claude's desktop app. */
-export function claudeResumeLink(sessionId: string): string {
-  return `claude://code/continue?session=${encodeURIComponent(sessionId)}`;
+/**
+ * Opens a session in Claude's desktop app. The app takes only its own ids here (`local_<uuid>`, or "last"), not
+ * Claude Code's session id; the hub finds the app's id in the app's session files (claudeApp.ts).
+ */
+export function claudeResumeLink(appSessionId: string): string {
+  return `claude://code/continue?session=${encodeURIComponent(appSessionId)}`;
 }
 
 export interface LaunchOptions {

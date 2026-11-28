@@ -7,10 +7,10 @@ export function openTarget(session: Session, host: Host | undefined, claudeOpenI
   return session.agent === "claude" && host?.kind === "local" && claudeOpenIn === "app" ? "app" : "terminal";
 }
 
-/** Opens the session in its agent; `where` overrides the usual place. */
+/** Opens the session in its agent; `where` overrides the usual place. Says so when it went elsewhere or started over. */
 export function openSession(sessionId: string, where?: "app" | "terminal", prompt?: string) {
   return attempt(
     () => call("sessions.open", { sessionId, ...(where ? { in: where } : {}), ...(prompt ? { prompt } : {}) }),
-    () => (where === "terminal" ? "Opened in your terminal" : "Opened"),
+    (r) => r.note ?? (where === "terminal" ? "Opened in your terminal" : "Opened"),
   );
 }

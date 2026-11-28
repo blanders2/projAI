@@ -366,7 +366,8 @@ export const HubMethods = {
   "sessions.open": {
     /** `prompt`: a first message (prefilled in Claude's app, or sent at the start in a terminal). */
     params: z.object({ sessionId: z.string(), in: z.enum(["app", "terminal"]).optional(), prompt: z.string().max(14_000).optional() }),
-    result: z.object({ command: z.string() }),
+    /** `note`: what happened instead of the usual, e.g. continued in the terminal because Claude's app no longer has it. */
+    result: z.object({ command: z.string(), note: z.string().nullable() }),
   },
   /**
    * The other locations a session works in. Claude reads them when the session (re)opens: same-computer ones as

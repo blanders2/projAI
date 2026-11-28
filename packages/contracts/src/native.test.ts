@@ -51,7 +51,7 @@ describe("links", () => {
   it("encodes the folder and prompt", () => {
     expect(claudeNewLink("/home/me/my app")).toBe("claude://code/new?folder=%2Fhome%2Fme%2Fmy%20app");
     expect(claudeNewLink("C:\\src", "fix #1")).toBe("claude://code/new?folder=C%3A%5Csrc&q=fix%20%231");
-    expect(claudeResumeLink("abc-1")).toBe("claude://code/continue?session=abc-1");
+    expect(claudeResumeLink("local_abc-1")).toBe("claude://code/continue?session=local_abc-1");
   });
 });
 

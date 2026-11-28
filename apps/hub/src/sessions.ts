@@ -40,6 +40,8 @@ export interface Launcher {
   openUrl(url: string): Promise<string>;
   /** Runs `argv` (as found on `host`) in a terminal on this computer, in `cwd` on that computer. */
   openInTerminal(argv: string[], cwd: string, host: Host, title: string): Promise<string>;
+  /** Claude's desktop app's own id (`local_…`) for a Claude Code session, if the app has it (claudeApp.ts). */
+  appSessionFor?(cliSessionId: string): string | null;
 }
 
 /**
@@ -91,19 +93,35 @@ export class SessionManager {
   /**
    * Opens the session in its agent. Claude on this computer opens in its desktop app (unless you ask for the
    * terminal), and the session is claimed when Claude reports it; everything else runs the agent's CLI in a terminal.
+   * A Claude conversation that ran before is continued: in the app by the app's own id; in the terminal when the app
+   * doesn't have it (started in a terminal, or removed from the app); and started afresh when it no longer exists.
    */
-  async open(sessionId: string, where?: "app" | "terminal", prompt?: string): Promise<{ command: string }> {
+  async open(sessionId: string, where?: "app" | "terminal", prompt?: string): Promise<{ command: string; note: string | null }> {
     if (!this.launcher) throw new Error("Sessions can only be opened on the computer running projAI");
     let session = this.require(sessionId);
     const repo = this.store.getRepo(session.repoId);
     if (!repo || repo.archived) throw new Error("This session's location was removed");
     const host = this.store.getHost(repo.hostId);
     if (!host) throw new Error("This session's computer was removed");
-    const cwd = session.agentCwd ?? repo.path;
-    const inApp = session.agent === "claude" && host.kind === "local" && (where ?? this.store.getHubSettings().claudeOpenIn) === "app";
+    let cwd = session.agentCwd ?? repo.path;
+    let inApp = session.agent === "claude" && host.kind === "local" && (where ?? this.store.getHubSettings().claudeOpenIn) === "app";
+    let note: string | null = null;
+    let appId: string | null = null;
+    if (session.agent === "claude" && session.agentSessionId) {
+      appId = inApp ? (this.launcher.appSessionFor?.(session.agentSessionId) ?? null) : null;
+      if (!appId && !(await this.conversationExists(repo.hostId, cwd, session.agentSessionId))) {
+        note = "The earlier conversation no longer exists in Claude (it was deleted there), so a new one starts.";
+        this.update(sessionId, { agentSessionId: null, agentCwd: null });
+        session = this.require(sessionId);
+        cwd = repo.path;
+      } else if (inApp && !appId) {
+        inApp = false;
+        note = "Claude's app doesn't have this conversation (it was started in a terminal, or removed from the app), so it continues in your terminal.";
+      }
+    }
     let command: string;
     if (inApp) {
-      command = await this.launcher.openUrl(session.agentSessionId ? claudeResumeLink(session.agentSessionId) : claudeNewLink(cwd, prompt));
+      command = await this.launcher.openUrl(appId ? claudeResumeLink(appId) : claudeNewLink(cwd, prompt));
       if (!session.agentSessionId) {
         this.claims = this.claims.filter((c) => c.sessionId !== sessionId);
         this.claims.push({ sessionId, hostId: repo.hostId, path: cwd, at: Date.now() });
@@ -138,8 +156,22 @@ export class SessionManager {
         if (!this.closed && this.store.getSession(sessionId)?.status === "starting") this.update(sessionId, { status: "stopped" });
       }, STARTING_MS).unref?.();
     }
-    this.log(`[session ${sessionId.slice(0, 8)}] opened: ${command}`);
-    return { command };
+    this.log(`[session ${sessionId.slice(0, 8)}] opened: ${command}${note ? ` (${note})` : ""}`);
+    return { command, note };
+  }
+
+  /** Whether Claude's saved conversation is still on its computer (in the folder it ran in). */
+  private async conversationExists(hostId: string, cwd: string, agentSessionId: string): Promise<boolean> {
+    try {
+      const peer = await this.hosts.peer(hostId);
+      const { sessions } = await peer.call("claude.sessions", { cwd });
+      if (sessions.some((s) => s.sessionId === agentSessionId)) return true;
+      // Only the newest are listed: an older one is looked up by itself.
+      await peer.call("claude.history", { cwd, sessionId: agentSessionId }, { timeoutMs: 60_000 });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private isOpen(s: Session) {
