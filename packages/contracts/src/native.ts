@@ -128,8 +128,6 @@ export interface LaunchOptions {
   /** Continue `sessionId` instead of starting it. */
   resume: boolean;
   cwd: string;
-  /** Other folders on the same computer the session works in. */
-  addDirs: readonly string[];
   /** Extra instructions for agents that take them on the command line (Grok: `--rules`). */
   rules: string | null;
   /** A first message to start with (Claude, Grok: the interactive session begins with it). */
@@ -138,13 +136,11 @@ export interface LaunchOptions {
 
 /** The agent's CLI, started in a terminal: `command` is its executable (or an override's argv). */
 export function launchArgs(kind: AgentKind, command: readonly string[], o: LaunchOptions): string[] {
-  const dirs = (flag: string) => o.addDirs.flatMap((d) => [flag, d]);
   switch (kind) {
     case "claude":
       return [
         ...command,
         ...(o.sessionId ? (o.resume ? ["--resume", o.sessionId] : ["--session-id", o.sessionId]) : []),
-        ...dirs("--add-dir"),
         ...(o.prompt ? ["--", o.prompt] : []),
       ];
     case "grok":
@@ -153,12 +149,10 @@ export function launchArgs(kind: AgentKind, command: readonly string[], o: Launc
         "--cwd",
         o.cwd,
         ...(o.sessionId ? (o.resume ? ["--resume", o.sessionId] : ["--session-id", o.sessionId]) : []),
-        ...dirs("--add-dir"),
         ...(o.rules ? ["--rules", o.rules] : []),
         ...(o.prompt ? ["--", o.prompt] : []),
       ];
     case "gemini":
-      return [...command, ...(o.addDirs.length ? ["--include-directories", o.addDirs.join(",")] : [])];
     case "opencode":
       return [...command];
   }

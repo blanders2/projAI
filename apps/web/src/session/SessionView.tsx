@@ -1,38 +1,37 @@
-import { reduceTranscript, type Session, type StoredEvent, type TranscriptItem } from "@projai/contracts";
+import { mainIssueLink, type Session } from "@projai/contracts";
 import { Menu } from "@base-ui/react/menu";
-import { useParams } from "@tanstack/react-router";
-import { ChevronDown, CircleCheck, ExternalLink, Loader2, MessageSquareText, PanelRightClose, PanelRightOpen, Pin, SquareTerminal } from "lucide-react";
+import { Navigate, useParams } from "@tanstack/react-router";
+import { ChevronDown, CircleCheck, ExternalLink, Link2, Loader2, PanelRightClose, PanelRightOpen, Pin, SquareTerminal } from "lucide-react";
 import { useEffect, useState } from "react";
-import { call, useHub, useTranscript } from "../hub.ts";
+import { useHub } from "../hub.ts";
 import { clearSessionNotifications } from "../notifications.ts";
 import { AgentWorkbench } from "../plugins.tsx";
-import { LocationsDialog, useSessionLocations } from "./locations.tsx";
 import { DetailsPanel, useSessionPanel } from "./DetailsPanel.tsx";
-import { attempt, Button, cx, IconButton, MenuButton } from "../ui.tsx";
+import { Button, cx, IconButton, MenuButton } from "../ui.tsx";
 import { AgentBadge, agentLabel, SessionStatusPill } from "./meta.tsx";
 import { RenameSessionDialog, SessionMenu } from "./SessionMenu.tsx";
 import { openSession, openTarget } from "./open.ts";
-import { RichText } from "./RichText.tsx";
+import { AssociateItemDialog } from "../trackers.tsx";
 
 /**
- * A session's page. The session itself runs in the agent's own app (Claude's desktop app, or a CLI in your
- * terminal): here you open it, see what it is doing and what you asked when, read the conversation from the agent's
- * history, and manage where it works (the Details panel).
+ * A session's page. The session itself, its messages and its conversation, are shown only in the agent's own app
+ * (Claude's desktop app, or a CLI in your terminal): here you open it, see whether it is working or waiting for you,
+ * and manage where it works (the Details panel). A session with an issue is shown on its main issue's page instead,
+ * selected among the issue's sessions (`IssueView`); this page is for sessions without one.
  */
 export function SessionView() {
   const { sessionId } = useParams({ from: "/sessions/$sessionId" });
   const snapshot = useHub((s) => s.snapshot);
   const remote = useHub((s) => s.client?.remote ?? false);
-  const events = useTranscript(sessionId);
   const session = snapshot?.sessions.find((s) => s.id === sessionId);
   const repo = snapshot?.repos.find((r) => r.id === session?.repoId) ?? null;
   const host = snapshot?.hosts.find((h) => h.id === repo?.hostId);
   const project = snapshot?.projects.find((p) => p.id === session?.projectId) ?? null;
-  const locations = useSessionLocations(session);
-  const [editingLocations, setEditingLocations] = useState(false);
   const panel = useSessionPanel();
   const [phoneDetails, setPhoneDetails] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const issue = snapshot && session ? mainIssueLink(snapshot.workItemLinks, session.id) : undefined;
 
   // Looking at the session answers its notification.
   useEffect(() => {
@@ -41,6 +40,7 @@ export function SessionView() {
 
   if (!snapshot) return null;
   if (!session) return <div className="p-6 text-muted">Session not found.</div>;
+  if (issue) return <Navigate to="/issues/$itemKey" params={{ itemKey: issue.itemKey }} search={{ session: session.id }} replace />;
   const target = openTarget(session, host, snapshot.settings.claudeOpenIn);
 
   return (
@@ -84,20 +84,18 @@ export function SessionView() {
             <div className="h-full overflow-y-auto">
               <div className="mx-auto flex max-w-[820px] flex-col gap-4 px-5 py-6">
                 <Where session={session} target={target} remote={remote} />
-                <Activity events={events} />
-                {session.agent === "claude" && session.agentSessionId && <Conversation sessionId={session.id} />}
+                <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-line px-3 py-3 text-[13px] text-muted">
+                  <span className="min-w-0 flex-1">This session has no issue. Link it to one to see it with the issue's other sessions, time and worktrees.</span>
+                  <button type="button" onClick={() => setLinking(true)} className="inline-flex items-center gap-1 text-[12.5px] text-accent hover:underline">
+                    <Link2 className="size-3.5" /> Link to an issue…
+                  </button>
+                </div>
+                {linking && <AssociateItemDialog projectId={session.projectId} target={{ sessionId: session.id }} open onOpenChange={setLinking} />}
               </div>
             </div>
-            <LocationsDialog session={session} open={editingLocations} onOpenChange={setEditingLocations} />
           </AgentWorkbench>
         </div>
-        <DetailsPanel
-          session={session}
-          locations={locations}
-          onEditLocations={() => setEditingLocations(true)}
-          phoneOpen={phoneDetails}
-          onPhoneClose={() => setPhoneDetails(false)}
-        />
+        <DetailsPanel session={session} phoneOpen={phoneDetails} onPhoneClose={() => setPhoneDetails(false)} />
       </div>
     </div>
   );
@@ -106,7 +104,7 @@ export function SessionView() {
 const PLACE = { app: "Claude's app", terminal: "your terminal" } as const;
 
 /** Open (in the usual place), with the other place in a menu for Claude sessions on this computer. */
-function OpenButton({ session, target, canUseApp }: { session: Session; target: "app" | "terminal"; canUseApp: boolean }) {
+export function OpenButton({ session, target, canUseApp }: { session: Session; target: "app" | "terminal"; canUseApp: boolean }) {
   const [busy, setBusy] = useState(false);
   const run = async (where?: "app" | "terminal") => {
     setBusy(true);
@@ -142,7 +140,7 @@ function OpenButton({ session, target, canUseApp }: { session: Session; target: 
 }
 
 /** Where the session runs and what to do there. */
-function Where({ session, target, remote }: { session: Session; target: "app" | "terminal"; remote: boolean }) {
+export function Where({ session, target, remote }: { session: Session; target: "app" | "terminal"; remote: boolean }) {
   const agent = agentLabel(session.agent);
   const text = (() => {
     switch (session.status) {
@@ -167,88 +165,4 @@ function Where({ session, target, remote }: { session: Session; target: "app" | 
     }
   })();
   return <p className={cx("rounded-lg border border-line bg-panel px-3 py-2.5 text-[13px]", session.status === "error" ? "text-bad" : "text-muted")}>{text}</p>;
-}
-
-const time = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const took = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`);
-
-/** What you asked and when each turn ended, as projAI's plugin reported it. */
-function Activity({ events }: { events: StoredEvent[] | null }) {
-  if (events === null) return <p className="text-center text-muted">Loading…</p>;
-  const rows: { seq: number; text: string; at: string; done: { at: string; ms: number } | null }[] = [];
-  for (const e of events) {
-    if (e.event.kind === "user") rows.push({ seq: e.seq, text: e.event.text, at: e.ts, done: null });
-    else if (e.event.kind === "turn_end" && rows.length && !rows[rows.length - 1]!.done) {
-      const last = rows[rows.length - 1]!;
-      last.done = { at: e.ts, ms: Date.parse(e.ts) - Date.parse(last.at) };
-    }
-  }
-  if (!rows.length) return <p className="py-6 text-center text-[13px] text-faint">Your messages to the agent show up here, with their times.</p>;
-  return (
-    <section>
-      <h2 className="mb-2 text-[11px] font-semibold tracking-wide text-faint uppercase">Your messages</h2>
-      <ol className="flex flex-col gap-2">
-        {rows.map((r) => (
-          <li key={r.seq} className="rounded-lg border border-line bg-panel px-3 py-2">
-            <div className="line-clamp-4 text-[13px] whitespace-pre-wrap">{r.text}</div>
-            <div className="mt-1 text-[11px] text-faint">
-              {time(r.at)}
-              {r.done ? ` · done in ${took(r.done.ms)}` : ""}
-            </div>
-          </li>
-        ))}
-      </ol>
-    </section>
-  );
-}
-
-/** The conversation as Claude saved it (read on the session's computer when you ask). */
-function Conversation({ sessionId }: { sessionId: string }) {
-  const [items, setItems] = useState<TranscriptItem[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const load = async () => {
-    setLoading(true);
-    const r = await attempt(() => call("sessions.history", { sessionId }));
-    if (r) setItems(reduceTranscript(r.events).items);
-    setLoading(false);
-  };
-  if (!items) {
-    return (
-      <div>
-        <Button disabled={loading} onClick={() => void load()}>
-          {loading ? <Loader2 className="size-3.5 animate-spin" /> : <MessageSquareText className="size-3.5" />} Show the conversation
-        </Button>
-      </div>
-    );
-  }
-  const shown = items.filter((i) => i.type === "user" || i.type === "agent" || i.type === "tool");
-  return (
-    <section>
-      <h2 className="mb-2 flex items-center gap-2 text-[11px] font-semibold tracking-wide text-faint uppercase">
-        Conversation
-        <button type="button" onClick={() => void load()} className="font-normal tracking-normal normal-case text-faint hover:text-fg">
-          refresh
-        </button>
-      </h2>
-      {shown.length === 0 ? (
-        <p className="text-[13px] text-faint">Nothing saved yet.</p>
-      ) : (
-        <div className="flex flex-col gap-3 text-[13px]">
-          {shown.map((i) =>
-            i.type === "user" ? (
-              <div key={i.key} className="self-end rounded-lg bg-raised px-3 py-2 whitespace-pre-wrap">
-                {i.text}
-              </div>
-            ) : i.type === "agent" ? (
-              <RichText key={i.key} text={i.text} />
-            ) : i.type === "tool" ? (
-              <div key={i.key} className="truncate font-mono text-[11.5px] text-faint">
-                {i.title}
-              </div>
-            ) : null,
-          )}
-        </div>
-      )}
-    </section>
-  );
 }

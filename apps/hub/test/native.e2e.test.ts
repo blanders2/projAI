@@ -1,6 +1,6 @@
 // Sessions in the agents' own apps, end to end: projAI's plugin installed for a (fake) Claude, sessions opened in the
-// terminal and in Claude's app, followed through their hooks, continued, adopted when started elsewhere, given their
-// projAI context, and served the projAI tools through the plugin's MCP server.
+// terminal and in Claude's app, followed through their hooks, continued, adopted when started elsewhere, and served the
+// issue tools through the plugin's MCP server.
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -23,10 +23,7 @@ const sessions = () => snap?.sessions ?? [];
 const session = (id: string) => sessions().find((s) => s.id === id);
 
 const app = path.join(tmp, "app");
-const docs = path.join(tmp, "docs");
 fs.mkdirSync(path.join(app, "src"), { recursive: true });
-fs.mkdirSync(docs);
-fs.writeFileSync(path.join(docs, "guide.md"), "# Guide\nRead me.\n");
 
 beforeAll(async () => {
   restore = useFakeClaude(tmp);
@@ -55,7 +52,8 @@ afterAll(async () => {
 describe("sessions in Claude's own apps", () => {
   let projectId = "";
   let appId = "";
-  let docsId = "";
+  /** The first session: opened in the terminal, so Claude's app never had it. */
+  let terminalId = "";
 
   it("installs projAI's plugin for Claude on this computer", async () => {
     const status = await client.call("integration.install", { hostId: LOCAL_HOST_ID });
@@ -65,11 +63,11 @@ describe("sessions in Claude's own apps", () => {
 
     projectId = (await client.call("projects.create", { name: "Shop" })).id;
     appId = (await client.call("repos.add", { projectId, hostId: LOCAL_HOST_ID, path: app, name: "app", kind: "folder" })).id;
-    docsId = (await client.call("repos.add", { projectId, hostId: LOCAL_HOST_ID, path: docs, name: "docs", kind: "folder" })).id;
   });
 
   it("opens Claude in the terminal, follows its turn through the hooks, and continues the same conversation", async () => {
-    const s = await client.call("sessions.create", { repoId: appId, agent: "claude", locations: [docsId] });
+    const s = await client.call("sessions.create", { repoId: appId, agent: "claude" });
+    terminalId = s.id;
     expect(s.status).toBe("stopped");
     nextSession([
       { hook: "SessionStart" },
@@ -88,11 +86,10 @@ describe("sessions in Claude's own apps", () => {
 
     const agentId = session(s.id)!.agentSessionId!;
     const run = claudeRuns(tmp).at(-1)!;
-    expect(run.argv).toEqual(["--session-id", agentId, "--add-dir", docs]);
+    expect(run.argv).toEqual(["--session-id", agentId]);
     expect(run.cwd).toBe(app);
-    // Claude was told about the other location at the start.
-    expect(run.context).toContain(docs);
-    expect(run.context).toContain('"Shop"');
+    // Without an issue there's nothing for projAI to tell Claude at the start.
+    expect(run.context).toBeNull();
 
     const { events } = await client.call("sessions.transcript", { sessionId: s.id });
     expect(events.map((e) => e.event.kind)).toEqual(["user", "turn_end"]);
@@ -126,7 +123,7 @@ describe("sessions in Claude's own apps", () => {
 
   it("continues in the terminal a conversation Claude's app doesn't have", async () => {
     // The first session was opened in the terminal, so the app never had it.
-    const s = sessions().find((x) => x.locations.includes(docsId))!;
+    const s = session(terminalId)!;
     const runs = claudeRuns(tmp).length;
     const r = await client.call("sessions.open", { sessionId: s.id });
     expect(r.note).toMatch(/continues in your terminal/);
@@ -180,10 +177,13 @@ describe("sessions in Claude's own apps", () => {
     nextSession(null);
   });
 
-  it("serves the projAI tools to Claude sessions in project folders", async () => {
-    // The session with the docs location is the one open in the app folder (the others there are closed).
-    const s = sessions().find((x) => x.locations.includes(docsId))!;
-    nextSession([{ hook: "SessionStart" }, { wait: 8000 }, { hook: "SessionEnd", reason: "exit" }]);
+  it("serves the issue tools to Claude sessions in project folders", async () => {
+    // The first session gets an issue, and is the one open in the app folder (the others there are closed).
+    const s = session(terminalId)!;
+    const issue = await client.call("workItems.create", { projectId, title: "Login times out", description: "After 30 s.", kind: "bug" });
+    await client.call("workItems.associate", { item: issue, sessionId: s.id, repoId: null, note: null });
+    nextSession([{ hook: "SessionStart" }, { wait: 4000 }, { hook: "SessionEnd", reason: "exit" }]);
+    const runs = claudeRuns(tmp).length;
     await client.call("sessions.open", { sessionId: s.id, in: "terminal" });
     await until("open", () => session(s.id)?.status === "idle");
     nextSession(null);
@@ -207,16 +207,18 @@ describe("sessions in Claude's own apps", () => {
       child.kill();
       return replies.sort((a, b) => Number(a.id) - Number(b.id)).map((r) => r.result as Record<string, unknown>);
     };
-    void s;
     const [, list, read] = await ask(app, [
       { method: "initialize" },
       { method: "tools/list" },
-      { method: "tools/call", params: { name: "read_file", arguments: { location: "docs", path: "guide.md" } } },
+      { method: "tools/call", params: { name: "read_issue", arguments: {} } },
     ]);
-    expect((list!.tools as { name: string }[]).map((t) => t.name)).toContain("read_work_item");
+    expect((list!.tools as { name: string }[]).map((t) => t.name)).toEqual(["read_issue", "comment_on_issue", "set_issue_status", "log_time_on_issue"]);
     expect(read).toMatchObject({ isError: false });
-    expect(JSON.stringify(read)).toContain("Read me.");
+    expect(JSON.stringify(read)).toContain("Login times out");
     const [, outside] = await ask(tmp, [{ method: "initialize" }, { method: "tools/list" }]);
     expect(outside!.tools).toEqual([]);
+    // At its start Claude was told about the issue and its tools.
+    await until("the run to end", () => claudeRuns(tmp).length === runs + 1);
+    expect(claudeRuns(tmp).at(-1)!.context).toMatch(/works on the issue "Login times out"[\s\S]*read_issue/);
   });
 });

@@ -184,23 +184,23 @@ describe("the agents' work-item tools", () => {
     svc.link(project.id, acct.id, hw, false);
     const repo = store.addRepo({ projectId: project.id, hostId: "local", path: "/tmp/x", name: "x", kind: "folder" });
     const session = store.createSession({ projectId: project.id, repoId: repo.id, agent: "claude", title: "Rail" });
-    expect((await svc.tool(session.id, "read_work_item", {})).text).toMatch(/no work item/);
+    expect((await svc.tool(session.id, "read_issue", {})).text).toMatch(/no issue/);
 
     const item = (await svc.list(project.id)).items[0]!;
     svc.associate(item, { sessionId: session.id, repoId: null }, null);
-    const read = await svc.tool(session.id, "read_work_item", {});
+    const read = await svc.tool(session.id, "read_issue", {});
     expect(read.isError).toBe(false);
     expect(read.text).toContain("Rail droops under load (hardware #501)");
     expect(read.text).toContain("Statuses it can move to: New, In Progress, Resolved, Closed");
 
-    expect(await svc.tool(session.id, "comment_on_work_item", { body: "Looking at the regulator." })).toEqual({ text: "Comment posted on hardware #501.", isError: false });
+    expect(await svc.tool(session.id, "comment_on_issue", { body: "Looking at the regulator." })).toEqual({ text: "Comment posted on hardware #501.", isError: false });
     expect(f.state.planioNotes.at(-1)).toEqual({ issue: "501", notes: "Looking at the regulator." });
-    expect((await svc.tool(session.id, "set_work_item_status", { status: "nope" })).text).toMatch(/Choose one of: New, In Progress/);
-    expect(await svc.tool(session.id, "set_work_item_status", { status: "in progress" })).toEqual({ text: 'hardware #501 is now "In Progress".', isError: false });
+    expect((await svc.tool(session.id, "set_issue_status", { status: "nope" })).text).toMatch(/Choose one of: New, In Progress/);
+    expect(await svc.tool(session.id, "set_issue_status", { status: "in progress" })).toEqual({ text: 'hardware #501 is now "In Progress".', isError: false });
     expect(f.state.planioStatus["501"]).toBe(2);
-    expect((await svc.tool(session.id, "log_time_on_work_item", { hours: 0.75, comment: "Measured the rail" })).isError).toBe(false);
+    expect((await svc.tool(session.id, "log_time_on_issue", { hours: 0.75, comment: "Measured the rail" })).isError).toBe(false);
     expect(f.state.timeEntries.at(-1)).toMatchObject({ issue_id: 501, hours: 0.75, comments: "Measured the rail" });
-    expect((await svc.tool(session.id, "log_time_on_work_item", { hours: 99 })).isError).toBe(true);
+    expect((await svc.tool(session.id, "log_time_on_issue", { hours: 99 })).isError).toBe(true);
     store.close();
     f.close();
   });

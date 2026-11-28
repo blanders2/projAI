@@ -7,13 +7,22 @@ import type { Vcs } from "./types.ts";
 
 /** Git, through the `git` command (no library, so it behaves like the user's own git and its config). */
 
-export const GIT_ENV = {
-  ...process.env,
+export const GIT_ENV: NodeJS.ProcessEnv = {
+  ...withoutAskpass(process.env),
   // Never block on a credential prompt; there is no terminal attached.
   GIT_TERMINAL_PROMPT: "0",
+  // Nor open a password window (KDE's ksshaskpass, GNOME's seahorse): an empty GIT_ASKPASS makes git skip
+  // core.askPass and SSH_ASKPASS too, so a fetch that needs a password fails instead of asking on every poll.
+  GIT_ASKPASS: "",
   GCM_INTERACTIVE: "never",
   LC_ALL: "C",
 };
+
+/** The environment without password-window programs (ssh would open SSH_ASKPASS for a key's passphrase). */
+function withoutAskpass(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const { SSH_ASKPASS: _a, SSH_ASKPASS_REQUIRE: _b, ...rest } = env;
+  return rest;
+}
 
 function git(cwd: string, args: string[], timeoutMs = 60_000): Promise<string> {
   return new Promise((resolve, reject) => {

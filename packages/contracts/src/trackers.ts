@@ -218,13 +218,13 @@ export function workItemPrompt(
 ): string {
   if (start === "none") return "";
   const head = `${item.kind ? `${item.kind}: ` : ""}${item.ref === "local" ? "" : `${item.repository && !item.ref.includes("/") ? `${item.repository}` : ""}${item.ref} `}${item.title}`;
-  const what = item.kind?.toLowerCase() === "bug" ? "bug" : "work item";
+  const what = item.kind?.toLowerCase() === "bug" ? "bug" : "issue";
   const intro =
     start === "plan"
       ? [
           `Before changing anything, research and triage this ${what}, then propose a plan. Don't edit files, run commands that change anything, commit, or post to the tracker until I approve the plan.`,
           "",
-          "1. Research: read the item (and its comments, if you can) and the code involved.",
+          "1. Research: read the issue (and its comments, if you can) and the code involved.",
           "2. Triage: is it clear and reproducible? What's affected, the likely cause, how severe it is, and what you'd need to ask me.",
           "3. Plan: the steps, the files you'd change, risks, and how you'd verify it.",
           "",

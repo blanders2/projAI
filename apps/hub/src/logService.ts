@@ -72,20 +72,16 @@ export class LogService {
   /** Writes (or rewrites) a session's log; it must be linked to a work item. */
   async save(sessionId: string): Promise<SessionLog> {
     if (!this.store.getSession(sessionId)) throw new Error("No such session");
-    if (!this.itemOf(sessionId)) throw new Error("This session isn't linked to a work item, so no log is kept for it");
+    if (!this.itemOf(sessionId)) throw new Error("This session isn't linked to an issue, so no log is kept for it");
     const events = (await this.historyOf(sessionId).catch(() => null)) ?? this.store.listEvents(sessionId);
     const session = this.store.getSession(sessionId);
     const item = this.itemOf(sessionId);
-    if (!session || !item) throw new Error("The session or its work item went away");
+    if (!session || !item) throw new Error("The session or its issue went away");
     const project = this.store.getProject(session.projectId);
-    const where = [session.repoId, ...session.locations]
-      .map((id) => {
-        const r = this.store.getRepo(id);
-        const h = r ? this.store.getHost(r.hostId) : undefined;
-        return r ? `${r.name} (${r.path} on ${h?.kind === "local" ? "this computer" : (h?.name ?? "?")})` : "a removed location";
-      })
-      .join(" + ");
-    const head = `> Work item: ${item.ref === "local" ? "" : `${item.ref} `}${item.title}${item.url ? ` (${item.url})` : ""}\n> Project: ${project?.name ?? "?"}\n\n`;
+    const r = this.store.getRepo(session.repoId);
+    const h = r ? this.store.getHost(r.hostId) : undefined;
+    const where = r ? `${r.name} (${r.path} on ${h?.kind === "local" ? "this computer" : (h?.name ?? "?")})` : "a removed location";
+    const head = `> Issue: ${item.ref === "local" ? "" : `${item.ref} `}${item.title}${item.url ? ` (${item.url})` : ""}\n> Project: ${project?.name ?? "?"}\n\n`;
     const md = head + transcriptMarkdown(session, events, where);
     const data = zlib.gzipSync(md, { level: 9 });
     const rel = path.join(slugify(project?.name ?? "project", 40) || "project", slugify(`${item.ref === "local" ? "" : item.ref} ${item.title}`, 60) || "item", `${slugify(session.title, 50) || "session"}-${session.id.slice(0, 8)}.md.gz`);

@@ -13,17 +13,11 @@ import {
   HOOKS,
 } from "./native.ts";
 
-const base = { sessionId: null, resume: false, cwd: "/src/app", addDirs: [], rules: null };
+const base = { sessionId: null, resume: false, cwd: "/src/app", rules: null };
 
 describe("launchArgs", () => {
-  it("names a new Claude session and continues it later, with extra folders", () => {
-    expect(launchArgs("claude", ["/bin/claude"], { ...base, sessionId: "u1", addDirs: ["/src/lib"] })).toEqual([
-      "/bin/claude",
-      "--session-id",
-      "u1",
-      "--add-dir",
-      "/src/lib",
-    ]);
+  it("names a new Claude session and continues it later", () => {
+    expect(launchArgs("claude", ["/bin/claude"], { ...base, sessionId: "u1" })).toEqual(["/bin/claude", "--session-id", "u1"]);
     expect(launchArgs("claude", ["/bin/claude"], { ...base, sessionId: "u1", resume: true })).toEqual(["/bin/claude", "--resume", "u1"]);
     expect(launchArgs("claude", ["/bin/claude"], { ...base, prompt: "-fix it" })).toEqual(["/bin/claude", "--", "-fix it"]);
   });
@@ -42,8 +36,8 @@ describe("launchArgs", () => {
 
   it("keeps an override's argv in front", () => {
     expect(launchArgs("claude", ["node", "/x/fake.mjs"], { ...base })).toEqual(["node", "/x/fake.mjs"]);
-    expect(launchArgs("gemini", ["gemini"], { ...base, addDirs: ["/a", "/b"] })).toEqual(["gemini", "--include-directories", "/a,/b"]);
-    expect(launchArgs("opencode", ["opencode"], { ...base, addDirs: ["/a"] })).toEqual(["opencode"]);
+    expect(launchArgs("gemini", ["gemini"], { ...base })).toEqual(["gemini"]);
+    expect(launchArgs("opencode", ["opencode"], { ...base })).toEqual(["opencode"]);
   });
 });
 

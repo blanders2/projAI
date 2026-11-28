@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { PLUGIN_ID, PLUGIN_NAME, commandLine, hookConfig, type IntegrationStatus, type SkillBundle } from "@projai/contracts";
 import { bridgePath, projaiHome } from "./bridge.ts";
-import { inside } from "./locationFiles.ts";
+import { inside } from "./paths.ts";
 import { eventsDir } from "./native.ts";
 import { resolveAgentCommand, which } from "./which.ts";
 
@@ -12,7 +12,7 @@ import { resolveAgentCommand, which } from "./which.ts";
  * projAI's Claude plugin on this computer (~/.projai/claude-plugin), a folder marketplace with one plugin, "projai",
  * installed for your user with Claude Code's own `claude plugin` commands, so every Claude session here (desktop app
  * or terminal) gets:
- * - skills: those from Settings → Skills, and the work-item skill;
+ * - skills: those from Settings → Skills, and the issue skill;
  * - hooks: each one runs hook.cjs, which notes what happened for hostd to pass on to projAI;
  * - the "projai" MCP server: the projAI tools (`hostd mcp`, a copy of this hostd kept in the plugin).
  */
@@ -73,26 +73,26 @@ process.stdin.on("end", () => {
 `;
 }
 
-const WORK_ITEM_SKILL = `---
-name: work-item
-description: Use when this Claude Code session works on a projAI work item (a bug, feature request or task from GitHub, Plan.io or the project's own list), as its projAI context says, and the projai tools (read_work_item etc.) are available. Read the item before starting, keep it updated, log time, and wrap up with a summary and a status change. Also when the user says "/work-item done" or "/work-item log 1.5h".
+const ISSUE_SKILL = `---
+name: issue
+description: Use when this Claude Code session works on a projAI issue (a bug, feature request or task from GitHub, Plan.io or the project's own list), as its projAI context says, and the projai tools (read_issue etc.) are available. Read the issue before starting, keep it updated, log time, and wrap up with a summary and a status change. Also when the user says "/issue done" or "/issue log 1.5h".
 ---
 
-# Working on a projAI work item
+# Working on a projAI issue
 
-This session is associated with a work item in projAI. You have tools for it (server "projai"):
-\`read_work_item\`, \`comment_on_work_item\`, \`set_work_item_status\`, \`log_time_on_work_item\`. Each write asks
+This session is associated with an issue in projAI. You have tools for it (server "projai"):
+\`read_issue\`, \`comment_on_issue\`, \`set_issue_status\`, \`log_time_on_issue\`. Each write asks
 the user first, so ask only when it is worth it.
 
-1. **Start** by calling \`read_work_item\`, so you work from the issue as filed (and see the statuses it can move to).
+1. **Start** by calling \`read_issue\`, so you work from the issue as filed (and see the statuses it can move to).
 2. **Comment** when the approach changes, when you are blocked and need a decision, or when something the
    reporter should know turns up. Keep comments short and useful to people following the issue.
-3. **Log time** at the end of a stretch of work, with \`log_time_on_work_item\` (Plan.io). On GitHub there is no
+3. **Log time** at the end of a stretch of work, with \`log_time_on_issue\` (Plan.io). On GitHub there is no
    time tracking: mention the time in the summary comment instead.
 4. **When done**, post a summary comment: what changed and why, how it was verified, and links (commit, pull
-   request) if there are any. Then propose the status change with \`set_work_item_status\`.
+   request) if there are any. Then propose the status change with \`set_issue_status\`.
 
-When the user writes \`/work-item done\`, do step 4 (and log time). For \`/work-item log <hours>\`, log that time,
+When the user writes \`/issue done\`, do step 4 (and log time). For \`/issue log <hours>\`, log that time,
 with a one-line comment on what it was spent on.
 `;
 
@@ -110,10 +110,10 @@ async function pluginFiles(skills: SkillBundle | null, hostdBundle: Buffer): Pro
   json(".mcp.json", { mcpServers: { projai: { command: node.command, args: [hostdCopy, "mcp"], ...(Object.keys(node.env).length ? { env: node.env } : {}) } } });
   text("hook.cjs", hookScript(eventsDir(), bridgePath()));
   files.set("hostd.cjs", hostdBundle);
-  text("skills/work-item/SKILL.md", WORK_ITEM_SKILL);
+  text("skills/issue/SKILL.md", ISSUE_SKILL);
   for (const f of skills?.files ?? []) {
     // A skill named like projAI's own doesn't replace it.
-    if (f.rel.startsWith("work-item/")) continue;
+    if (f.rel.startsWith("issue/")) continue;
     inside(path.join(dir, "skills"), f.rel);
     files.set(`skills/${f.rel}`, Buffer.from(f.data, "base64"));
   }

@@ -348,12 +348,12 @@ function GeneralSettings() {
 
       <Card
         title="projAI's Claude plugin"
-        hint="Installed for Claude Code on every connected computer: your shared skills, the projAI tools (work items, other locations), and hooks that tell projAI what each session is doing (status, notifications, time). It applies to every Claude session there, and stays quiet in folders that aren't in a project."
+        hint="Installed for Claude Code on every connected computer: your shared skills, the projAI tools (issues, other locations), and hooks that tell projAI what each session is doing (status, notifications, time). It applies to every Claude session there, and stays quiet in folders that aren't in a project."
       >
         <ClaudeIntegrationSetting on={settings.claudeIntegration} onChange={(v) => save({ claudeIntegration: v })} />
       </Card>
 
-      <Card title="Sessions from a work item" hint="How a session started from a work item begins; you can change it each time in the New session dialog.">
+      <Card title="Sessions from an issue" hint="How a session started from an issue begins; you can change it each time in the New session dialog.">
         <select value={settings.workItemStart} onChange={(e) => save({ workItemStart: e.target.value as "plan" | "work" | "none" })} className={select}>
           <option value="plan">Research, triage and plan first (no changes until you approve)</option>
           <option value="work">Start working right away</option>
@@ -361,7 +361,7 @@ function GeneralSettings() {
         </select>
       </Card>
 
-      <Card title="Worktrees" hint="Where projAI makes git worktrees (for a session or a work item), on the computer that holds the instance.">
+      <Card title="Worktrees" hint="Where projAI makes git worktrees (for a session or an issue), on the computer that holds the instance.">
         <WorktreeRootSetting value={settings.worktreeRoot} />
       </Card>
 

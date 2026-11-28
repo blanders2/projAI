@@ -1,13 +1,10 @@
 import { randomUUID } from "node:crypto";
-import os from "node:os";
 import {
   AGENTS,
   claudeNewLink,
   claudeResumeLink,
   hookEffect,
   knowsSessionIds,
-  locationContext,
-  locationLabels,
   locationOf,
   skillSlug,
   skillsContext,
@@ -15,11 +12,9 @@ import {
   type ClaudeHistorySession,
   type Host,
   type HookEvent,
-  type LocationToolName,
   type Repo,
   type Session,
   type SessionEvent,
-  type SessionLocation,
   type StoredEvent,
 } from "@projai/contracts";
 import type { HostManager } from "./hostManager.ts";
@@ -46,7 +41,7 @@ export interface Launcher {
 
 /**
  * Sessions run in the agents' own apps: Claude's desktop app or CLI, Grok's, Gemini's and OpenCode's CLIs. projAI
- * organizes them (project, locations, work items, worktrees), opens them, and follows Claude's through the hooks of
+ * organizes them (project, location, issues, worktrees), opens them, and follows Claude's through the hooks of
  * its plugin: which session a hook call is about (by Claude's session id, a session projAI just opened in that
  * folder, or a new one in a projAI location), its status, your messages and turn ends (for time and logs), and
  * notifications.
@@ -76,16 +71,10 @@ export class SessionManager {
   // ---- commands from the UI -------------------------------------------------
 
   /** A new session in a location; `open` starts it in its agent. */
-  create(repoId: string, agent: AgentKind, locations: string[] = []): Session {
+  create(repoId: string, agent: AgentKind): Session {
     const repo = this.store.getRepo(repoId);
     if (!repo) throw new Error("No such repo");
-    const session = this.store.createSession({
-      projectId: repo.projectId,
-      repoId,
-      agent,
-      title: `New ${AGENTS[agent].label} session`,
-      locations: this.checkLocations(repo, locations),
-    });
+    const session = this.store.createSession({ projectId: repo.projectId, repoId, agent, title: `New ${AGENTS[agent].label} session` });
     this.changed();
     return session;
   }
@@ -133,15 +122,12 @@ export class SessionManager {
         this.update(sessionId, { agentSessionId: randomUUID() });
         session = this.require(sessionId);
       }
-      const l = this.sessionLocations(session);
-      const addDirs = l?.others.filter((o) => !o.remote).map((o) => o.path) ?? [];
       const peer = await this.hosts.peer(repo.hostId);
       const { argv } = await peer.call("native.prepare", {
         agent: session.agent,
         cwd,
         sessionId: session.agentSessionId,
         resume,
-        addDirs,
         rules: session.agent === "grok" ? await this.rulesFor(session) : null,
         prompt: prompt?.trim() || null,
       });
@@ -178,11 +164,9 @@ export class SessionManager {
     return s.status === "idle" || s.status === "running" || s.status === "awaiting-approval";
   }
 
-  /** Grok: the session's other locations and the shared skills, as rules. */
+  /** Grok: the shared skills and the session's issue, as rules. */
   private async rulesFor(session: Session): Promise<string | null> {
     const parts: string[] = [];
-    const l = this.sessionLocations(session);
-    if (l?.others.length) parts.push(this.locationsText(session) ?? "");
     const skills = await this.skillList().catch(() => []);
     if (skills.length) {
       parts.push(skillsContext(skills.map((s) => ({ ...s, path: `~/.projai/claude-plugin/skills/${skillSlug(s.name)}/SKILL.md` }))));
@@ -241,78 +225,6 @@ export class SessionManager {
     return events.map((event, i) => ({ seq: i + 1, ts, event }));
   }
 
-  // ---- several locations (roadmap 14) -----------------------------------------------
-
-  /** Valid other locations for a session in `main`: same project, not the main one, no repeats, in order. */
-  private checkLocations(main: Repo, ids: readonly string[]): string[] {
-    const out: string[] = [];
-    for (const id of ids) {
-      if (id === main.id || out.includes(id)) continue;
-      const r = this.store.getRepo(id);
-      if (!r || r.projectId !== main.projectId) throw new Error("That location isn't in this session's project");
-      out.push(id);
-    }
-    return out;
-  }
-
-  /** Changes a session's other locations; the agent sees them when the session next opens. */
-  setLocations(sessionId: string, repoIds: string[]): Session {
-    const session = this.require(sessionId);
-    const main = this.store.getRepo(session.repoId);
-    if (!main) throw new Error("This session's main location was removed");
-    const next = this.checkLocations(main, repoIds);
-    if (JSON.stringify(next) !== JSON.stringify(session.locations)) this.update(sessionId, { locations: next });
-    return this.require(sessionId);
-  }
-
-  /** The session's locations with labels, computers, and whether they are on another computer than the main one. */
-  private sessionLocations(session: Session) {
-    const main = this.store.getRepo(session.repoId);
-    if (!main) return null;
-    const extras = session.locations.map((id) => this.store.getRepo(id)).filter((r): r is Repo => r !== undefined);
-    const labels = locationLabels([main, ...extras].map((r) => ({ repoId: r.id, name: r.name, computer: this.store.getHost(r.hostId)?.name ?? r.hostId })));
-    const computer = (hostId: string) => {
-      const h = this.store.getHost(hostId);
-      return h?.kind === "local" ? os.hostname() : (h?.name ?? hostId);
-    };
-    const others: (SessionLocation & { hostId: string })[] = extras.map((r) => ({
-      repoId: r.id,
-      label: labels.get(r.id)!,
-      computer: computer(r.hostId),
-      path: r.path,
-      kind: r.kind,
-      remote: r.hostId !== main.hostId,
-      hostId: r.hostId,
-    }));
-    return { main, mainLabel: labels.get(main.id)!, mainComputer: computer(main.hostId), others };
-  }
-
-  private locationsText(session: Session): string | null {
-    const l = this.sessionLocations(session);
-    if (!l?.others.length) return null;
-    const strip = ({ hostId: _h, ...rest }: SessionLocation & { hostId: string }): SessionLocation => rest;
-    return locationContext({ label: l.mainLabel, computer: l.mainComputer, path: l.main.path }, l.others.map(strip));
-  }
-
-  /** A location tool call from the session working in `cwd` on `hostId`: run it on the computer holding that location. */
-  async locationTool(hostId: string, cwd: string, tool: LocationToolName, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
-    const session = this.sessionAt(hostId, cwd);
-    if (!session) return { text: "No projAI session works in this folder, so it has no other locations", isError: true };
-    const l = this.sessionLocations(session);
-    const label = typeof input.location === "string" ? input.location : "";
-    const loc = l?.others.find((o) => o.label === label);
-    if (!loc) {
-      const names = l?.others.map((o) => o.label) ?? [];
-      return { text: `"${label}" isn't one of this session's other locations${names.length ? ` (${names.join(", ")})` : " (it has none)"}`, isError: true };
-    }
-    try {
-      const peer = await this.hosts.peer(loc.hostId);
-      return await peer.call("location.tool", { root: loc.path, tool, input }, { timeoutMs: 660_000 });
-    } catch (err) {
-      return { text: `Couldn't reach ${loc.computer}: ${errorText(err)}`, isError: true };
-    }
-  }
-
   // ---- the plugin asks --------------------------------------------------------------------------------
 
   /** The projAI session working in `cwd` on a computer: the most recently active one there. */
@@ -341,18 +253,11 @@ export class SessionManager {
     if (this.closed || !agentSessionId) return null;
     const session = this.resolve(hostId, agentSessionId, cwd);
     if (!session) return null;
-    const project = this.store.getProject(session.projectId);
-    const parts = [`This is the projAI session "${session.title}" in the project "${project?.name ?? "?"}".`];
-    const where = this.locationsText(session);
-    if (where) {
-      parts.push(where);
-      if (this.sessionLocations(session)?.others.some((o) => o.remote)) {
-        parts.push("Work in the locations on other computers with the projai MCP tools (list_files, read_file, search_files, write_file, edit_file, run_command), giving the location's label.");
-      }
-    }
+    // Only worth saying when there is an issue: the project alone tells Claude nothing it can use.
     const items = this.workItemContext(session.id);
-    if (items) parts.push(items);
-    return parts.length > 1 ? parts.join("\n\n") : null;
+    if (!items) return null;
+    const project = this.store.getProject(session.projectId);
+    return `This is the projAI session "${session.title}" in the project "${project?.name ?? "?"}".\n\n${items}`;
   }
 
   // ---- hook events ---------------------------------------------------------------------------------

@@ -25,7 +25,6 @@ import { GitSshCheck, TrackerAuth } from "./githubAuth.ts";
 import { ChangedFile } from "./compare.ts";
 import { SessionLog } from "./worktrees.ts";
 import { SkillBundle, SkillInfo } from "./skills.ts";
-import { LocationToolName } from "./locations.ts";
 import { HookEvent, IntegrationStatus } from "./native.ts";
 import {
   LocalItemKind,
@@ -213,6 +212,11 @@ export const HubMethods = {
     params: z.object({ projectId: z.string(), includeClosed: z.boolean().optional(), refresh: z.boolean().optional() }),
     result: z.object({ items: z.array(WorkItem), errors: z.array(z.object({ trackerId: z.string(), message: z.string() })) }),
   },
+  /**
+   * One issue, current (fetched from its tracker), for the issue page. `item` is null with `error` when the tracker
+   * can't be reached or no longer has it.
+   */
+  "workItems.get": { params: z.object({ key: z.string() }), result: z.object({ item: WorkItem.nullable(), error: z.string().nullable() }) },
   /** Finds one work item from a pasted issue URL, `#123` or `owner/repo#123`. */
   "workItems.resolve": { params: z.object({ projectId: z.string(), text: z.string().min(1) }), result: WorkItem },
   /** Adds one of the project's own work items. */
@@ -354,10 +358,7 @@ export const HubMethods = {
   },
 
   /** A new session in a location (not opened yet: `sessions.open` does that, on this computer). */
-  "sessions.create": {
-    params: z.object({ repoId: z.string(), agent: AgentKind, locations: z.array(z.string()).optional() }),
-    result: Session,
-  },
+  "sessions.create": { params: z.object({ repoId: z.string(), agent: AgentKind }), result: Session },
   /**
    * Opens a session in its agent: Claude in its desktop app (on this computer, unless `in: "terminal"` or
    * `HubSettings.claudeOpenIn` says the terminal) or every agent's CLI in your terminal (`ssh -t` for other
@@ -369,11 +370,6 @@ export const HubMethods = {
     /** `note`: what happened instead of the usual, e.g. continued in the terminal because Claude's app no longer has it. */
     result: z.object({ command: z.string(), note: z.string().nullable() }),
   },
-  /**
-   * The other locations a session works in. Claude reads them when the session (re)opens: same-computer ones as
-   * extra folders, other computers' ones through the projAI tools.
-   */
-  "sessions.setLocations": { params: z.object({ sessionId: z.string(), repoIds: z.array(z.string()) }), result: Session },
   /** Claude Code conversations on the repo's machine, newest first (e.g. ones you had in the terminal). */
   "sessions.claudeHistory": { params: z.object({ repoId: z.string() }), result: z.object({ sessions: z.array(ClaudeHistorySession) }) },
   /** Adds a Claude Code conversation to projAI as a session (opening it continues it). Returns the existing one if already added. */
@@ -550,12 +546,6 @@ export const HostdMethods = {
     params: z.object({ dir: z.string(), files: z.array(z.object({ rel: z.string(), data: z.string() })) }),
     result: Ok,
   },
-  /** A location tool, run here for a session whose agent is on another computer. Paths stay inside `root`. */
-  "location.tool": {
-    params: z.object({ root: z.string(), tool: LocationToolName, input: z.record(z.string(), z.unknown()) }),
-    result: z.object({ text: z.string(), isError: z.boolean() }),
-  },
-
   /** Claude Code sessions recorded for the folder `cwd` (read from Claude's own files; no model calls). */
   "claude.sessions": {
     params: z.object({ cwd: z.string() }),
@@ -592,7 +582,6 @@ export const HostdMethods = {
       cwd: z.string(),
       sessionId: z.string().nullable(),
       resume: z.boolean(),
-      addDirs: z.array(z.string()),
       rules: z.string().nullable(),
       prompt: z.string().nullable().optional(),
     }),
@@ -606,27 +595,23 @@ export const HostdMethods = {
 } satisfies MethodTable;
 export type HostdMethods = typeof HostdMethods;
 
-export const WORK_ITEM_TOOLS = ["read_work_item", "comment_on_work_item", "set_work_item_status", "log_time_on_work_item"] as const;
+/** The issue tools Claude gets (projai MCP server). Issues are work items in the code. */
+export const WORK_ITEM_TOOLS = ["read_issue", "comment_on_issue", "set_issue_status", "log_time_on_issue"] as const;
 export const WorkItemToolName = z.enum(WORK_ITEM_TOOLS);
 export type WorkItemToolName = z.infer<typeof WorkItemToolName>;
 
 /**
- * hostd -> hub requests. The projAI tools act through the hub (which holds the tracker credentials and reaches the
- * other computers); they come from a Claude session working in `cwd` on hostd's computer.
+ * hostd -> hub requests. The issue tools act through the hub (which holds the tracker credentials); they come from a
+ * Claude session working in `cwd` on hostd's computer.
  */
 export const HubFromHostdMethods = {
-  /** A location tool call, for one of the session's locations on another computer. */
-  "location.tool": {
-    params: z.object({ cwd: z.string(), tool: LocationToolName, input: z.record(z.string(), z.unknown()) }),
-    result: z.object({ text: z.string(), isError: z.boolean() }),
-  },
   "workItem.tool": {
     params: z.object({ cwd: z.string(), tool: WorkItemToolName, input: z.record(z.string(), z.unknown()) }),
     result: z.object({ text: z.string(), isError: z.boolean() }),
   },
   /** What Claude's hooks reported on this computer, oldest first. hostd sends them again until they are acknowledged. */
   "native.events": { params: z.object({ events: z.array(HookEvent) }), result: Ok },
-  /** A Claude session starts in `cwd`: what to tell it about its projAI session (other locations, work items). */
+  /** A Claude session starts in `cwd`: what to tell it about its projAI session (project, issue). */
   "native.context": { params: z.object({ sessionId: z.string(), cwd: z.string() }), result: z.object({ context: z.string().nullable() }) },
   /** Whether `cwd` is in one of projAI's projects (the projAI tools are offered there only). */
   "native.scope": { params: z.object({ cwd: z.string() }), result: z.object({ inProject: z.boolean() }) },

@@ -70,7 +70,6 @@ export function CreateWorktreesDialog({ item, onClose }: { item: WorkItem; onClo
         open
         onOpenChange={(o) => !o && onClose()}
         initialRepoId={made[0]!.id}
-        initialLocations={made.slice(1).map((r) => r.id)}
         fromItem={item}
       />
     );
@@ -82,7 +81,7 @@ export function CreateWorktreesDialog({ item, onClose }: { item: WorkItem; onClo
       description={
         <>
           For {item.ref === "local" ? "" : `${item.ref} `}
-          {item.title}: a worktree of each instance you pick, on the item's branch, made on its computer (git: from the
+          {item.title}: a worktree of each instance you pick, on the issue's branch, made on its computer (git: from the
           checkout already there, no download; SVN: a checkout of the branch). Then start a session in them.
         </>
       }
@@ -157,7 +156,7 @@ export function LogsSettings() {
       <section className="rounded-xl border border-line bg-panel p-4">
         <h3 className="text-[13px] font-semibold">Session logs</h3>
         <p className="mt-0.5 mb-3 text-[12px] text-faint">
-          When a session linked to a work item is completed or deleted, or the item's worktrees are finished, its log (your messages, the
+          When a session linked to an issue is completed or deleted, or the issue's worktrees are finished, its log (your messages, the
           agent's replies, the tools it used) is saved on this computer only, not on the computers where the work happens, compressed. The
           oldest go first when the limits are reached.
         </p>

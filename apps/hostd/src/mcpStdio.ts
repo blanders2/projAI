@@ -50,7 +50,7 @@ export function runMcpServer(version: string) {
         const input = def.schema.safeParse(m.params?.arguments ?? {});
         if (!input.success) return text(`Invalid input: ${input.error.message}`, true);
         try {
-          const r = (await callBridge("tool", { cwd, kind: def.kind, tool: def.name, input: input.data }, 670_000)) as { text: string; isError: boolean };
+          const r = (await callBridge("tool", { cwd, tool: def.name, input: input.data }, 130_000)) as { text: string; isError: boolean };
           return text(r.text, r.isError);
         } catch (err) {
           return text(`projAI could not do that: ${err instanceof Error ? err.message : String(err)}`, true);

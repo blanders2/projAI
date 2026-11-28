@@ -100,7 +100,7 @@ describe("worktrees and session logs", () => {
     const res = await fetch(`http://127.0.0.1:${hub.port}/api/logs/${log.id}`);
     expect(res.headers.get("content-disposition")).toMatch(/attachment; filename="look-at-the-crash-.*\.md"/);
     const text = await res.text();
-    expect(text).toContain("> Work item: Crash on start");
+    expect(text).toContain("> Issue: Crash on start");
     expect(text).toContain("## You\n\n> Look at the crash");
     // Compressed on disk, under the hub's data folder only.
     const files = fs.readdirSync(path.join(tmp, "data", "logs"), { recursive: true }).map(String).filter((f) => f.endsWith(".md.gz"));
@@ -130,6 +130,6 @@ describe("worktrees and session logs", () => {
     await client.call("sessions.remove", { sessionId: other.id });
     await until("its log", () => snap?.sessionLogs.some((l) => l.sessionId === other.id));
     const plain = await client.call("sessions.create", { repoId: instance.id, agent: "gemini" });
-    await expect(client.call("logs.save", { sessionId: plain.id })).rejects.toThrow(/isn't linked to a work item/);
+    await expect(client.call("logs.save", { sessionId: plain.id })).rejects.toThrow(/isn't linked to an issue/);
   });
 });

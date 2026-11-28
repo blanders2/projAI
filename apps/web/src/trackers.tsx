@@ -36,6 +36,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { call, useHub } from "./hub.ts";
 import { hostLabel } from "./repo.tsx";
@@ -65,7 +66,7 @@ export function TrackerIcon({ kind, className }: { kind: TrackerSourceKind; clas
 }
 
 const KIND_ICON: Record<string, LucideIcon> = { Bug, Feature: Lightbulb, Task: ListTodo };
-function KindIcon({ kind }: { kind: string | null }) {
+export function KindIcon({ kind }: { kind: string | null }) {
   const Icon = (kind && KIND_ICON[kind]) || CircleDot;
   return <Icon className={cx("size-3.5 shrink-0", kind === "Bug" ? "text-bad" : kind === "Feature" ? "text-accent" : "text-faint")} />;
 }
@@ -314,7 +315,7 @@ export function LinkTrackerDialog({ projectId, open, onOpenChange }: { projectId
       onOpenChange={onOpenChange}
       wide
       title="Link a tracker"
-      description="Its issues show as this project's work items. Nothing changes on the tracker."
+      description="Its issues show as this project's issues. Nothing changes on the tracker."
       submitLabel="Link"
       onSubmit={async () => {
         if (!source) throw new Error("Pick a repository, board or project.");
@@ -390,10 +391,10 @@ export function WorkItemsSection({ projectId, snapshot }: { projectId: string; s
   return (
     <section className="mt-6">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h2 className="text-[11.5px] font-semibold tracking-wide text-faint uppercase">Work items · {state ? items.length : "…"}</h2>
+        <h2 className="text-[11.5px] font-semibold tracking-wide text-faint uppercase">Issues · {state ? items.length : "…"}</h2>
         <div className="ml-auto flex items-center gap-2">
           <Button onClick={() => setCreateOpen(true)}>
-            <Plus className="size-3.5" /> New work item
+            <Plus className="size-3.5" /> New issue
           </Button>
           <Button onClick={() => setLinkOpen(true)}>
             <Link2 className="size-3.5" /> Link tracker
@@ -471,13 +472,13 @@ export function WorkItemsSection({ projectId, snapshot }: { projectId: string; s
       ))}
       {!state ? (
         <p className="flex items-center gap-2 text-[12.5px] text-faint">
-          <Loader2 className="size-3.5 animate-spin" /> Loading work items…
+          <Loader2 className="size-3.5 animate-spin" /> Loading issues…
         </p>
       ) : items.length === 0 ? (
         <div className="rounded-lg border border-dashed border-line px-4 py-5 text-center text-[12.5px] text-muted">
           {trackers.length === 0 && (state.items.length === 0)
-            ? "Link a GitHub or Plan.io tracker, or add the project's own work items."
-            : "No work items match."}
+            ? "Link a GitHub or Plan.io tracker, or add the project's own issues."
+            : "No issues match."}
         </div>
       ) : (
         <div className="overflow-hidden rounded-lg border border-line">
@@ -495,10 +496,7 @@ export function WorkItemsSection({ projectId, snapshot }: { projectId: string; s
 
 function WorkItemRow({ item: i, snapshot, trackers }: { item: WorkItem; snapshot: Snapshot; trackers: ProjectTracker[] }) {
   const links = snapshot.workItemLinks.filter((l) => l.itemKey === i.key);
-  const [target, setTarget] = useState<"session" | "location" | null>(null);
-  const [dialog, setDialog] = useState<"start" | "report" | "time" | "worktrees" | null>(null);
   const tracker = trackers.find((t) => t.id === i.trackerId);
-  const item = "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised";
   return (
     <div className="border-b border-line bg-panel px-3 py-2 last:border-b-0">
       <div className="flex items-start gap-2">
@@ -508,7 +506,9 @@ function WorkItemRow({ item: i, snapshot, trackers }: { item: WorkItem; snapshot
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="font-mono text-[11.5px] text-faint">{i.ref === "local" ? "" : i.ref}</span>
-            <span className={cx("min-w-0 font-medium", !i.open && "text-muted line-through")}>{i.title}</span>
+            <Link to="/issues/$itemKey" params={{ itemKey: i.key }} className={cx("min-w-0 font-medium hover:underline", !i.open && "text-muted line-through")}>
+              {i.title}
+            </Link>
             {i.url && (
               <a href={i.url} target="_blank" rel="noreferrer" title="Open on the tracker" className="text-faint hover:text-fg">
                 <ExternalLink className="inline size-3" />
@@ -529,63 +529,82 @@ function WorkItemRow({ item: i, snapshot, trackers }: { item: WorkItem; snapshot
           </div>
           {links.length > 0 && <LinkChips links={links} snapshot={snapshot} show="targets" />}
         </div>
-        <Menu.Root>
-          <Menu.Trigger aria-label="Work item options" className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted hover:bg-line hover:text-fg">
-            <MoreHorizontal className="size-3.5" />
-          </Menu.Trigger>
-          <Menu.Portal>
-            <Menu.Positioner align="end" sideOffset={4} className="no-drag z-50">
-              <Menu.Popup className="no-drag w-[240px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
-                <Menu.Item className={item} onClick={() => setDialog("start")}>
-                  <Play className="size-3.5 text-muted" /> Start a session on it…
-                </Menu.Item>
-                <Menu.Item className={item} onClick={() => setDialog("worktrees")}>
-                  <FolderTree className="size-3.5 text-muted" /> Create worktrees…
-                </Menu.Item>
-                {itemWorktrees(snapshot, i.key).length > 0 && (
-                  <Menu.Item className={item} onClick={() => void finishItem(i.key, i.title)}>
-                    <FolderTree className="size-3.5 text-muted" /> Done: save logs, remove worktrees…
-                  </Menu.Item>
-                )}
-                <Menu.Item className={item} onClick={() => setDialog("report")}>
-                  <MessageSquare className="size-3.5 text-muted" /> Post an update…
-                </Menu.Item>
-                <Menu.Item className={item} onClick={() => setDialog("time")}>
-                  <Clock className="size-3.5 text-muted" /> Time spent…
-                </Menu.Item>
-                <Menu.Separator className="my-1 h-px bg-line" />
-                <Menu.Item className={item} onClick={() => setTarget("session")}>
-                  Associate a session…
-                </Menu.Item>
-                <Menu.Item className={item} onClick={() => setTarget("location")}>
-                  Associate a repository instance or folder…
-                </Menu.Item>
-                {i.trackerId === null && (
-                  <>
-                    <Menu.Item className={item} onClick={() => void attempt(() => call("workItems.update", { key: i.key, open: !i.open }))}>
-                      {i.open ? "Close" : "Reopen"}
-                    </Menu.Item>
-                    <Menu.Item
-                      className={item}
-                      onClick={async () => {
-                        if (confirm(`Delete "${i.title}"? Its associations go too.`)) await attempt(() => call("workItems.remove", { key: i.key }));
-                      }}
-                    >
-                      Delete
-                    </Menu.Item>
-                  </>
-                )}
-              </Menu.Popup>
-            </Menu.Positioner>
-          </Menu.Portal>
-        </Menu.Root>
+        <IssueActionsMenu item={i} snapshot={snapshot} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * An issue's ⋯ menu (its row on the project page, and the issue page): start a session, worktrees, post an update,
+ * time, associations, and closing or deleting the project's own issues. `sessionId` is the session an update is
+ * drafted from (default: the issue's first session that has it as main issue).
+ */
+export function IssueActionsMenu({ item: i, snapshot, sessionId, className }: { item: WorkItem; snapshot: Snapshot; sessionId?: string | null; className?: string }) {
+  const links = snapshot.workItemLinks.filter((l) => l.itemKey === i.key);
+  const [target, setTarget] = useState<"session" | "location" | null>(null);
+  const [dialog, setDialog] = useState<"start" | "report" | "time" | "worktrees" | null>(null);
+  const item = "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised";
+  return (
+    <>
+      <Menu.Root>
+        <Menu.Trigger aria-label="Issue options" className={cx("inline-flex size-6 shrink-0 items-center justify-center rounded text-muted hover:bg-line hover:text-fg", className)}>
+          <MoreHorizontal className="size-3.5" />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner align="end" sideOffset={4} className="no-drag z-50">
+            <Menu.Popup className="no-drag w-[240px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
+              <Menu.Item className={item} onClick={() => setDialog("start")}>
+                <Play className="size-3.5 text-muted" /> Start a session on it…
+              </Menu.Item>
+              <Menu.Item className={item} onClick={() => setDialog("worktrees")}>
+                <FolderTree className="size-3.5 text-muted" /> Create worktrees…
+              </Menu.Item>
+              {itemWorktrees(snapshot, i.key).length > 0 && (
+                <Menu.Item className={item} onClick={() => void finishItem(i.key, i.title)}>
+                  <FolderTree className="size-3.5 text-muted" /> Done: save logs, remove worktrees…
+                </Menu.Item>
+              )}
+              <Menu.Item className={item} onClick={() => setDialog("report")}>
+                <MessageSquare className="size-3.5 text-muted" /> Post an update…
+              </Menu.Item>
+              <Menu.Item className={item} onClick={() => setDialog("time")}>
+                <Clock className="size-3.5 text-muted" /> Time spent…
+              </Menu.Item>
+              <Menu.Separator className="my-1 h-px bg-line" />
+              <Menu.Item className={item} onClick={() => setTarget("session")}>
+                Associate a session…
+              </Menu.Item>
+              <Menu.Item className={item} onClick={() => setTarget("location")}>
+                Associate a repository instance or folder…
+              </Menu.Item>
+              {i.trackerId === null && (
+                <>
+                  <Menu.Item className={item} onClick={() => void attempt(() => call("workItems.update", { key: i.key, open: !i.open }))}>
+                    {i.open ? "Close" : "Reopen"}
+                  </Menu.Item>
+                  <Menu.Item
+                    className={item}
+                    onClick={async () => {
+                      if (confirm(`Delete "${i.title}"? Its associations go too.`)) await attempt(() => call("workItems.remove", { key: i.key }));
+                    }}
+                  >
+                    Delete
+                  </Menu.Item>
+                </>
+              )}
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
       {target && <AssociateTargetDialog item={i} kind={target} onClose={() => setTarget(null)} />}
       {dialog === "start" && <NewSessionDialog projectId={i.projectId} fromItem={i} open onOpenChange={() => setDialog(null)} />}
-      {dialog === "report" && <ReportDialog item={i} sessionId={links.find((l) => l.sessionId && l.main)?.sessionId ?? null} completing={false} onClose={() => setDialog(null)} />}
+      {dialog === "report" && (
+        <ReportDialog item={i} sessionId={sessionId ?? links.find((l) => l.sessionId && l.main)?.sessionId ?? null} completing={false} onClose={() => setDialog(null)} />
+      )}
       {dialog === "time" && <TimeDialog item={i} onClose={() => setDialog(null)} />}
       {dialog === "worktrees" && <CreateWorktreesDialog item={i} onClose={() => setDialog(null)} />}
-    </div>
+    </>
   );
 }
 
@@ -637,7 +656,7 @@ function CreateItemDialog({ projectId, open, onOpenChange }: { projectId: string
     <ItemFormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="New work item"
+      title="New issue"
       description="One of this project's own: for projects without a tracker, or something nobody filed yet."
       submitLabel="Add"
       onSubmit={async (v) => {
@@ -723,6 +742,7 @@ function ItemFormDialog({
 export function LinkChips({ links, snapshot, show, max }: { links: WorkItemLink[]; snapshot: Snapshot; show: "items" | "targets"; max?: number }) {
   const sorted = [...links].sort((a, b) => Number(b.main) - Number(a.main));
   const [reportFor, setReportFor] = useState<WorkItemLink | null>(null);
+  const navigate = useNavigate();
   const shown = max ? sorted.slice(0, max) : sorted;
   const item = "flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] outline-none data-[highlighted]:bg-raised";
   return (
@@ -765,6 +785,11 @@ export function LinkChips({ links, snapshot, show, max }: { links: WorkItemLink[
             <Menu.Portal>
               <Menu.Positioner sideOffset={4} className="no-drag z-50">
                 <Menu.Popup className="no-drag w-[220px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
+                  {show === "items" && (
+                    <Menu.Item className={item} onClick={() => void navigate({ to: "/issues/$itemKey", params: { itemKey: l.itemKey } })}>
+                      <Star className="size-3.5 text-muted" /> Open the issue's page
+                    </Menu.Item>
+                  )}
                   {show === "items" && l.itemUrl && (
                     <Menu.Item className={item} onClick={() => window.open(l.itemUrl!, "_blank", "noreferrer")}>
                       <ExternalLink className="size-3.5 text-muted" /> Open on the tracker
@@ -777,7 +802,7 @@ export function LinkChips({ links, snapshot, show, max }: { links: WorkItemLink[
                   )}
                   {l.sessionId && !l.main && (
                     <Menu.Item className={item} onClick={() => void attempt(() => call("workItems.setMain", { linkId: l.id }))}>
-                      <Star className="size-3.5 text-muted" /> Make the session's main work item
+                      <Star className="size-3.5 text-muted" /> Make the session's main issue
                     </Menu.Item>
                   )}
                   <Menu.Item className={item} onClick={() => void attempt(() => call("workItems.dissociate", { linkId: l.id }))}>
@@ -837,11 +862,11 @@ export function AssociateItemDialog({
       open={open}
       onOpenChange={onOpenChange}
       wide
-      title="Associate with a work item"
+      title="Associate with an issue"
       description={isRepo ? "Tie a bug or feature to where it lives. Nothing changes on the tracker." : "Nothing changes on the tracker."}
       submitLabel="Associate"
       onSubmit={async () => {
-        if (!picked) throw new Error("Pick a work item.");
+        if (!picked) throw new Error("Pick an issue.");
         await call("workItems.associate", {
           item: picked,
           sessionId: "sessionId" in target ? target.sessionId : null,
@@ -884,7 +909,7 @@ export function AssociateItemDialog({
               <Loader2 className="size-3.5 animate-spin" /> Loading…
             </p>
           )}
-          {items && shown.length === 0 && <p className="px-3 py-2 text-[12px] text-faint">No work items match. Add one on the project page.</p>}
+          {items && shown.length === 0 && <p className="px-3 py-2 text-[12px] text-faint">No issues match. Add one on the project page.</p>}
           {shown.map((i) => (
             <button
               key={i.key}
@@ -916,7 +941,7 @@ export function CaptureBugDialog({ session, open, onOpenChange }: { session: Ses
       open={open}
       onOpenChange={onOpenChange}
       title="This is a bug"
-      description="Adds it to the project's own work items and associates it with this session."
+      description="Adds it to the project's own issues and associates it with this session."
       submitLabel="Add and associate"
       initial={{ title: session.title, kind: "bug" }}
       onSubmit={async (v) => {
@@ -955,7 +980,7 @@ export function itemFromLink(l: WorkItemLink): WorkItem {
 }
 
 /** "12 min" under an hour, "1.5 h" above. */
-const fmtHours = (ms: number) => (ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`);
+export const fmtHours = (ms: number) => (ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`);
 
 /**
  * Post an update on a work item: a summary comment (drafted from the session's last reply), a status change
@@ -1009,13 +1034,13 @@ export function ReportDialog({
       .catch((e: Error) => setError(e.message));
   }, []);
   const h = Number(hours);
-  const where = item.ref === "local" ? "this project's own work item" : `${item.ref} on its tracker`;
+  const where = item.ref === "local" ? "this project's own issue" : `${item.ref} on its tracker`;
   return (
     <FormDialog
       open
       wide
       onOpenChange={(o) => !o && onClose()}
-      title={completing ? "Wrap up the work item" : "Post an update"}
+      title={completing ? "Wrap up the issue" : "Post an update"}
       description={
         <>
           On {where}: {item.title}. Nothing is sent until you press the button.
@@ -1136,7 +1161,7 @@ function TimeDialog({ item, onClose }: { item: WorkItem; onClose: () => void }) 
       {!time ? (
         <Loader2 className="size-4 animate-spin text-faint" />
       ) : time.sessions.length === 0 ? (
-        <p className="text-[12.5px] text-muted">No session has this as its main work item yet.</p>
+        <p className="text-[12.5px] text-muted">No session has this as its main issue yet.</p>
       ) : (
         <div className="flex flex-col gap-3 text-[12.5px]">
           <p>
@@ -1196,7 +1221,7 @@ function WorkflowDialog({ tracker, onClose }: { tracker: ProjectTracker; onClose
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Workflow for ${tracker.identifier}`}
-      description="What projAI suggests when a session starts on an item, and when you complete it. You always confirm before anything changes on the tracker."
+      description="What projAI suggests when a session starts on an issue, and when you complete it. You always confirm before anything changes on the tracker."
       submitLabel="Save"
       onSubmit={async () => {
         if (!wf) throw new Error(error ?? "Still loading");
@@ -1209,7 +1234,7 @@ function WorkflowDialog({ tracker, onClose }: { tracker: ProjectTracker; onClose
         <>
           {!info.saved && <p className="text-[11.5px] text-faint">Guessed from the status names; save to keep it.</p>}
           {(["inProgressStatusId", "doneStatusId"] as const).map((k) => (
-            <Field key={k} label={k === "inProgressStatusId" ? "When a session starts on an item, suggest" : "When you complete the work, suggest"}>
+            <Field key={k} label={k === "inProgressStatusId" ? "When a session starts on an issue, suggest" : "When you complete the work, suggest"}>
               <select value={wf[k] ?? ""} onChange={(e) => setWf({ ...wf, [k]: e.target.value || null })} className={cx(select, "w-full")}>
                 <option value="">No status change</option>
                 {info.statuses.map((s) => (

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./model.ts";
-import { activeSessions, groupSessions } from "./sessionList.ts";
+import { activeIssues, activeSessions, groupSessions } from "./sessionList.ts";
+import type { WorkItemLink } from "./trackers.ts";
 
 const s = (id: string, createdAt: string, extra: Partial<Session> = {}) => ({ id, createdAt, pinnedAt: null, completedAt: null, ...extra }) as Session;
 
@@ -32,5 +33,26 @@ describe("activeSessions", () => {
     ]);
     expect(a.waiting.map((x) => x.id)).toEqual(["waitPinned", "waitNew", "waitOld"]);
     expect(a.others.map((x) => x.id)).toEqual(["pin", "old"]);
+  });
+});
+
+describe("activeIssues", () => {
+  const link = (sessionId: string, itemKey: string, main = true) => ({ id: `${sessionId}-${itemKey}`, sessionId, itemKey, main, repoId: null }) as WorkItemLink;
+  it("groups active sessions under their main issue, waiting ones first, and keeps the rest apart", () => {
+    const r = activeIssues(
+      [
+        s("a", "2026-01-01", { status: "idle" }),
+        s("b", "2026-01-02", { status: "awaiting-approval" }),
+        s("c", "2026-01-03", { status: "running" }),
+        s("loose", "2026-01-04", { status: "idle" }),
+        s("done", "2026-01-05", { status: "idle", completedAt: "2026-02-01" }),
+      ],
+      [link("a", "gh:1"), link("b", "gh:2"), link("c", "gh:1"), link("c", "gh:2", false), link("done", "gh:3"), link("loose", "gh:4", false)],
+    );
+    expect(r.issues.map((i) => [i.itemKey, i.sessions.map((x) => x.id), i.waiting])).toEqual([
+      ["gh:2", ["b"], true],
+      ["gh:1", ["c", "a"], false],
+    ]);
+    expect(r.loose.map((x) => x.id)).toEqual(["loose"]);
   });
 });

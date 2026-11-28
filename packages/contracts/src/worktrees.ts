@@ -43,7 +43,7 @@ const numberOf = (ref: string) => /#(\d+)$/.exec(ref)?.[1] ?? null;
 /** A short name for an item: "123-login-times-out", or the title alone for items without a number. */
 export function workItemSlug(item: { ref: string; title: string }): string {
   const n = numberOf(item.ref);
-  const slug = slugify(item.title, 40) || "work-item";
+  const slug = slugify(item.title, 40) || "issue";
   return n ? `${n}-${slug}` : slug;
 }
 

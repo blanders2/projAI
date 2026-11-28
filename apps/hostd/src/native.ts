@@ -16,7 +16,6 @@ export function prepareLaunch(o: {
   cwd: string;
   sessionId: string | null;
   resume: boolean;
-  addDirs: string[];
   rules: string | null;
   prompt?: string | null;
 }) {

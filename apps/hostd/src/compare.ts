@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { listFiles } from "./attachments.ts";
-import { inside } from "./locationFiles.ts";
+import { inside } from "./paths.ts";
 
 /**
  * Files as they are now, for comparing on the hub's computer (roadmap 15). What changed and files at a revision come

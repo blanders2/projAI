@@ -5,6 +5,7 @@ import { checkPaired, connectHub } from "./hub.ts";
 import { registerServiceWorker, useApprovalAlerts } from "./notifications.ts";
 import { PairPage } from "./PairPage.tsx";
 import { applyShellClasses } from "./shell.ts";
+import { IssueView } from "./issue/IssueView.tsx";
 import { SessionView } from "./session/SessionView.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { cx, Toaster, TextAskHost, useDrawer } from "./ui.tsx";
@@ -74,6 +75,13 @@ const routeTree = rootRoute.addChildren([
     },
   }),
   createRoute({ getParentRoute: () => rootRoute, path: "/sessions/$sessionId", component: SessionView }),
+  // An issue and its sessions; `session` picks the selected one (sessions with an issue open here).
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/issues/$itemKey",
+    component: IssueView,
+    validateSearch: (s: Record<string, unknown>): { session?: string } => (typeof s.session === "string" ? { session: s.session } : {}),
+  }),
 ]);
 
 const router = createRouter({ routeTree });

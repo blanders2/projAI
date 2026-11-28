@@ -196,7 +196,6 @@ const toSession = (r: Row): Session => ({
   id: String(r.id),
   projectId: String(r.project_id),
   repoId: String(r.repo_id),
-  locations: r.locations ? (JSON.parse(String(r.locations)) as string[]) : [],
   baseRevision: s(r.base_commit),
   agent: r.agent as Session["agent"],
   title: String(r.title),
@@ -212,12 +211,11 @@ const toSession = (r: Row): Session => ({
 });
 
 export type SessionPatch = Partial<
-  Pick<Session, "title" | "locations" | "baseRevision" | "status" | "agentSessionId" | "agentCwd" | "error" | "renamed" | "pinnedAt" | "completedAt">
+  Pick<Session, "title" | "baseRevision" | "status" | "agentSessionId" | "agentCwd" | "error" | "renamed" | "pinnedAt" | "completedAt">
 >;
 
 const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
   title: "title",
-  locations: "locations",
   baseRevision: "base_commit",
   status: "status",
   agentSessionId: "acp_session_id",
@@ -417,8 +415,6 @@ export class Store {
 
   removeRepo(id: string) {
     this.db.prepare("DELETE FROM repos WHERE id = ?").run(id);
-    // Sessions that also worked there keep going without it.
-    for (const s of this.listSessions()) if (s.locations.includes(id)) this.updateSession(s.id, { locations: s.locations.filter((x) => x !== id) });
   }
 
   // sessions
@@ -429,7 +425,7 @@ export class Store {
     const r = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as Row | undefined;
     return r ? toSession(r) : undefined;
   }
-  createSession(input: { projectId: string; repoId: string; agent: Session["agent"]; title: string; locations?: string[] }): Session {
+  createSession(input: { projectId: string; repoId: string; agent: Session["agent"]; title: string }): Session {
     const now = new Date().toISOString();
     const id = randomUUID();
     this.db
@@ -437,7 +433,6 @@ export class Store {
         "INSERT INTO sessions (id, project_id, repo_id, agent, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'stopped', ?, ?)",
       )
       .run(id, input.projectId, input.repoId, input.agent, input.title, now, now);
-    if (input.locations?.length) this.updateSession(id, { locations: input.locations });
     return this.getSession(id)!;
   }
   updateSession(id: string, patch: SessionPatch): Session | undefined {

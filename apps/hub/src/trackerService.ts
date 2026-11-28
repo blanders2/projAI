@@ -190,6 +190,24 @@ export class TrackerService {
     return { items: [...local, ...lists.flat()], errors };
   }
 
+  /**
+   * One issue as its tracker has it now (the project's own: as stored), for the issue page. When the tracker can't be
+   * reached, `item` is null and `error` says why; the page then shows the copy its associations keep.
+   */
+  async get(key: string): Promise<{ item: WorkItem | null; error: string | null }> {
+    const local = this.data.getLocalItem(key);
+    if (local) return { item: local, error: null };
+    const t = this.data.getTracker(key.slice(0, key.indexOf(":")));
+    if (!t) return { item: null, error: "This issue's tracker is no longer linked to the project" };
+    try {
+      const item = await this.fresh(t, { key } as WorkItem);
+      if (item && this.data.refreshLinks(item)) this.changed();
+      return item ? { item, error: null } : { item: null, error: "The tracker no longer has this issue" };
+    } catch (err) {
+      return { item: null, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   async resolve(projectId: string, text: string): Promise<WorkItem> {
     const trackers = this.data.listTrackers().filter((t) => t.projectId === projectId);
     if (trackers.length === 0) throw new Error("This project has no trackers");
@@ -217,7 +235,7 @@ export class TrackerService {
   }
 
   removeLocal(key: string) {
-    if (!this.data.getLocalItem(key)) throw new Error("Only the project's own work items can be deleted here");
+    if (!this.data.getLocalItem(key)) throw new Error("Only the project's own issues can be deleted here");
     this.data.removeLocalItem(key);
     this.changed();
   }
@@ -229,16 +247,16 @@ export class TrackerService {
     // The item must be the project's: one of its own, or from one of its trackers.
     if (item.trackerId) {
       const t = this.data.getTracker(item.trackerId);
-      if (!t || t.projectId !== item.projectId || !item.key.startsWith(`${t.id}:`)) throw new Error("That work item isn't from this project's trackers");
+      if (!t || t.projectId !== item.projectId || !item.key.startsWith(`${t.id}:`)) throw new Error("That issue isn't from this project's trackers");
     } else {
       const local = this.data.getLocalItem(item.key);
-      if (!local || local.projectId !== item.projectId) throw new Error("No such work item in this project");
+      if (!local || local.projectId !== item.projectId) throw new Error("No such issue in this project");
       item = local;
     }
     const session = target.sessionId ? this.store.getSession(target.sessionId) : undefined;
     const repo = target.repoId ? this.store.getRepo(target.repoId) : undefined;
-    if (target.sessionId && session?.projectId !== item.projectId) throw new Error("That session isn't in this work item's project");
-    if (target.repoId && repo?.projectId !== item.projectId) throw new Error("That repository instance or folder isn't in this work item's project");
+    if (target.sessionId && session?.projectId !== item.projectId) throw new Error("That session isn't in this issue's project");
+    if (target.repoId && repo?.projectId !== item.projectId) throw new Error("That repository instance or folder isn't in this issue's project");
     const existing = this.data
       .listLinks()
       .find((l) => l.itemKey === item.key && (target.sessionId ? l.sessionId === target.sessionId : l.repoId === target.repoId));
@@ -278,7 +296,7 @@ export class TrackerService {
 
   setMain(linkId: string) {
     const link = this.data.getLink(linkId);
-    if (!link?.sessionId) throw new Error("Only a session's work items have a main one");
+    if (!link?.sessionId) throw new Error("Only a session's issues have a main one");
     this.data.setMain(link.sessionId, linkId);
     this.changed();
   }
@@ -292,7 +310,7 @@ export class TrackerService {
 
   private trackerOf(item: WorkItem) {
     const t = item.trackerId ? this.data.getTracker(item.trackerId) : undefined;
-    if (item.trackerId && !t) throw new Error("That work item's tracker is no longer linked");
+    if (item.trackerId && !t) throw new Error("That issue's tracker is no longer linked");
     return t;
   }
 
@@ -389,8 +407,8 @@ export class TrackerService {
     const errors: string[] = [];
     const item = p.item;
     const t = this.trackerOf(item);
-    if (!t && !this.data.getLocalItem(item.key)) throw new Error("No such work item");
-    if (t && t.projectId !== item.projectId) throw new Error("That work item isn't from this project's trackers");
+    if (!t && !this.data.getLocalItem(item.key)) throw new Error("No such issue");
+    if (t && t.projectId !== item.projectId) throw new Error("That issue isn't from this project's trackers");
     const client = t ? this.clientFor(t.accountId) : null;
     const spentOn = p.spentOn || new Date().toISOString().slice(0, 10);
     const attempt = async (what: string, fn: () => Promise<void> | void) => {
@@ -460,19 +478,19 @@ export class TrackerService {
   }
 
   /**
-   * The agents' work-item tools (Claude: an MCP server in hostd that forwards here). They act on the session's
-   * main work item only. Writes have already been approved in projAI's permission prompt.
+   * Claude's issue tools (the plugin's MCP server, through hostd). They act on the session's main issue (work item)
+   * only. Writes have already been approved in Claude's permission prompt.
    */
   async tool(sessionId: string, tool: WorkItemToolName, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
     const fail = (text: string) => ({ text, isError: true });
     const item = await this.mainItem(sessionId).catch((e: unknown) => {
-      throw new Error(`Could not load the work item: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`Could not load the issue: ${e instanceof Error ? e.message : String(e)}`);
     });
-    if (!item) return fail("This session has no work item. Ask the user to associate one in projAI (session menu → Associate with work item).");
+    if (!item) return fail("This session has no issue. Ask the user to associate one in projAI (session menu → Associate with issue).");
     const t = this.trackerOf(item);
-    const where = t ? `${t.identifier} ${item.ref}` : "the project's own work items";
+    const where = t ? `${t.identifier} ${item.ref}` : "the project's own issues";
     switch (tool) {
-      case "read_work_item": {
+      case "read_issue": {
         const statuses = t ? (await this.statuses(t.id)).statuses : TrackerService.LOCAL_STATUSES;
         const time = this.itemTime(item.projectId, item.key);
         const spent = time.sessions.reduce((a, s) => a + s.agentMs + s.youMs, 0);
@@ -492,13 +510,13 @@ export class TrackerService {
             .join("\n"),
         };
       }
-      case "comment_on_work_item": {
+      case "comment_on_issue": {
         const body = typeof input.body === "string" ? input.body.trim() : "";
         if (!body) return fail("Give the comment text in `body`.");
         const r = await this.report({ item, sessionId, comment: body, statusId: null, hours: null });
         return r.errors.length ? fail(r.errors.join("; ")) : { text: `Comment posted on ${where}.`, isError: false };
       }
-      case "set_work_item_status": {
+      case "set_issue_status": {
         const wanted = String(input.status ?? "").trim().toLowerCase();
         const statuses = t ? (await this.statuses(t.id)).statuses : TrackerService.LOCAL_STATUSES;
         const s = statuses.find((x) => x.name.toLowerCase() === wanted || x.id === wanted);
@@ -506,7 +524,7 @@ export class TrackerService {
         const r = await this.report({ item, sessionId, comment: null, statusId: s.id, hours: null });
         return r.errors.length ? fail(r.errors.join("; ")) : { text: `${where} is now "${s.name}".`, isError: false };
       }
-      case "log_time_on_work_item": {
+      case "log_time_on_issue": {
         const hours = Number(input.hours);
         if (!(hours > 0 && hours <= 24)) return fail("Give `hours` between 0 and 24.");
         const r = await this.report({

@@ -2,7 +2,6 @@ import { AGENT_KINDS, AGENTS, normalizeRemote, validBranchName, workItemBranch, 
 import { useNavigate } from "@tanstack/react-router";
 import { GitBranch, History, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { LocationChecklist } from "./locations.tsx";
 import { InstallAgentButton } from "../agentInstall.tsx";
 import { call, useHub } from "../hub.ts";
 import { createWorktrees } from "../createWorktrees.ts";
@@ -35,15 +34,12 @@ export function NewSessionDialog({
   open,
   onOpenChange,
   initialRepoId,
-  initialLocations,
   fromItem,
 }: {
   projectId: string;
   open: boolean;
   onOpenChange: (o: boolean) => void;
   initialRepoId?: string;
-  /** Other locations to preselect under "Also work in" (e.g. the rest of a work item's workspace). */
-  initialLocations?: string[];
   fromItem?: WorkItem;
 }) {
   const snapshot = useHub((s) => s.snapshot);
@@ -59,8 +55,6 @@ export function NewSessionDialog({
   /** From a work item: research and plan first (default from Settings), start working, or wait for you. */
   const [start, setStart] = useState<WorkItemStart>(snapshot?.settings.workItemStart ?? "plan");
   const [move, setMove] = useState<{ status: TrackerStatus; checked: boolean } | null>(null);
-  /** Other locations of the project the session also works in (roadmap 14). */
-  const [extra, setExtra] = useState<string[]>([]);
   /** Start in a new worktree (separate checkout) of the chosen instance, on its own branch (roadmap 17). */
   const [inWorktree, setInWorktree] = useState(false);
   const [wtBranch, setWtBranch] = useState("");
@@ -83,16 +77,10 @@ export function NewSessionDialog({
 
   const repo = repos.find((r) => r.id === repoId) ?? repos[0];
   const host = snapshot?.hosts.find((h) => h.id === repo?.hostId);
-  // Only what still fits: not the main location, and other computers only for Claude.
-  const extraOk = extra.filter((id) => {
-    const r = repos.find((x) => x.id === id);
-    return r && r.id !== repo?.id && (r.hostId === repo?.hostId || agent === "claude");
-  });
 
   useEffect(() => {
     if (!open) return;
     setRepoId(initialRepoId ?? (fromItem ? locationFor(fromItem, snapshot) : undefined) ?? repos[0]?.id ?? "");
-    setExtra(initialLocations ?? []);
   }, [open, initialRepoId]);
 
   // Ask the repo's machine which agents it has.
@@ -120,7 +108,7 @@ export function NewSessionDialog({
       open={open}
       onOpenChange={onOpenChange}
       wide={!!fromItem}
-      title={fromItem ? "Start a session on this work item" : "New agent session"}
+      title={fromItem ? "Start a session on this issue" : "New agent session"}
       description={
         fromItem
           ? `${fromItem.ref === "local" ? "" : `${fromItem.ref} `}${fromItem.title}`
@@ -137,7 +125,7 @@ export function NewSessionDialog({
           if (!wt.repos[0]) throw new Error(wt.failed[0]?.error ?? "No worktree was made");
           where = wt.repos[0].id;
         }
-        const s = await call("sessions.create", { repoId: where, agent, ...(extraOk.length ? { locations: extraOk } : {}) });
+        const s = await call("sessions.create", { repoId: where, agent });
         if (fromItem) {
           // Named after the work item (and kept: renamed sessions aren't retitled by their first message).
           await call("sessions.rename", { sessionId: s.id, title: `${fromItem.ref === "local" ? "" : `${fromItem.ref} `}${fromItem.title}`.slice(0, 200) });
@@ -259,18 +247,6 @@ export function NewSessionDialog({
         </div>
       )}
 
-      {repo && repos.length > 1 && (
-        <details className="group rounded-lg border border-line px-3 py-2" open={extraOk.length > 0}>
-          <summary className="cursor-pointer text-[12px] font-medium text-muted select-none">
-            Also work in{extraOk.length ? ` (${extraOk.length})` : ""}
-            <span className="ml-1.5 font-normal text-faint">other locations of this project, on this or other computers</span>
-          </summary>
-          <div className="mt-2">
-            <LocationChecklist projectId={projectId} mainRepoId={repo.id} agentIsClaude={agent === "claude"} value={extraOk} onChange={setExtra} />
-          </div>
-        </details>
-      )}
-
       {fromItem && (
         <>
           <Field
@@ -325,7 +301,7 @@ export function NewSessionDialog({
           )}
           {agent === "claude" && (
             <p className="text-[11.5px] text-faint">
-              Claude gets tools to read the work item, comment, change its status and log time; each change asks you first.
+              Claude gets tools to read the issue, comment, change its status and log time; each change asks you first.
             </p>
           )}
         </>

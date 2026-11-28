@@ -120,7 +120,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     },
     (hostId, msg) => log(`[${store.getHost(hostId)?.name ?? hostId}] ${msg}`),
     {
-      // What a computer's hostd asks: hook events from Claude sessions there, and the projAI tools (by the folder the
+      // What a computer's hostd asks: hook events from Claude sessions there, and the issue tools (by the folder the
       // session works in).
       handlers: (hostId) => ({
         "native.events": ({ events }) => {
@@ -129,7 +129,6 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
         },
         "native.context": ({ sessionId, cwd }) => ({ context: sessions.context(hostId, sessionId, cwd) }),
         "native.scope": ({ cwd }) => ({ inProject: sessions.inProject(hostId, cwd) }),
-        "location.tool": ({ cwd, tool, input }) => sessions.locationTool(hostId, cwd, tool, input),
         "workItem.tool": async ({ cwd, tool, input }) => {
           const session = sessions.sessionAt(hostId, cwd);
           if (!session) return { text: "No projAI session works in this folder", isError: true };
@@ -159,7 +158,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     const main = links.find((l) => l.main) ?? links[0];
     if (!main) return null;
     const name = `${main.itemRef === "local" ? "" : `${main.itemRef} `}"${main.itemTitle}"${main.itemUrl ? ` (${main.itemUrl})` : ""}`;
-    return `This session works on the work item ${name}. Use the projai MCP tools for it (read_work_item, comment_on_work_item, set_work_item_status, log_time_on_work_item), as the work-item skill describes.`;
+    return `This session works on the issue ${name}. Use the projai MCP tools for it (read_issue, comment_on_issue, set_issue_status, log_time_on_issue), as the issue skill describes.`;
   };
   const sessions: SessionManager = new SessionManager(
     store,
@@ -403,6 +402,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       return { ok: true as const };
     },
     "workItems.list": ({ projectId, includeClosed, refresh }) => trackers.list(projectId, includeClosed ?? false, refresh ?? false),
+    "workItems.get": ({ key }) => trackers.get(key),
     "workItems.resolve": ({ projectId, text }) => trackers.resolve(projectId, text),
     "workItems.create": ({ projectId, title, description, kind }) => trackers.createLocal(projectId, title, description, kind),
     "workItems.update": ({ key, ...patch }) => trackers.updateLocal(key, patch),
@@ -498,10 +498,10 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       log(`[agents] install ${agent} on ${store.getHost(hostId)?.name ?? hostId}: ${r.ok ? "ok" : "failed"}`);
       return r;
     },
-    "sessions.create": async ({ repoId, agent, locations }) => {
+    "sessions.create": async ({ repoId, agent }) => {
       // Before the agent starts: the revision its changes are compared against.
       const base = await revisionOf(repoId);
-      const s = sessions.create(repoId, agent, locations ?? []);
+      const s = sessions.create(repoId, agent);
       if (base) {
         store.updateSession(s.id, { baseRevision: base });
         changed();
@@ -509,7 +509,6 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       return store.getSession(s.id) ?? s;
     },
     "sessions.open": ({ sessionId, in: where, prompt }) => sessions.open(sessionId, where, prompt),
-    "sessions.setLocations": ({ sessionId, repoIds }) => sessions.setLocations(sessionId, repoIds),
     "sessions.claudeHistory": async ({ repoId }) => ({ sessions: await sessions.claudeHistory(repoId) }),
     "sessions.importClaude": ({ repoId, claudeSessionId }) => sessions.importClaude(repoId, claudeSessionId),
     "sessions.history": async ({ sessionId }) => ({ events: (await sessions.history(sessionId)) ?? [] }),

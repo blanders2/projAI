@@ -112,6 +112,12 @@ describe("trackers", () => {
     await expect(client.call("workItems.resolve", { projectId, text: "hello" })).rejects.toThrow(/Not an issue/);
   });
 
+  it("gets one issue for its page: current from the tracker, or why not", async () => {
+    expect(await client.call("workItems.get", { key: `${trackerId}:1` })).toMatchObject({ item: { title: "Login fails", ref: "#1" }, error: null });
+    expect((await client.call("workItems.get", { key: `${trackerId}:99` })).item).toBeNull();
+    expect(await client.call("workItems.get", { key: "gone:1" })).toEqual({ item: null, error: "This issue's tracker is no longer linked to the project" });
+  });
+
   it("lists a Projects board's items across repositories, with the board's status", async () => {
     const { sources } = await client.call("trackers.catalog", { accountId: ghAccount });
     const board = await client.call("trackers.link", { projectId, accountId: ghAccount, source: sources[1]!, adoptName: false });
@@ -177,6 +183,7 @@ describe("trackers", () => {
   it("keeps the project's own work items, and captures one from a session", async () => {
     const local = await client.call("workItems.create", { projectId, title: "Write the README", description: null, kind: "task" });
     expect(local).toMatchObject({ trackerId: null, ref: "local", kind: "Task", open: true });
+    expect((await client.call("workItems.get", { key: local.key })).item).toEqual(local);
     const closed = await client.call("workItems.update", { key: local.key, open: false });
     expect(closed.status).toBe("Closed");
     expect((await client.call("workItems.list", { projectId })).items.some((i) => i.key === local.key)).toBe(false);
@@ -188,7 +195,7 @@ describe("trackers", () => {
     expect(link).toMatchObject({ sessionId: session.id, itemKey: item.key });
     await client.call("workItems.remove", { key: item.key });
     await until("link gone", () => !snap?.workItemLinks.some((l) => l.id === link.id));
-    await expect(client.call("workItems.update", { key: `${trackerId}:1`, open: false })).rejects.toThrow(/own work items/);
+    await expect(client.call("workItems.update", { key: `${trackerId}:1`, open: false })).rejects.toThrow(/own issues/);
   });
 
   it("unlinking the naming tracker leaves a custom project; removing a session drops its associations", async () => {

@@ -4,7 +4,7 @@
  * hub and UI treat Claude like any other agent. No SDK runtime imports here.
  */
 import path from "node:path";
-import { LOCATION_SERVER } from "@projai/contracts";
+import { LOCATION_SERVER, LocationToolName } from "@projai/contracts";
 
 type Obj = Record<string, unknown>;
 export type Update = Record<string, unknown>;
@@ -68,6 +68,9 @@ function describeLocationTool(tool: string, input: Obj, computers: Record<string
  */
 export function describeTool(name: string, input: Obj, cwd: string, computers: Record<string, string> = {}): ToolView {
   if (name.startsWith(`mcp__${LOCATION_SERVER}__`)) return describeLocationTool(name.slice(`mcp__${LOCATION_SERVER}__`.length), input, computers);
+  // The plugin's MCP server serves the location tools too (next to the issue tools).
+  const plugin = /^mcp__plugin_projai_projai__(.+)$/.exec(name)?.[1];
+  if (plugin && (LocationToolName.options as readonly string[]).includes(plugin)) return describeLocationTool(plugin, input, computers);
   const file = str(input.file_path) ?? str(input.notebook_path) ?? str(input.path);
   const loc = file ? [{ path: file, ...(typeof input.offset === "number" ? { line: input.offset } : {}) }] : [];
   switch (name) {
@@ -109,21 +112,28 @@ export function describeTool(name: string, input: Obj, cwd: string, computers: R
     case "Task":
     case "Agent":
       return { title: `Subagent: ${clip(str(input.description) ?? str(input.subagent_type) ?? "task", 80)}`, kind: "think", content: [], locations: [] };
-    // projAI's work-item tools: say exactly what goes to the tracker.
-    case "mcp__projai__comment_on_work_item":
-      return { title: "Post a comment on the work item", kind: "other", content: [{ type: "content", content: text(str(input.body) ?? "") }], locations: [] };
-    case "mcp__projai__set_work_item_status":
-      return { title: `Set the work item's status to "${str(input.status) ?? "?"}"`, kind: "other", content: [], locations: [] };
-    case "mcp__projai__log_time_on_work_item":
-      return {
-        title: `Log ${typeof input.hours === "number" ? input.hours : "?"} h on the work item`,
-        kind: "other",
-        content: str(input.comment) ? [{ type: "content", content: text(str(input.comment)!) }] : [],
-        locations: [],
-      };
-    case "mcp__projai__read_work_item":
-      return { title: "Read the work item", kind: "read", content: [], locations: [] };
     default: {
+      // projAI's issue tools (the plugin's names, and the earlier in-app ones): say exactly what goes to the tracker.
+      const issueTool = /^mcp__(?:plugin_projai_projai|projai)__(.+)$/.exec(name)?.[1];
+      switch (issueTool) {
+        case "comment_on_issue":
+        case "comment_on_work_item":
+          return { title: "Post a comment on the issue", kind: "other", content: [{ type: "content", content: text(str(input.body) ?? "") }], locations: [] };
+        case "set_issue_status":
+        case "set_work_item_status":
+          return { title: `Set the issue's status to "${str(input.status) ?? "?"}"`, kind: "other", content: [], locations: [] };
+        case "log_time_on_issue":
+        case "log_time_on_work_item":
+          return {
+            title: `Log ${typeof input.hours === "number" ? input.hours : "?"} h on the issue`,
+            kind: "other",
+            content: str(input.comment) ? [{ type: "content", content: text(str(input.comment)!) }] : [],
+            locations: [],
+          };
+        case "read_issue":
+        case "read_work_item":
+          return { title: "Read the issue", kind: "read", content: [], locations: [] };
+      }
       const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
       return { title: mcp ? `${mcp[1]}: ${mcp[2]}` : name, kind: "other", content: [], locations: [] };
     }

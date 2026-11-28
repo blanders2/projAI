@@ -60,7 +60,7 @@ describe("the plugin", () => {
     const mcp = JSON.parse(fs.readFileSync(path.join(dir, ".mcp.json"), "utf8"));
     expect(mcp.mcpServers.projai.args).toEqual([path.join(dir, "hostd.cjs"), "mcp"]);
     expect(fs.readFileSync(path.join(dir, "skills", "pdf", "SKILL.md"), "utf8")).toContain("Fill it.");
-    expect(fs.existsSync(path.join(dir, "skills", "work-item", "SKILL.md"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "skills", "issue", "SKILL.md"))).toBe(true);
 
     // Same content: same version. New skills: a new version, updated in Claude Code.
     expect((await installIntegration(bundle, hostdFile)).version).toBe(first.version);
@@ -126,11 +126,11 @@ describe("the MCP server", () => {
       expect((await call(1, "initialize", { protocolVersion: "2025-06-18" })).result).toMatchObject({ serverInfo: { name: "projai" }, capabilities: { tools: {} } });
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
       const tools = (await call(2, "tools/list")).result.tools as { name: string; inputSchema: { properties?: Record<string, unknown> } }[];
-      expect(tools.map((t) => t.name)).toContain("read_work_item");
-      expect(Object.keys(tools.find((t) => t.name === "read_file")!.inputSchema.properties!)).toEqual(["location", "path", "offset", "limit"]);
-      const r = await call(3, "tools/call", { name: "read_file", arguments: { location: "api", path: "a.ts" } });
-      expect(r.result).toEqual({ content: [{ type: "text", text: "ran read_file in /work/app" }], isError: false });
-      const bad = await call(4, "tools/call", { name: "read_file", arguments: {} });
+      expect(tools.map((t) => t.name)).toEqual(["read_issue", "comment_on_issue", "set_issue_status", "log_time_on_issue"]);
+      expect(Object.keys(tools.find((t) => t.name === "log_time_on_issue")!.inputSchema.properties!)).toEqual(["hours", "comment"]);
+      const r = await call(3, "tools/call", { name: "comment_on_issue", arguments: { body: "Done." } });
+      expect(r.result).toEqual({ content: [{ type: "text", text: "ran comment_on_issue in /work/app" }], isError: false });
+      const bad = await call(4, "tools/call", { name: "comment_on_issue", arguments: {} });
       expect(bad.result.isError).toBe(true);
     } finally {
       child.kill();

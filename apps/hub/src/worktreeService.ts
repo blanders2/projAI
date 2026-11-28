@@ -79,7 +79,7 @@ export class WorktreeService {
   }
 
   private sessionsIn(repoId: string) {
-    return this.store.listSessions().filter((s) => s.repoId === repoId || s.locations.includes(repoId));
+    return this.store.listSessions().filter((s) => s.repoId === repoId);
   }
 
   /** Removes a worktree, unless it holds work that isn't committed or pushed (then only with `force`). */

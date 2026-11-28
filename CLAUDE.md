@@ -15,7 +15,7 @@ follows them, and never drives an agent itself. Claude opens in Claude's desktop
 projAI's integration is a Claude plugin, `projai`, that hostd installs per computer (`apps/hostd/src/integration.ts`,
 with `claude plugin marketplace add` / `claude plugin install`): the shared skills, hooks that note what every Claude
 session does (`hook.cjs` → `~/.projai/events/*.jsonl` → hostd's `EventPump` → hub `native.events`), and the `projai`
-MCP server (`hostd mcp`, `mcpStdio.ts`, tools in `tools.ts`) for work items and other computers' locations. The hook
+MCP server (`hostd mcp`, `mcpStdio.ts`, tools in `tools.ts`) with the issue tools. The hook
 script and MCP server reach the running hostd over a local socket (`bridge.ts`), which asks the hub. Pure helpers in
 contracts `native.ts`.
 
@@ -25,8 +25,10 @@ Use these terms (full table, relationships and open questions in `docs/ARCHITECT
 **Computer** (code: `Host`), **Project** (repository instances across computers, folders, sessions, later
 trackers), **Repository** (a codebase, by git remote), **Repository instance** (code: `Repo`; a repository on one
 computer at one path), **Folder** (a non-git directory in a project), **Location** (an instance or folder),
-**Session** (an agent conversation in a main location, optionally also working in others; belongs to the project), **Tracker** (GitHub or Plan.io,
-planned), **Work item** (a bug/feature request from a tracker) and **Artifact** (a detected file of a known kind,
+**Session** (an agent conversation in one location; belongs to the project), **Tracker** (GitHub or Plan.io,
+planned), **Issue** (code: `WorkItem`, `workItems.*`; a bug/feature request/task from a tracker or the project's own
+list; say "issue" in everything users or Claude see: the UI, the plugin's `read_issue` / `comment_on_issue` /
+`set_issue_status` / `log_time_on_issue` tools, the `issue` skill, session context) and **Artifact** (a detected file of a known kind,
 e.g. a schematic, with open/preview links). Built: the vocabulary in the UI ("Computers") and repositories, which
 are derived (not stored) by grouping a project's instances on their normalized git remote (`groupRepositories`,
 `compareInstances` in contracts), and folders: a `Repo` with `kind: "folder"` (no git status; sessions, actions and
@@ -45,10 +47,9 @@ Artifacts (roadmap 13): rules in contracts (`artifacts.ts`, built-ins plus your 
 rendering in hostd (`apps/hostd/src/artifacts.ts`), `ArtifactService` on the hub (previews cached in
 `<dataDir>/previews`, served at `/api/previews` with a sandbox CSP; working copies of other computers' files in
 `<dataDir>/copies` with a hash manifest, sent back only on request); tests use `fixtures/fake-kicad-cli.mjs`.
-Sessions across several locations (roadmap 14): `Session.locations`, `sessions.setLocations`; same-computer ones are
-`--add-dir` in a terminal, all of them are named in the context the SessionStart hook gives Claude
-(`SessionManager.context`), and the plugin's location tools reach them (hub `location.tool` → hostd `locationFiles.ts`
-there); pure helpers in contracts `locations.ts`.
+Sessions across several locations (roadmap 14) were **removed** by the user's decision: Claude's own folder list and
+projAI's couldn't be kept in step (Claude has no way to drop a folder, and the CLI can't add one mid-session). A session
+works in its one location; contracts `locations.ts` keeps only what reading old history and Compare need.
 Worktrees (roadmap 17, replacing work-item workspaces): `git worktree add` per session or work item (`worktrees.*`,
 hostd `vcs.checkout*`, `WorktreeService`, `Repo.worktreeOf`, `worktreePath` in contracts `worktrees.ts`); removed
 worktrees keep their instance archived (`Repo.archived`: hidden from lists, polling and scans). Sessions linked to work
@@ -59,7 +60,7 @@ read from Claude's own history, `sessions.history` → hostd `claude.history`), 
 Grok gets their paths as `--rules`.
 Agents can be installed from projAI on Linux, macOS and Windows computers (`agents.install`, hostd `install.ts`,
 `installCommand` in contracts); hostd adds the login-shell/registry PATH and installer folders to its own PATH.
-Sidebar: a Sessions section (active sessions of every project) above the Projects section; project groups
+Sidebar: an Issues section (active issues of every project with their sessions, then sessions without an issue) above the Projects section; project groups
 (`projectGroups.*`, `Project.groupId`) and folding of sections (`HubSettings.sidebar`), groups and projects (`collapsed`)
 are kept on the hub, so every device shows the same sidebar.
 Compare in your diff tool (roadmap 15): `CompareService` (hub), `compare.*` (local-only), `Session.baseRevision`,
@@ -121,9 +122,7 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
 - **Contracts first.** Every hub or hostd method is declared in `packages/contracts/src/api.ts` (zod params and
   result) before it is implemented. Servers validate params against the table; clients get types from it.
 - **The hub owns state and the UI renders the snapshot.** Mutations go through hub methods, and the hub pushes a
-  fresh `snapshot` to every client. A session's recorded events (your prompts and turn ends, with times) are the one
-  exception: the UI loads them and applies `sessionEvents` pushes (`useTranscript` in `apps/web/src/hub.ts`).
-  Don't add other client-side caches of server state.
+  fresh `snapshot` to every client. Don't add client-side caches of server state.
 - **projAI never drives an agent.** No Agent SDK `query`, no ACP: by the user's decision the native apps are better,
   and rebuilding their steering, context, rewind and pickers isn't worth it. Agents are in
   `packages/contracts/src/agents.ts` (`command` plus an install hint); how each CLI is started is `launchArgs` in
@@ -144,21 +143,28 @@ plugins              UI plugins, one folder each; plugins/index.ts lists the ena
   verification, and let the user click anything that opens their real Claude app.
 - Claude Code conversations are read with the Agent SDK's `listSessions`/`getSessionMessages` (local files, no model
   calls; the SDK is in hostd only for this), mapped by `historyEvents` in `claudeMap.ts`: for adding terminal
-  conversations (`sessions.importClaude`), "Show the conversation", logs and report summaries.
+  conversations (`sessions.importClaude`), logs and report summaries.
 - **Settings** (gear, bottom left; `apps/web/src/SettingsView.tsx`) has sections General, Notifications, Computers,
   Agents, Trackers, Files, Skills, Logs and Remote access. Hub-wide preferences are `HubSettings` in the snapshot (`settings.update` to change; the
   hub stores them in its `settings` table). Add new preferences there rather than in browser storage, and add a
   section to `SECTIONS` for new configuration UI. Zustand selectors must not return a fresh `[]`/`{}` (use a shared
   constant), or React re-renders forever.
-- **Session page** (`apps/web/src/session/SessionView.tsx`): Open/Continue (in the usual place, the other in a menu;
-  hidden on phones), what the session is doing, your messages with times, and the conversation from Claude's history.
-- **Session Details panel** (`apps/web/src/session/DetailsPanel.tsx`): the collapsible column right of the session page
-  (a drawer on phones) with project, where it runs, other locations, work items, worktree and session info. New
+- **Issue page** (`apps/web/src/issue/IssueView.tsx`, `/issues/<key>?session=<id>`): the issue (fetched with
+  `workItems.get`), its sessions with one selected (its status and Open button in its row, its Details panel on the
+  right), time and worktrees. **A session with an issue is shown on its main issue's page** (`mainIssueLink`): the
+  session route redirects there, so every link to a session works. Issue-wide features go here; the ⋯ menu is
+  `IssueActionsMenu` (trackers.tsx), shared with the project page's issue rows.
+- **Session page** (`apps/web/src/session/SessionView.tsx`): for sessions without an issue (with "Link to an issue"):
+  Open/Continue (in the usual place, the other in a menu; hidden on phones) and what the session is doing. **projAI doesn't display session content** (messages,
+  conversation): by the user's decision that is shown only in the agent's own app. The hub still records your prompts
+  and turn ends (`session_events`) for work-item time, and reads Claude's history for logs and report summaries.
+- **Session Details panel** (`apps/web/src/session/DetailsPanel.tsx`): the collapsible column right of the session and issue pages
+  (a drawer on phones) with project, where it runs, issues, worktree and session info. New
   per-session features go in as a section in `DETAIL_SECTIONS` (return null to hide it); its open/folded state is
   `HubSettings.sessionPanel`.
 - **Session lists** are ordered by `groupSessions` (contracts): pinned, open, then completed. Use it for any new
-  session list. The sidebar's Sessions section lists every project's active (not completed) sessions, waiting-for-you ones
-  first (`activeSessions`); the project
+  session list. The sidebar's Issues section lists every project's active (not completed) sessions grouped under their main
+  issue, then those without one, waiting-for-you ones first (`activeIssues`); the project
   tree below it shows projects, instances and folders only; a project's page lists all its sessions. `renamed` sessions keep their title; completing unpins.
 - **The Agent SDK is bundled into hostd** (CJS, with an `import.meta.url` shim in the build script), for reading
   history only. Its per-platform Claude Code binaries (~380 MB each) are stripped by `.pnpmfile.cjs`. Tests:

@@ -1,5 +1,5 @@
-import { isVersioned, shortRevision, VCS_INFO, type Session, type Snapshot } from "@projai/contracts";
-import { Boxes, FolderTree, Bot, ChevronRight, ExternalLink, Folder, FolderGit2, GitBranch, GitCompare, Link2, Monitor, RefreshCw, Server, Star, X, type LucideIcon } from "lucide-react";
+import { isVersioned, shortRevision, VCS_INFO, type Host, type Repo, type Session, type Snapshot } from "@projai/contracts";
+import { Boxes, Bot, ChevronRight, ExternalLink, Folder, FolderGit2, GitBranch, GitCompare, Link2, Monitor, RefreshCw, Server, Star, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { call, useHub } from "../hub.ts";
@@ -8,7 +8,6 @@ import { AssociateItemDialog, LinkChips, TrackerIcon, useSessionLinks } from "..
 import { attempt, cx, IconButton } from "../ui.tsx";
 import { agentLabel } from "./meta.tsx";
 import { removeWorktree, SessionLogLine } from "../worktrees.tsx";
-import type { SessionLocationView } from "./locations.tsx";
 
 /**
  * The session window's Details panel (right of the transcript): where the session is and what it's about, in
@@ -16,7 +15,7 @@ import type { SessionLocationView } from "./locations.tsx";
  * (`HubSettings.sessionPanel`), like the panel itself.
  */
 
-type Ctx = { session: Session; snapshot: Snapshot; locations: SessionLocationView[]; onEditLocations: () => void };
+type Ctx = { session: Session; snapshot: Snapshot };
 type DetailSection = { id: string; title: string; icon: LucideIcon; render: (ctx: Ctx) => ReactNode | null };
 
 const label = "text-[11px] text-faint";
@@ -25,7 +24,6 @@ const value = "min-w-0 break-words text-[12.5px]";
 const DETAIL_SECTIONS: DetailSection[] = [
   // The project, where the session runs and its work items: what it is and where, at a glance.
   { id: "project", title: "Project", icon: Boxes, render: (c) => <ProjectSection {...c} /> },
-  { id: "locations", title: "Other locations", icon: FolderTree, render: (c) => <OtherLocationsSection {...c} /> },
   // A checkout: what changed since the session started, to open in your diff tool.
   { id: "changes", title: "Changes", icon: GitCompare, render: (c) => (mainRepo(c) && isVersioned(mainRepo(c)!) ? <ChangesSection {...c} /> : null) },
   // Only for sessions in a worktree (a section returns null to be left out).
@@ -57,11 +55,11 @@ export function useSessionPanel() {
  * Wide screens: a column beside the transcript while open. Phones: a drawer over it, opened from the header
  * (`phoneOpen`), so the transcript keeps the width.
  */
-export function DetailsPanel({ session, locations, onEditLocations, phoneOpen, onPhoneClose }: Omit<Ctx, "snapshot"> & { phoneOpen: boolean; onPhoneClose: () => void }) {
+export function DetailsPanel({ session, phoneOpen, onPhoneClose }: { session: Session; phoneOpen: boolean; onPhoneClose: () => void }) {
   const snapshot = useHub((s) => s.snapshot);
   const panel = useSessionPanel();
   if (!snapshot) return null;
-  const ctx: Ctx = { session, snapshot, locations, onEditLocations };
+  const ctx: Ctx = { session, snapshot };
   const body = (
     <div className="flex flex-col">
       {DETAIL_SECTIONS.map((sec) => {
@@ -137,7 +135,7 @@ function ProjectSection(ctx: Ctx) {
     <>
       <ProjectLines {...ctx} />
       <MainLocationSection {...ctx} />
-      <Part title="Work items" icon={Star}>
+      <Part title="Issues" icon={Star}>
         <WorkItemsSection {...ctx} />
       </Part>
     </>
@@ -171,7 +169,7 @@ function ProjectLines({ session, snapshot }: Ctx) {
   );
 }
 
-function LocationLines({ loc, snapshot, actions, hideName = false }: { loc: SessionLocationView; snapshot: Snapshot; actions: boolean; hideName?: boolean }) {
+function LocationLines({ loc, snapshot, actions, hideName = false }: { loc: { repo: Repo; host: Host | undefined }; snapshot: Snapshot; actions: boolean; hideName?: boolean }) {
   const status = snapshot.repoStatuses.find((s) => s.repoId === loc.repo.id);
   const hostState = snapshot.hostStates.find((h) => h.hostId === loc.repo.hostId);
   const sync = repoSync(status, hostState);
@@ -209,30 +207,18 @@ function LocationLines({ loc, snapshot, actions, hideName = false }: { loc: Sess
   );
 }
 
-function MainLocationSection({ session, snapshot, locations }: Ctx) {
-  const main = locations.find((l) => l.main);
-  if (!main) return <p className={label}>This session's location was removed.</p>;
+function MainLocationSection({ session, snapshot }: Ctx) {
+  const repo = snapshot.repos.find((r) => r.id === session.repoId);
+  if (!repo) return <p className={label}>This session's location was removed.</p>;
   // With a tracker, its line (with the version-control logo) names the repository already.
   const hasTracker = snapshot.projectTrackers.some((t) => t.projectId === session.projectId);
-  return <LocationLines loc={main} snapshot={snapshot} actions hideName={hasTracker && isVersioned(main.repo)} />;
-}
-
-function OtherLocationsSection({ snapshot, locations, onEditLocations }: Ctx) {
-  const others = locations.filter((l) => !l.main);
   return (
-    <>
-      {others.map((l) => (
-        <div key={l.repo.id} className="flex flex-col gap-0.5 rounded-md border border-line p-2">
-          <LocationLines loc={l} snapshot={snapshot} actions={false} />
-          <span className="text-[11px] text-faint">
-            {l.remote ? "Another computer: through projAI's tools" : "Extra working directory"} · mention as @{l.label}:path
-          </span>
-        </div>
-      ))}
-      <button type="button" onClick={onEditLocations} className="self-start text-[12px] text-accent hover:underline">
-        {others.length ? "Change locations…" : "Add locations…"}
-      </button>
-    </>
+    <LocationLines
+      loc={{ repo, host: snapshot.hosts.find((h) => h.id === repo.hostId) }}
+      snapshot={snapshot}
+      actions
+      hideName={hasTracker && isVersioned(repo)}
+    />
   );
 }
 
@@ -340,7 +326,7 @@ function WorktreeSection(ctx: Ctx) {
       <button type="button" onClick={() => void removeWorktree(repo)} className="self-start text-[12px] text-accent hover:underline">
         Remove this worktree…
       </button>
-      <p className="text-[11px] text-faint">Its branch stays. The session is completed first (and its log saved if it has a work item).</p>
+      <p className="text-[11px] text-faint">Its branch stays. The session is completed first (and its log saved if it has an issue).</p>
     </>
   );
 }

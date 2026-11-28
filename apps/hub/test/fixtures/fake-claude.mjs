@@ -136,6 +136,5 @@ for (const step of steps) {
   if (hook === "UserPromptSubmit") history("user", String(extra.prompt ?? ""));
   if (hook === "Stop") history("assistant", "Done.");
   const printed = runHook(hook, extra);
-  if (hook === "SessionStart" && printed) out.context = JSON.parse(printed).hookSpecificOutput.additionalContext;
-}
+  if (hook === "SessionStart" && printed) out.context = JSON.parse(printed).hookSpecificOutput.additionalContext;}
 if (process.env.FAKE_CLAUDE_OUT) fs.appendFileSync(process.env.FAKE_CLAUDE_OUT, `${JSON.stringify(out)}\n`);

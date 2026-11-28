@@ -1,13 +1,12 @@
 import os from "node:os";
 import path from "node:path";
-import { HostdMethods, HubFromHostdMethods, LocationToolName, RpcPeer, WorkItemToolName, createLineDecoder, type Platform } from "@projai/contracts";
+import { HostdMethods, HubFromHostdMethods, RpcPeer, WorkItemToolName, createLineDecoder, type Platform } from "@projai/contracts";
 import { searchFiles } from "./attachments.ts";
 import { serveBridge } from "./bridge.ts";
 import { claudeHistory, claudeSessions } from "./claudeHistory.ts";
 import { hashTree, readTree, renderArtifact, scanArtifacts, writeFiles } from "./artifacts.ts";
 import { listDir } from "./fs.ts";
 import { installIntegration, integrationStatus, removeIntegration } from "./integration.ts";
-import { runLocationTool } from "./locationFiles.ts";
 import { runMcpServer } from "./mcpStdio.ts";
 import { EventPump, prepareLaunch } from "./native.ts";
 import { readSkills, scanSkills } from "./skills.ts";
@@ -73,8 +72,6 @@ const peer: RpcPeer<typeof HubFromHostdMethods, typeof HostdMethods> = new RpcPe
       return ok;
     },
     "claude.history": ({ cwd, sessionId }) => claudeHistory(cwd, sessionId),
-    // A session's agent on another computer works in a location here.
-    "location.tool": ({ root, tool, input }) => runLocationTool(root, tool, input),
 
     "agent.detect": () => ({ agents: detectAgents() }),
     "agent.install": async ({ agent }) => {
@@ -104,9 +101,7 @@ const closeBridge = serveBridge(async (method, params) => {
   if (method === "scope") return peer.call("native.scope", { cwd }, { timeoutMs: 4000 });
   if (method === "tool") {
     const input = (params.input ?? {}) as Record<string, unknown>;
-    if (params.kind === "workItem") return peer.call("workItem.tool", { cwd, tool: WorkItemToolName.parse(params.tool), input }, { timeoutMs: 120_000 });
-    // Location tools run on the computer holding the location (commands can take up to 10 minutes).
-    return peer.call("location.tool", { cwd, tool: LocationToolName.parse(params.tool), input }, { timeoutMs: 660_000 });
+    return peer.call("workItem.tool", { cwd, tool: WorkItemToolName.parse(params.tool), input }, { timeoutMs: 120_000 });
   }
   throw new Error(`Unknown bridge method ${method}`);
 }, (m) => log(m));

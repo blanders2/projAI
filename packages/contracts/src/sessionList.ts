@@ -1,4 +1,5 @@
 import type { Session } from "./model.ts";
+import type { WorkItemLink } from "./trackers.ts";
 
 /**
  * How a project's sessions are listed: pinned ones first (in the order they were pinned), then the open ones
@@ -29,4 +30,35 @@ export function activeSessions(sessions: readonly Session[]): { waiting: Session
   const ordered = [...pinned, ...open];
   const waits = (s: Session) => s.status === "awaiting-approval";
   return { waiting: ordered.filter(waits), others: ordered.filter((s) => !waits(s)) };
+}
+
+/** The issue a session works on: its main association (each session has at most one). */
+export function mainIssueLink(links: readonly WorkItemLink[], sessionId: string): WorkItemLink | undefined {
+  return links.find((l) => l.sessionId === sessionId && l.main);
+}
+
+/** An issue in the sidebar: its main association's copy of it (ref, title, status) and its active sessions. */
+export type ActiveIssue = { itemKey: string; link: WorkItemLink; sessions: Session[]; waiting: boolean };
+
+/**
+ * The sidebar's active work: issues with active sessions (grouped by each session's main issue), and the active
+ * sessions without an issue (`loose`). Both keep `activeSessions` order, so issues with a session waiting for you
+ * come first, and a session is listed once, under its main issue.
+ */
+export function activeIssues(sessions: readonly Session[], links: readonly WorkItemLink[]): { issues: ActiveIssue[]; loose: Session[] } {
+  const { waiting, others } = activeSessions(sessions);
+  const issues = new Map<string, ActiveIssue>();
+  const loose: Session[] = [];
+  for (const s of [...waiting, ...others]) {
+    const link = mainIssueLink(links, s.id);
+    if (!link) {
+      loose.push(s);
+      continue;
+    }
+    const issue = issues.get(link.itemKey) ?? { itemKey: link.itemKey, link, sessions: [], waiting: false };
+    issue.sessions.push(s);
+    issue.waiting ||= s.status === "awaiting-approval";
+    issues.set(link.itemKey, issue);
+  }
+  return { issues: [...issues.values()], loose };
 }

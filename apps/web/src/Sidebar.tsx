@@ -1,8 +1,8 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { Menu } from "@base-ui/react/menu";
-import { Check, ChevronRight, Folder, FolderGit2, FolderPlus, House, Layers, MoreHorizontal, Pencil, Pin, Plus, Server, Settings, Trash2, X } from "lucide-react";
+import { Check, ChevronRight, CircleDot, Folder, FolderGit2, FolderPlus, House, Layers, MoreHorizontal, Pencil, Pin, Plus, Server, Settings, Trash2, X } from "lucide-react";
 import { createContext, useContext, useState } from "react";
-import { activeSessions, isVersioned, type HubSettings, type Project, type ProjectGroup, type Session, type Snapshot } from "@projai/contracts";
+import { activeIssues, isVersioned, type HubSettings, type Project, type ProjectGroup, type Session, type Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
 import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
 import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
@@ -91,7 +91,7 @@ export function Sidebar() {
         )}
         {snapshot && snapshot.projects.length > 0 && (
           <>
-            <ActiveSessions snapshot={snapshot} />
+            <ActiveWork snapshot={snapshot} />
             <ProjectsSection snapshot={snapshot} />
           </>
         )}
@@ -186,32 +186,48 @@ function SectionHeader({ label, count, open, onToggle, waiting }: { label: strin
 }
 
 /**
- * Every project's sessions that aren't completed, for quick access: the ones waiting for you first, then pinned,
- * then newest first (`activeSessions`). Completed ones are on their project's page.
+ * Active work, for quick access: the issues that have active (not completed) sessions, each with those sessions under
+ * it, then the active sessions without an issue (`activeIssues`: a session is listed under its main issue; ones waiting
+ * for you come first). An issue opens its page; a session opens its issue's page with it selected. Completed sessions
+ * are on their issue's and project's pages.
  */
-function ActiveSessions({ snapshot }: { snapshot: Snapshot }) {
+function ActiveWork({ snapshot }: { snapshot: Snapshot }) {
   const [open, toggle] = useSectionFold("sessions");
-  const { waiting, others } = activeSessions(snapshot.sessions);
-  const row = (s: Session) => (
-    <SessionRow
-      key={s.id}
-      session={s}
-      project={snapshot.projects.find((p) => p.id === s.projectId)?.name ?? ""}
-      repoName={snapshot.repos.find((r) => r.id === s.repoId)?.name ?? ""}
-    />
+  const { issues, loose } = activeIssues(snapshot.sessions, snapshot.workItemLinks);
+  const projectName = (id: string) => snapshot.projects.find((p) => p.id === id)?.name ?? "";
+  const row = (s: Session, issueKey?: string) => (
+    <SessionRow key={s.id} session={s} issueKey={issueKey} project={projectName(s.projectId)} repoName={snapshot.repos.find((r) => r.id === s.repoId)?.name ?? ""} />
   );
+  const waiting = issues.some((i) => i.waiting) || loose.some((s) => s.status === "awaiting-approval");
   return (
-    <section aria-label="Active sessions" className="mt-1.5">
-      <SectionHeader label="Sessions" count={waiting.length + others.length} open={open} onToggle={toggle} waiting={!open && waiting.length > 0} />
-      {open && waiting.length + others.length === 0 && <p className="px-2.5 py-1 text-[12px] text-faint">No active sessions. Start one from a project (+).</p>}
-      {open && waiting.length > 0 && (
+    <section aria-label="Active issues and sessions" className="mt-1.5">
+      <SectionHeader label="Issues" count={issues.length + loose.length} open={open} onToggle={toggle} waiting={!open && waiting} />
+      {open && issues.length + loose.length === 0 && <p className="px-2.5 py-1 text-[12px] text-faint">Nothing active. Start a session from a project (+) or an issue.</p>}
+      {open &&
+        issues.map((i) => (
+          <div key={i.itemKey}>
+            <Link
+              to="/issues/$itemKey"
+              params={{ itemKey: i.itemKey }}
+              activeOptions={{ includeSearch: false }}
+              title={`${i.link.itemRef === "local" ? "" : `${i.link.itemRef} `}${i.link.itemTitle} — ${projectName(i.link.projectId)}`}
+              className="flex h-7 items-center gap-2 rounded-md pr-1.5 pl-2 text-[12.5px] text-fg hover:bg-raised [&.active]:bg-raised"
+            >
+              <CircleDot className="size-3.5 shrink-0 text-faint" />
+              {i.link.itemRef !== "local" && <span className="shrink-0 font-mono text-[11px] text-faint">{i.link.itemRef}</span>}
+              <span className="min-w-0 flex-1 truncate font-medium">{i.link.itemTitle}</span>
+              <span className="max-w-[84px] shrink-0 truncate text-[11px] text-faint">{projectName(i.link.projectId)}</span>
+              {i.waiting && <span title="An agent is waiting for you" className="mr-2 size-1.5 shrink-0 rounded-full bg-warn" />}
+            </Link>
+            <div className="ml-3.5 border-l border-line pl-1">{i.sessions.map((s) => row(s, i.itemKey))}</div>
+          </div>
+        ))}
+      {open && loose.length > 0 && (
         <>
-          <p className="px-2 pt-0.5 text-[11px] text-warn">Waiting for you · {waiting.length}</p>
-          {waiting.map(row)}
-          {others.length > 0 && <div className="mx-2 my-1 border-t border-line" />}
+          {issues.length > 0 && <p className="px-2 pt-1.5 text-[11px] text-faint">No issue · {loose.length}</p>}
+          {loose.map((s) => row(s))}
         </>
       )}
-      {open && others.map(row)}
     </section>
   );
 }
@@ -510,26 +526,35 @@ function ProjectItem({ project, snapshot }: { project: Project; snapshot: Snapsh
   );
 }
 
-function SessionRow({ session: s, project, repoName }: { session: Session; project: string; repoName: string }) {
+/** A session in the sidebar. Under an issue (`issueKey`), it opens the issue's page with the session selected. */
+function SessionRow({ session: s, project, repoName, issueKey }: { session: Session; project: string; repoName: string; issueKey?: string }) {
+  const cls = cx(
+    "flex h-7 items-center gap-2 rounded-md pr-1.5 pl-2 text-[12.5px] hover:bg-raised hover:text-fg [&.active]:bg-raised [&.active]:text-fg",
+    s.completedAt ? "text-faint" : "text-muted",
+  );
+  const body = (
+    <>
+      <AgentBadge agent={s.agent} className={s.completedAt ? "opacity-60" : undefined} />
+      <span className={cx("min-w-0 flex-1 truncate", s.completedAt && "line-through decoration-faint/60")}>{s.title}</span>
+      {!issueKey && <span className="max-w-[84px] shrink-0 truncate text-[11px] text-faint group-hover/session:invisible">{project}</span>}
+      {s.pinnedAt && <Pin aria-label="Pinned" className="size-3 shrink-0 text-faint group-hover/session:invisible" />}
+      <span className="flex w-6 shrink-0 justify-center group-hover/session:invisible">
+        <SessionStatusIcon status={s.status} />
+      </span>
+    </>
+  );
+  const title = `${s.title} — ${project} · ${repoName}`;
   return (
     <div className="group/session relative">
-      <Link
-        to="/sessions/$sessionId"
-        params={{ sessionId: s.id }}
-        title={`${s.title} — ${project} · ${repoName}`}
-        className={cx(
-          "flex h-7 items-center gap-2 rounded-md pr-1.5 pl-2 text-[12.5px] hover:bg-raised hover:text-fg [&.active]:bg-raised [&.active]:text-fg",
-          s.completedAt ? "text-faint" : "text-muted",
-        )}
-      >
-        <AgentBadge agent={s.agent} className={s.completedAt ? "opacity-60" : undefined} />
-        <span className={cx("min-w-0 flex-1 truncate", s.completedAt && "line-through decoration-faint/60")}>{s.title}</span>
-        <span className="max-w-[84px] shrink-0 truncate text-[11px] text-faint group-hover/session:invisible">{project}</span>
-        {s.pinnedAt && <Pin aria-label="Pinned" className="size-3 shrink-0 text-faint group-hover/session:invisible" />}
-        <span className="flex w-6 shrink-0 justify-center group-hover/session:invisible">
-          <SessionStatusIcon status={s.status} />
-        </span>
-      </Link>
+      {issueKey ? (
+        <Link to="/issues/$itemKey" params={{ itemKey: issueKey }} search={{ session: s.id }} title={title} className={cls}>
+          {body}
+        </Link>
+      ) : (
+        <Link to="/sessions/$sessionId" params={{ sessionId: s.id }} title={title} className={cls}>
+          {body}
+        </Link>
+      )}
       {/* Outside the link, so the menu and its rename dialog don't navigate. */}
       <SessionMenu session={s} className="invisible absolute top-0.5 right-1 group-hover/session:visible data-[popup-open]:visible" />
     </div>

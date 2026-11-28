@@ -139,7 +139,7 @@ export class TrackerStore {
   }
   updateLocalItem(key: string, patch: { title?: string; description?: string | null; kind?: LocalItemKind; open?: boolean }): WorkItem {
     const item = this.getLocalItem(key);
-    if (!item) throw new Error("No such work item (only the project's own work items can be changed here)");
+    if (!item) throw new Error("No such issue (only the project's own issues can be changed here)");
     const sets: string[] = [];
     const vals: (string | number | null)[] = [];
     if (patch.title !== undefined) (sets.push("title = ?"), vals.push(patch.title));

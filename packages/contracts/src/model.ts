@@ -189,13 +189,14 @@ export type Attachment = z.infer<typeof Attachment>;
 export const SessionStatus = z.enum(["starting", "idle", "running", "awaiting-approval", "stopped", "error"]);
 export type SessionStatus = z.infer<typeof SessionStatus>;
 
-/** An agent session working out of one location. The agent runs on that location's computer. */
+/**
+ * An agent session working in one location (its folder; other folders are added in the agent's own app). The agent
+ * runs on that location's computer.
+ */
 export const Session = z.object({
   id: z.string(),
   projectId: z.string(),
   repoId: z.string(),
-  /** Other locations of the project this session also works in (repository instances or folders), in order. */
-  locations: z.array(z.string()),
   /** The main location's revision when the session started: its changes are compared against this (null: the latest). */
   baseRevision: z.string().nullable(),
   agent: AgentKind,

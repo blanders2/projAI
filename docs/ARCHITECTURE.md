@@ -29,10 +29,10 @@ brackets; renaming code to match is part of the roadmap, not a requirement for n
 | **Repository instance** [`Repo`] | A repository checked out on one computer at one path, with its own branch and sync status. One repository can have instances on several computers. | Built |
 | **Folder** | A directory on a computer that belongs to the project but is not a git repository (docs, data, configs, deploy directories). | Built (roadmap 10) |
 | **Location** | Either a repository instance or a folder: somewhere you can open a shell or VS Code, or run a session. | Built: `Repo` with `kind` "git" or "folder" |
-| **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) running in a main location, on that location's computer, and optionally working in other locations too, on the same or other computers (roadmap 14). It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
+| **Session** | An agent conversation (Claude Code, OpenCode, Gemini CLI, Grok Build) running in one location, on that location's computer. It belongs to the project, and is listed, pinned, renamed and completed within it. | Built |
 | **Tracker** | An external project management source attached to a project (repository instances and sessions can then be associated with its work items, but don't have to be): a GitHub repository's issues, a GitHub Projects board (items from one or more repositories), or a Plan.io project (each subproject on its own). | Built, read-only (roadmap 11) |
 | **Artifact** | A file of a known kind found in a location, such as a schematic, with ways to open or preview it (roadmap 13). The kinds are defined by detection rules. | Built: rules, Files section, preview, open with local copies, netlists for agents (roadmap 13) |
-| **Work item** | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session, and any repository instance, can be associated with work items, and sessions can be started from one; time spent is tracked, and the agent can comment on, log time to and close it through a work-item skill (roadmap 12). | Built: list, own items, associations (roadmap 11); sessions from items, reports, time and the agent tools (12) |
+| **Issue** (code: `WorkItem`; called "work item" in this document's history) | A bug, feature request or task: pulled in from a tracker, or a project's own (for projects without a tracker). Any session, and any repository instance, can be associated with issues, and sessions can be started from one; time spent is tracked, and Claude can comment on, log time to and close it with the `projai` plugin's issue tools (`read_issue`, `comment_on_issue`, `set_issue_status`, `log_time_on_issue`) and `issue` skill (roadmap 12). | Built: list, own issues, associations (roadmap 11); sessions from issues, reports, time and the agent tools (12) |
 
 Relationships:
 
@@ -40,7 +40,7 @@ Relationships:
 Project
  ├── Repository ──── Repository instance  (computer + path)   ┐
  ├── Folder                               (computer + path)   ├─ Locations
- ├── Session ─────── runs in a main Location (+ optional others)┘
+ ├── Session ─────── runs in one Location                     ┘
  │      └────────── associated with Work items (any number, one main)
  │  (Repository instances, and later folders, can be associated with Work items too)
  ├── Work items      the project's own bugs and tasks
@@ -57,8 +57,8 @@ Decided:
 
 - **A repository is identified by its git remote** (`origin`, else the first remote), normalized so the SSH and
   HTTPS spellings match; an instance with no remote is its own repository.
-- **Sessions can span several locations** (e.g. frontend on one computer, backend on another): a main location
-  where the agent runs, plus others it can work in (roadmap 14).
+- **A session works in one location.** Sessions spanning several locations were built (roadmap 14) and then removed
+  once sessions moved to the agents' own apps: Claude's folder list and projAI's couldn't be kept in step.
 - **Sessions can run in folders**, not only repository instances (roadmap 10).
 - **No editing inside projAI.** Files change through agent sessions, or you open them in VS Code (Remote - SSH for
   other computers) or compare them in your diff tool, such as Beyond Compare (roadmap 15). projAI has no file
@@ -282,11 +282,11 @@ SDK, so projAI keeps the organization and hands the session to the agent.
   computers and the other agents open the agent's CLI in your terminal (Settings → Terminal), through `ssh -t` and
   `remoteRunCommand` for other computers. The command comes from hostd on the session's computer (`native.prepare`:
   its executable found there plus `launchArgs`): Claude and Grok get a session id chosen by projAI (`--session-id`,
-  later `--resume`), same-computer locations as `--add-dir`, and Grok the locations and skills as `--rules`.
+  later `--resume`), and Grok the skills as `--rules`.
 - **The `projai` Claude plugin**, installed for your user on each computer by hostd with Claude Code's own
   `claude plugin marketplace add <dir>` and `claude plugin install projai@projai` (`integration.ts`), kept up to date
   by the hub on connect and when skills change (`IntegrationService`), and removed when Settings turns it off. It lives
-  in `~/.projai/claude-plugin`: the shared skills plus the work-item skill, `hooks/hooks.json`, `.mcp.json`, `hook.cjs`
+  in `~/.projai/claude-plugin`: the shared skills plus the issue skill, `hooks/hooks.json`, `.mcp.json`, `hook.cjs`
   and a copy of hostd. Its version is a hash of its files. It works in every Claude session on that computer, desktop
   app or terminal, started from projAI or not, and does nothing outside projAI's folders.
 - **Hooks → status.** Each hook runs `hook.cjs`, which appends one JSON line to `~/.projai/events/<day>.jsonl` and
@@ -294,15 +294,16 @@ SDK, so projAI keeps the organization and hands the session to the agent.
   `.offsets.json`, so events from while projAI was closed arrive later (they update status but don't notify). The hub
   finds the session (by Claude's id; else a session projAI just opened in that folder, which the desktop app names
   itself; else it adopts the session as a new one of the project whose location holds the folder) and applies
-  `hookEffect`: status, your prompts and turn ends recorded with their real times (for `sessionTime`, the work-item
-  report and the session page), and push for permission prompts (and finished turns if you want).
+  `hookEffect`: status, your prompts and turn ends recorded with their real times (for `sessionTime` and the work-item
+  report; not displayed), and push for permission prompts (and finished turns if you want).
 - **Context and tools.** At SessionStart the hook script also asks hostd over the bridge (a Unix socket, or a named
-  pipe on Windows) for the session's context; the hub's answer names the project, the other locations and the work
-  item, and Claude gets it as `additionalContext`. The plugin's MCP server (`hostd mcp`) offers the work-item and
-  location tools in project folders only; each call goes bridge → hostd → hub, which picks the session working in that
+  pipe on Windows) for the session's context; when the session has an issue, the hub's answer names the project and
+  the issue, and Claude gets it as `additionalContext` (nothing otherwise). The plugin's MCP server (`hostd mcp`)
+  offers the issue tools in project folders only; each call goes bridge → hostd → hub, which picks the session working in that
   folder (`sessionAt`). Claude's own permission prompt guards the writes. Without a running projAI they say so.
-- **History.** The conversation is Claude's (`~/.claude/projects` on its computer): "Show the conversation", logs and
-  the report's summary read it with the Agent SDK's `getSessionMessages` (`sessions.history`).
+- **History.** The conversation is Claude's (`~/.claude/projects` on its computer), and projAI never displays it (the
+  user's decision: session content is shown only in the agent's own app). Work-item logs and the report's summary read
+  it with the Agent SDK's `getSessionMessages` (`sessions.history`).
 - **What projAI no longer does:** stream or store conversations, steer, queue, rewind, switch models or modes, show
   context/usage, answer permission prompts or questions, or send images and @-mentions. All of that is in the agents'
   apps. From the phone you see status, get notifications, and manage sessions, but can't type to the agent.
@@ -556,7 +557,10 @@ Project console:
 
 Working across computers:
 
-14. **Sessions across several locations (done, Claude for other computers).** What's built:
+14. **Sessions across several locations (built, then removed).** Removed when sessions moved to the agents' own apps:
+    Claude's desktop app keeps its own folder list, which projAI can't change (no tool removes a folder, and the CLI
+    can't add one mid-session), so the two lists drifted apart. A session now works in its one location; the history
+    reader still recognizes the old location tools. What had been built (with the in-app sessions):
     - `Session.locations`: other repository instances or folders of the project, chosen when the session starts
       ("Also work in" in the New session dialog) or later (session menu → Locations, or the header's location chips).
       Changing them between turns ends a running agent, which resumes with them at the next message; the transcript
@@ -695,7 +699,7 @@ Roadmap 17. A worktree is a separate checkout of a repository instance on its ow
 - **Create:** New session → "In a new worktree" (git locations; the branch defaults to `session/<yyyymmddhhmm>`, or
   the item's branch when started from a work item), or a work item's ⋯ → Create worktrees… (a computer, a branch,
   `fix/123-…` for bugs and `feature/123-…` otherwise, and the project's instances on that computer), which
-  then opens the New session dialog in the first one with the others as extra locations (roadmap 14). hostd
+  then opens the New session dialog in the first one. hostd
   (`vcs.checkoutAdd`, git's in `vcs/git.ts`) checks out the branch if it exists locally, else tracks it from `origin`, else
   creates it. The folder is `<instance>.worktrees/<branch>` next to the instance, or
   `<worktreeRoot>/<project>/<branch>/<instance>` when Settings → General → Worktrees sets a root (`worktreePath` in
@@ -741,14 +745,34 @@ ways, chosen in the New session dialog with the default in Settings → General 
 - **Start working**: the earlier behaviour ("Please work on this …"), with the "in progress" move offered.
 - **Don't send anything**: the session waits for your first message.
 
-## The sidebar: active sessions, then projects
+## Issue pages
+
+Since the conversation lives in the agent's app, the session page had room to spare, and most of what it showed
+belongs to the issue rather than one session (time, worktrees, reports). So an issue has a page
+(`/issues/<key>`, `IssueView`), and clicking a session that has an issue opens its **main issue's page with that
+session selected** (`?session=<id>`; the session route redirects, so notifications and every list work unchanged):
+
+- **The issue:** title, status, tracker, kind, assignee, labels and description, current from the tracker
+  (`workItems.get`; when it can't be reached, the copy the associations keep, with a note). Its ⋯ menu
+  (`IssueActionsMenu`, also on the project page's issue rows): start a session, worktrees, post an update, time,
+  associations, close or delete the project's own.
+- **Sessions:** every session associated with it (pinned, open, then completed), each with its location, computer,
+  time and status. The selected one shows what it is doing and its Open/Continue button, and its Details panel
+  (where it runs, changes, worktree, session info) is on the right. A session whose main issue is another one says so.
+- **Time** (agent and you, per day, logged) and **worktrees and locations** associated with the issue.
+
+Sessions without an issue keep the session page, with "Link to an issue". Not yet: the tracker's comments (only the
+description is fetched).
+
+## The sidebar: active issues, then projects
 
 The sidebar has two sections, each folding up (`HubSettings.sidebar.collapsed`, so every device shows the same):
 
-- **Sessions**: every project's sessions that aren't completed, for quick access (`activeSessions` in contracts):
-  the ones waiting for you (a permission prompt or a question) first under "Waiting for you", then pinned, then
-  newest first, each with its project's name and status. Folded up, it shows an amber dot when an agent
-  is waiting for you. Completed sessions are on their project's page.
+- **Issues**: every project's issues that have sessions not completed, each with those sessions under it, then the
+  active sessions without an issue under "No issue" (`activeIssues` in contracts). A session is listed under its main
+  issue only; issues with a session waiting for you (a permission prompt) come first, marked with an amber dot. An
+  issue opens its page, a session its issue's page with it selected. Folded up, the header shows the amber dot when
+  an agent is waiting for you. Completed sessions are on their issue's and project's pages.
 - **Projects**: the project tree below (groups, projects, their instances and folders). A project is where you find
   work items and associate them with sessions and instances; its page lists all its sessions, completed ones too.
 
@@ -779,7 +803,7 @@ registry, plus `~/.local/bin`, `~/.projai/npm(/bin)`, `%APPDATA%\npm` and the li
 are found and can find their own tools.
 
 Stopping an agent frees its session at once (hostd forgets the process before it has exited and doesn't report a
-deliberate stop), so it can resume right away, e.g. after its locations change.
+deliberate stop), so it can resume right away.
 
 ## Skill directories
 
@@ -793,7 +817,7 @@ gets them, in every project and with every agent:
   as a Claude Code plugin (`.claude-plugin/plugin.json` named `projai-skills`, plus `skills/`).
 - Claude loads it with the Agent SDK's `plugins` option (next to the work-item plugin), so the skills work as
   native skills (`/projai-skills:<name>` by hand). ACP agents have no common skill mechanism: they're told each
-  skill's name, description and SKILL.md path on their computer (`skillsContext`), with the locations note
+  skill's name, description and SKILL.md path on their computer (`skillsContext`)
   (system prompt where supported, else with the next message), and read it with their own tools.
 - A directory that can't be read (computer offline, folder gone) is noted in the session's transcript.
 
@@ -811,7 +835,8 @@ GitHub's API (issues, comments, Projects boards) accepts only tokens, never SSH 
   (no key on the account, a passphrase without ssh-agent, an unknown host key), and the instances on that computer
   whose remote is HTTPS (they use a credential helper, not the key), with the `git remote set-url` to switch.
 
-Tested with a fake `gh` and a fake `ssh` (`apps/hub/test/fixtures/fake-gh.mjs`, `fake-ssh.mjs`).
+Covered by unit tests of the helpers (contracts `githubAuth.test.ts`); the end-to-end test with a fake `gh` and `ssh` was removed
+(its temporary repositories made git ask for your GitHub password).
 
 ## Known limitations
 
