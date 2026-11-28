@@ -38,8 +38,8 @@ CREATE TABLE IF NOT EXISTS repos (
 );
 CREATE TABLE IF NOT EXISTS sessions (
   id          TEXT PRIMARY KEY,
-  project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  repo_id     TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+  project_id  TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  repo_id     TEXT REFERENCES repos(id) ON DELETE CASCADE,
   agent       TEXT NOT NULL,
   title       TEXT NOT NULL,
   status      TEXT NOT NULL,
@@ -194,8 +194,8 @@ const toRepo = (r: Row): Repo => ({
 });
 const toSession = (r: Row): Session => ({
   id: String(r.id),
-  projectId: String(r.project_id),
-  repoId: String(r.repo_id),
+  projectId: s(r.project_id),
+  repoId: s(r.repo_id),
   baseRevision: s(r.base_commit),
   agent: r.agent as Session["agent"],
   title: String(r.title),
@@ -267,7 +267,35 @@ export class Store {
         if (column === "agent_cwd") upgraded = true;
       }
     }
+    this.allowChats();
     return upgraded;
+  }
+
+  /**
+   * Chats have no project or location: sessions made before them have NOT NULL on both columns, which SQLite can't
+   * drop in place, so the table is rebuilt from its own definition without it (SQLite's documented way).
+   */
+  private allowChats() {
+    const cols = this.db.prepare("PRAGMA table_info(sessions)").all() as { name: string; notnull: number }[];
+    if (!cols.some((c) => (c.name === "project_id" || c.name === "repo_id") && Number(c.notnull) === 1)) return;
+    const { sql } = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions'").get() as { sql: string };
+    const next = sql
+      .replace(/^CREATE TABLE\s+"?sessions"?/i, "CREATE TABLE sessions_rebuilt")
+      .replace(/\b(project_id|repo_id)(\s+TEXT)\s+NOT NULL/gi, "$1$2");
+    this.db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      this.db.exec("BEGIN");
+      try {
+        this.db.exec(next);
+        this.db.exec("INSERT INTO sessions_rebuilt SELECT * FROM sessions; DROP TABLE sessions; ALTER TABLE sessions_rebuilt RENAME TO sessions;");
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } finally {
+      this.db.exec("PRAGMA foreign_keys = ON");
+    }
   }
 
   // hosts
@@ -425,14 +453,17 @@ export class Store {
     const r = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as Row | undefined;
     return r ? toSession(r) : undefined;
   }
-  createSession(input: { projectId: string; repoId: string; agent: Session["agent"]; title: string }): Session {
+  /** A session in a location, or (both null, with its folder as `agentCwd`) a chat. */
+  createSession(
+    input: { projectId: string; repoId: string; agent: Session["agent"]; title: string } | { projectId: null; repoId: null; agentCwd: string; agent: Session["agent"]; title: string; id?: string },
+  ): Session {
     const now = new Date().toISOString();
-    const id = randomUUID();
+    const id = ("id" in input && input.id) || randomUUID();
     this.db
       .prepare(
-        "INSERT INTO sessions (id, project_id, repo_id, agent, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'stopped', ?, ?)",
+        "INSERT INTO sessions (id, project_id, repo_id, agent, title, status, agent_cwd, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'stopped', ?, ?, ?)",
       )
-      .run(id, input.projectId, input.repoId, input.agent, input.title, now, now);
+      .run(id, input.projectId, input.repoId, input.agent, input.title, "agentCwd" in input ? input.agentCwd : null, now, now);
     return this.getSession(id)!;
   }
   updateSession(id: string, patch: SessionPatch): Session | undefined {

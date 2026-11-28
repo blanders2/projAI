@@ -255,6 +255,7 @@ export class TrackerService {
     }
     const session = target.sessionId ? this.store.getSession(target.sessionId) : undefined;
     const repo = target.repoId ? this.store.getRepo(target.repoId) : undefined;
+    if (session && !session.projectId) throw new Error("A chat isn't in a project, so it can't have an issue");
     if (target.sessionId && session?.projectId !== item.projectId) throw new Error("That session isn't in this issue's project");
     if (target.repoId && repo?.projectId !== item.projectId) throw new Error("That repository instance or folder isn't in this issue's project");
     const existing = this.data
@@ -550,6 +551,7 @@ export class TrackerService {
   captureFromSession(sessionId: string, title: string, description: string | null, kind: LocalItemKind) {
     const session = this.store.getSession(sessionId);
     if (!session) throw new Error("No such session");
+    if (!session.projectId) throw new Error("A chat isn't in a project, so it has no issues");
     const item = this.data.createLocalItem(session.projectId, title, description, kind);
     const link = this.associate(item, { sessionId, repoId: null }, null);
     this.changed();

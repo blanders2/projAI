@@ -191,12 +191,15 @@ export type SessionStatus = z.infer<typeof SessionStatus>;
 
 /**
  * An agent session working in one location (its folder; other folders are added in the agent's own app). The agent
- * runs on that location's computer.
+ * runs on that location's computer. A chat (`isChat`) has no project and no location: it is started only from the
+ * sidebar's +, runs on the hub's computer in a folder of its own (`agentCwd`), and has no issues or worktrees.
  */
 export const Session = z.object({
   id: z.string(),
-  projectId: z.string(),
-  repoId: z.string(),
+  /** Null for a chat. */
+  projectId: z.string().nullable(),
+  /** Null for a chat. */
+  repoId: z.string().nullable(),
   /** The main location's revision when the session started: its changes are compared against this (null: the latest). */
   baseRevision: z.string().nullable(),
   agent: AgentKind,
@@ -204,7 +207,10 @@ export const Session = z.object({
   status: SessionStatus,
   /** The agent's own session id (Claude Code's, Grok's), used to continue it. Null until it is known. */
   agentSessionId: z.string().nullable(),
-  /** The folder the agent reported working in, when it isn't the location itself (e.g. a worktree the agent made). */
+  /**
+   * The folder the agent reported working in, when it isn't the location itself (e.g. a worktree the agent made).
+   * For a chat: its own folder on the hub's computer (always set).
+   */
   agentCwd: z.string().nullable(),
   error: z.string().nullable(),
   /** You named it: automatic titles (from your first message) no longer replace it. */
@@ -339,8 +345,11 @@ export const HubSettings = z.object({
   claudeIntegration: z.boolean(),
   /** The session window's Details panel (left): shown or not on wide screens, and which sections are folded up. */
   sessionPanel: z.object({ open: z.boolean(), collapsed: z.array(z.string()) }),
-  /** The sidebar's sections ("sessions": active sessions of every project, "projects") that are folded up. */
-  sidebar: z.object({ collapsed: z.array(z.enum(["sessions", "projects"])) }),
+  /**
+   * The sidebar's sections ("sessions": active sessions of every project, "projects") that are folded up, and
+   * "open:completedChats" when the completed chats (folded until opened) are listed.
+   */
+  sidebar: z.object({ collapsed: z.array(z.enum(["sessions", "projects", "open:completedChats"])) }),
   /** Skill directories given to every agent in every project (Settings → Skills). */
   skillDirs: z.array(SkillDir),
   notify: z.object({

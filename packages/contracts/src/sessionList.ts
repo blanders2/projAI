@@ -1,6 +1,24 @@
 import type { Session } from "./model.ts";
 import type { WorkItemLink } from "./trackers.ts";
 
+/** A chat: a session with no project and no location (started from the sidebar's +, in a folder of its own). */
+export type ChatSession = Session & { projectId: null; repoId: null };
+/** A session in a project, working in one of its locations. */
+export type ProjectSession = Session & { projectId: string; repoId: string };
+
+export function isChat(s: Session): s is ChatSession {
+  return s.projectId === null;
+}
+
+export function isProjectSession(s: Session): s is ProjectSession {
+  return s.projectId !== null && s.repoId !== null;
+}
+
+/** The completed chats, most recently completed first: they have no project page, so the sidebar lists them. */
+export function completedChats(sessions: readonly Session[]): Session[] {
+  return groupSessions(sessions.filter(isChat)).completed;
+}
+
 /**
  * How a project's sessions are listed: pinned ones first (in the order they were pinned), then the open ones
  * (newest first), then completed ones (most recently completed first). Pure, so every list (sidebar, project

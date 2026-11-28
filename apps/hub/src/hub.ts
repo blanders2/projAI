@@ -173,7 +173,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       if ((kind === "approval" || kind === "question") && !wanted.approvals) return;
       if (kind === "done" && !wanted.turnEnd) return;
       if (kind === "failed" && !wanted.failures) return;
-      const repo = store.getRepo(session.repoId);
+      const repo = session.repoId ? store.getRepo(session.repoId) : undefined;
       const agent = AGENTS[session.agent].label;
       const title = {
         approval: `${agent} needs approval`,
@@ -195,6 +195,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
     },
     workItemContext,
     async () => (await skills.bundle()).bundle?.skills ?? [],
+    path.join(dataDir, "chats"),
   );
   const skills = new SkillService(store, hosts, log);
   const integration: IntegrationService = new IntegrationService(store, hosts, skills, log, changed);
@@ -508,6 +509,7 @@ export async function startHub(opts: HubOptions = {}): Promise<RunningHub> {
       }
       return store.getSession(s.id) ?? s;
     },
+    "sessions.createChat": ({ agent }) => sessions.createChat(agent),
     "sessions.open": ({ sessionId, in: where, prompt }) => sessions.open(sessionId, where, prompt),
     "sessions.claudeHistory": async ({ repoId }) => ({ sessions: await sessions.claudeHistory(repoId) }),
     "sessions.importClaude": ({ repoId, claudeSessionId }) => sessions.importClaude(repoId, claudeSessionId),

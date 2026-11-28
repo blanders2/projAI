@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import {
   AGENTS,
+  isChat,
   claudeNewLink,
   claudeResumeLink,
   hookEffect,
@@ -18,7 +21,7 @@ import {
   type StoredEvent,
 } from "@projai/contracts";
 import type { HostManager } from "./hostManager.ts";
-import type { SessionPatch, Store } from "./store.ts";
+import { LOCAL_HOST_ID as LOCAL_HOST, type SessionPatch, type Store } from "./store.ts";
 
 export type AttentionKind = "approval" | "question" | "done" | "failed";
 
@@ -66,6 +69,8 @@ export class SessionManager {
     private workItemContext: (sessionId: string) => string | null = () => null,
     /** The skills in Settings → Skills (for agents that don't load projAI's Claude plugin). */
     private skillList: () => Promise<{ name: string; description: string }[]> = async () => [],
+    /** Where chats get their folders, on the hub's computer (`<dataDir>/chats`). */
+    private chatsDir: string | null = null,
   ) {}
 
   // ---- commands from the UI -------------------------------------------------
@@ -80,6 +85,40 @@ export class SessionManager {
   }
 
   /**
+   * A new chat: no project, no location. It works on this computer in a new folder of its own, so one chat's files
+   * don't end up in the next; `open` starts it in its agent.
+   */
+  createChat(agent: AgentKind): Session {
+    if (!this.chatsDir) throw new Error("Chats aren't available here");
+    const id = randomUUID();
+    const dir = path.join(this.chatsDir, id);
+    fs.mkdirSync(dir, { recursive: true });
+    const session = this.store.createSession({ id, projectId: null, repoId: null, agentCwd: dir, agent, title: `New ${AGENTS[agent].label} chat` });
+    this.log(`[session ${id.slice(0, 8)}] new chat in ${dir}`);
+    this.changed();
+    return session;
+  }
+
+  /**
+   * Where a session works: its location's computer and folder, or for a chat this computer and its own folder.
+   * `home` is the folder a session starts in again when its earlier conversation is gone. Throws when it's gone.
+   */
+  private place(session: Session): { hostId: string; host: Host; home: string; name: string } {
+    if (isChat(session)) {
+      const host = this.store.getHost(LOCAL_HOST);
+      if (!host || !session.agentCwd) throw new Error("This chat's folder is unknown");
+      // Recreated if it was cleaned away: the agent needs a folder to start in.
+      fs.mkdirSync(session.agentCwd, { recursive: true });
+      return { hostId: LOCAL_HOST, host, home: session.agentCwd, name: "chat" };
+    }
+    const repo = session.repoId ? this.store.getRepo(session.repoId) : undefined;
+    if (!repo || repo.archived) throw new Error("This session's location was removed");
+    const host = this.store.getHost(repo.hostId);
+    if (!host) throw new Error("This session's computer was removed");
+    return { hostId: repo.hostId, host, home: repo.path, name: repo.name };
+  }
+
+  /**
    * Opens the session in its agent. Claude on this computer opens in its desktop app (unless you ask for the
    * terminal), and the session is claimed when Claude reports it; everything else runs the agent's CLI in a terminal.
    * A Claude conversation that ran before is continued: in the app by the app's own id; in the terminal when the app
@@ -88,21 +127,20 @@ export class SessionManager {
   async open(sessionId: string, where?: "app" | "terminal", prompt?: string): Promise<{ command: string; note: string | null }> {
     if (!this.launcher) throw new Error("Sessions can only be opened on the computer running projAI");
     let session = this.require(sessionId);
-    const repo = this.store.getRepo(session.repoId);
-    if (!repo || repo.archived) throw new Error("This session's location was removed");
-    const host = this.store.getHost(repo.hostId);
-    if (!host) throw new Error("This session's computer was removed");
-    let cwd = session.agentCwd ?? repo.path;
+    const place = this.place(session);
+    const { host } = place;
+    let cwd = session.agentCwd ?? place.home;
     let inApp = session.agent === "claude" && host.kind === "local" && (where ?? this.store.getHubSettings().claudeOpenIn) === "app";
     let note: string | null = null;
     let appId: string | null = null;
     if (session.agent === "claude" && session.agentSessionId) {
       appId = inApp ? (this.launcher.appSessionFor?.(session.agentSessionId) ?? null) : null;
-      if (!appId && !(await this.conversationExists(repo.hostId, cwd, session.agentSessionId))) {
+      if (!appId && !(await this.conversationExists(place.hostId, cwd, session.agentSessionId))) {
         note = "The earlier conversation no longer exists in Claude (it was deleted there), so a new one starts.";
-        this.update(sessionId, { agentSessionId: null, agentCwd: null });
+        // A chat keeps its folder.
+        this.update(sessionId, { agentSessionId: null, agentCwd: isChat(session) ? place.home : null });
         session = this.require(sessionId);
-        cwd = repo.path;
+        cwd = place.home;
       } else if (inApp && !appId) {
         inApp = false;
         note = "Claude's app doesn't have this conversation (it was started in a terminal, or removed from the app), so it continues in your terminal.";
@@ -113,7 +151,7 @@ export class SessionManager {
       command = await this.launcher.openUrl(appId ? claudeResumeLink(appId) : claudeNewLink(cwd, prompt));
       if (!session.agentSessionId) {
         this.claims = this.claims.filter((c) => c.sessionId !== sessionId);
-        this.claims.push({ sessionId, hostId: repo.hostId, path: cwd, at: Date.now() });
+        this.claims.push({ sessionId, hostId: place.hostId, path: cwd, at: Date.now() });
       }
     } else {
       // A session id chosen here, so the same conversation can be continued later.
@@ -122,7 +160,7 @@ export class SessionManager {
         this.update(sessionId, { agentSessionId: randomUUID() });
         session = this.require(sessionId);
       }
-      const peer = await this.hosts.peer(repo.hostId);
+      const peer = await this.hosts.peer(place.hostId);
       const { argv } = await peer.call("native.prepare", {
         agent: session.agent,
         cwd,
@@ -131,7 +169,7 @@ export class SessionManager {
         rules: session.agent === "grok" ? await this.rulesFor(session) : null,
         prompt: prompt?.trim() || null,
       });
-      const title = `${session.title} · ${repo.name}${host.kind === "local" ? "" : ` on ${host.name}`}`;
+      const title = `${session.title} · ${place.name}${host.kind === "local" ? "" : ` on ${host.name}`}`;
       command = await this.launcher.openInTerminal(argv, cwd, host, title);
     }
     // Claude reports what it does; the other agents are just open as far as projAI knows.
@@ -214,11 +252,16 @@ export class SessionManager {
   /** The session's conversation from the agent's own history on its computer (Claude). */
   async history(sessionId: string): Promise<StoredEvent[] | null> {
     const s = this.require(sessionId);
-    const repo = this.store.getRepo(s.repoId);
-    if (s.agent !== "claude" || !s.agentSessionId || !repo) return null;
-    const { events } = await (await this.hosts.peer(repo.hostId)).call(
+    if (s.agent !== "claude" || !s.agentSessionId) return null;
+    let place: ReturnType<SessionManager["place"]>;
+    try {
+      place = this.place(s);
+    } catch {
+      return null;
+    }
+    const { events } = await (await this.hosts.peer(place.hostId)).call(
       "claude.history",
-      { cwd: s.agentCwd ?? repo.path, sessionId: s.agentSessionId },
+      { cwd: s.agentCwd ?? place.home, sessionId: s.agentSessionId },
       { timeoutMs: 120_000 },
     );
     const ts = s.updatedAt;
@@ -229,18 +272,35 @@ export class SessionManager {
 
   /** The projAI session working in `cwd` on a computer: the most recently active one there. */
   sessionAt(hostId: string, cwd: string): Session | null {
+    // A chat's folder is the chat's alone, even inside a project's folder (a "Home" location of ~).
+    const chat = this.chatAt(hostId, cwd);
+    if (chat) return chat;
     const platform = this.store.getHost(hostId)?.platform ?? null;
     const candidates = this.store.listSessions().filter((s) => {
-      const repo = this.store.getRepo(s.repoId);
+      const repo = s.repoId ? this.store.getRepo(s.repoId) : undefined;
       return repo?.hostId === hostId && locationOf([{ hostId, path: s.agentCwd ?? repo.path }], hostId, cwd, platform) !== null;
     });
     const rank = (s: Session) => (s.status === "running" || s.status === "awaiting-approval" ? 3 : s.status === "idle" ? 2 : s.status === "starting" ? 1 : 0);
     return candidates.sort((a, b) => rank(b) - rank(a) || b.updatedAt.localeCompare(a.updatedAt))[0] ?? null;
   }
 
-  /** Whether `cwd` on a computer is in one of projAI's locations. */
+  /** Whether `cwd` on a computer is in one of projAI's locations (a chat's folder never is: chats have no project). */
   inProject(hostId: string, cwd: string): boolean {
-    return this.locationAt(hostId, cwd) !== null;
+    return !this.inChats(hostId, cwd) && this.locationAt(hostId, cwd) !== null;
+  }
+
+  /** Whether `cwd` is in the folder that holds the chats' folders (on this computer). */
+  private inChats(hostId: string, cwd: string): boolean {
+    if (hostId !== LOCAL_HOST || !this.chatsDir) return false;
+    return locationOf([{ hostId, path: this.chatsDir }], hostId, cwd, this.store.getHost(hostId)?.platform ?? null) !== null;
+  }
+
+  /** The chat whose folder holds `cwd` (chats are on this computer). */
+  private chatAt(hostId: string, cwd: string): Session | null {
+    if (hostId !== LOCAL_HOST) return null;
+    const platform = this.store.getHost(hostId)?.platform ?? null;
+    const chats = this.store.listSessions().flatMap((s) => (isChat(s) && s.agentCwd ? [{ hostId, path: s.agentCwd, session: s }] : []));
+    return locationOf(chats, hostId, cwd, platform)?.session ?? null;
   }
 
   private locationAt(hostId: string, cwd: string): Repo | null {
@@ -256,7 +316,7 @@ export class SessionManager {
     // Only worth saying when there is an issue: the project alone tells Claude nothing it can use.
     const items = this.workItemContext(session.id);
     if (!items) return null;
-    const project = this.store.getProject(session.projectId);
+    const project = session.projectId ? this.store.getProject(session.projectId) : undefined;
     return `This is the projAI session "${session.title}" in the project "${project?.name ?? "?"}".\n\n${items}`;
   }
 
@@ -298,7 +358,8 @@ export class SessionManager {
 
   /**
    * The projAI session a Claude session is: known by its id, else one projAI opened in that folder (claimed now),
-   * else (with `adopt`) a new session of the project whose location holds the folder.
+   * else (with `adopt`) the chat whose folder it is (a new conversation there, e.g. after /clear, is the same chat),
+   * else a new session of the project whose location holds the folder.
    */
   private resolve(hostId: string, agentSessionId: string, cwd: string, adopt = true): Session | null {
     const known = this.store.listSessions().find((s) => s.agent === "claude" && s.agentSessionId === agentSessionId);
@@ -306,17 +367,28 @@ export class SessionManager {
     const platform = this.store.getHost(hostId)?.platform ?? null;
     const now = Date.now();
     this.claims = this.claims.filter((c) => now - c.at < CLAIM_MS && this.store.getSession(c.sessionId));
-    const claim = this.claims.find((c) => c.hostId === hostId && locationOf([c], hostId, cwd, platform));
+    // The deepest folder wins: a chat's (in projAI's data folder) over a session opened in ~ at the same time.
+    const claim = locationOf(this.claims, hostId, cwd, platform);
     // The folder Claude reported, kept when it isn't the location itself (a worktree the app made in it).
     const ownCwd = (repo: Repo | undefined) => (repo && cwd !== repo.path ? cwd : null);
     if (claim) {
       this.claims = this.claims.filter((c) => c !== claim);
       const s = this.require(claim.sessionId);
-      this.update(s.id, { agentSessionId, agentCwd: ownCwd(this.store.getRepo(s.repoId)) ?? s.agentCwd });
+      // A chat keeps its own folder.
+      const agentCwd = isChat(s) ? s.agentCwd : (ownCwd(s.repoId ? this.store.getRepo(s.repoId) : undefined) ?? s.agentCwd);
+      this.update(s.id, { agentSessionId, agentCwd });
       this.log(`[session ${s.id.slice(0, 8)}] is Claude Code session ${agentSessionId.slice(0, 8)}`);
       return this.require(s.id);
     }
     if (!adopt) return null;
+    const chat = this.chatAt(hostId, cwd);
+    if (chat?.agent === "claude") {
+      this.update(chat.id, { agentSessionId });
+      this.log(`[session ${chat.id.slice(0, 8)}] chat continues as Claude Code session ${agentSessionId.slice(0, 8)}`);
+      return this.require(chat.id);
+    }
+    // Nothing else is adopted in the chats' folder (a chat removed from projAI, or another agent's chat).
+    if (this.inChats(hostId, cwd)) return null;
     const repo = this.locationAt(hostId, cwd);
     if (!repo) return null;
     const created = this.store.createSession({ projectId: repo.projectId, repoId: repo.id, agent: "claude", title: "Claude Code session" });
@@ -329,7 +401,12 @@ export class SessionManager {
 
   async remove(sessionId: string) {
     this.claims = this.claims.filter((c) => c.sessionId !== sessionId);
+    const s = this.store.getSession(sessionId);
     this.store.removeSession(sessionId);
+    // A chat's folder is projAI's own (under its data folder): it goes with the chat.
+    if (s && isChat(s) && s.agentCwd && this.chatsDir && path.dirname(s.agentCwd) === this.chatsDir) {
+      fs.rmSync(s.agentCwd, { recursive: true, force: true });
+    }
     this.changed();
   }
 

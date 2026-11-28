@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./model.ts";
-import { activeIssues, activeSessions, groupSessions } from "./sessionList.ts";
+import { activeIssues, activeSessions, completedChats, groupSessions, isChat, isProjectSession } from "./sessionList.ts";
 import type { WorkItemLink } from "./trackers.ts";
 
 const s = (id: string, createdAt: string, extra: Partial<Session> = {}) => ({ id, createdAt, pinnedAt: null, completedAt: null, ...extra }) as Session;
@@ -54,5 +54,35 @@ describe("activeIssues", () => {
       ["gh:1", ["c", "a"], false],
     ]);
     expect(r.loose.map((x) => x.id)).toEqual(["loose"]);
+  });
+});
+
+describe("chats", () => {
+  const chat = (id: string, createdAt: string, extra: Partial<Session> = {}) => s(id, createdAt, { projectId: null, repoId: null, status: "idle", ...extra });
+  const inProject = (id: string, createdAt: string, extra: Partial<Session> = {}) => s(id, createdAt, { projectId: "p", repoId: "r", status: "idle", ...extra });
+
+  it("tells chats from project sessions", () => {
+    expect(isChat(chat("c", "2026-01-01"))).toBe(true);
+    expect(isProjectSession(chat("c", "2026-01-01"))).toBe(false);
+    expect(isChat(inProject("p", "2026-01-01"))).toBe(false);
+    expect(isProjectSession(inProject("p", "2026-01-01"))).toBe(true);
+  });
+
+  it("lists active chats in the sidebar like other sessions without an issue, waiting ones first", () => {
+    const r = activeIssues(
+      [chat("chat", "2026-01-03"), inProject("proj", "2026-01-02"), chat("asks", "2026-01-01", { status: "awaiting-approval" }), chat("done", "2026-01-04", { completedAt: "2026-02-01" })],
+      [],
+    );
+    expect(r.loose.map((x) => x.id)).toEqual(["asks", "chat", "proj"]);
+  });
+
+  it("keeps completed chats (only chats) for the sidebar, latest first", () => {
+    const done = completedChats([
+      chat("a", "2026-01-01", { completedAt: "2026-02-01" }),
+      chat("open", "2026-01-02"),
+      inProject("projDone", "2026-01-03", { completedAt: "2026-02-03" }),
+      chat("b", "2026-01-04", { completedAt: "2026-02-02" }),
+    ]);
+    expect(done.map((x) => x.id)).toEqual(["b", "a"]);
   });
 });

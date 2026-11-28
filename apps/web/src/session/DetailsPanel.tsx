@@ -1,5 +1,5 @@
-import { isVersioned, shortRevision, VCS_INFO, type Host, type Repo, type Session, type Snapshot } from "@projai/contracts";
-import { Boxes, Bot, ChevronRight, ExternalLink, Folder, FolderGit2, GitBranch, GitCompare, Link2, Monitor, RefreshCw, Server, Star, X, type LucideIcon } from "lucide-react";
+import { isChat, isVersioned, shortRevision, VCS_INFO, type Host, type Repo, type Session, type Snapshot } from "@projai/contracts";
+import { Boxes, Bot, ChevronRight, ExternalLink, Folder, FolderGit2, GitBranch, GitCompare, Link2, MessageCircle, Monitor, RefreshCw, Server, Star, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { call, useHub } from "../hub.ts";
@@ -23,7 +23,9 @@ const value = "min-w-0 break-words text-[12.5px]";
 
 const DETAIL_SECTIONS: DetailSection[] = [
   // The project, where the session runs and its work items: what it is and where, at a glance.
-  { id: "project", title: "Project", icon: Boxes, render: (c) => <ProjectSection {...c} /> },
+  { id: "project", title: "Project", icon: Boxes, render: (c) => (isChat(c.session) ? null : <ProjectSection {...c} />) },
+  // A chat instead: no project, no location, no issues; just where its folder is.
+  { id: "chat", title: "Chat", icon: MessageCircle, render: (c) => (isChat(c.session) ? <ChatSection {...c} /> : null) },
   // A checkout: what changed since the session started, to open in your diff tool.
   { id: "changes", title: "Changes", icon: GitCompare, render: (c) => (mainRepo(c) && isVersioned(mainRepo(c)!) ? <ChangesSection {...c} /> : null) },
   // Only for sessions in a worktree (a section returns null to be left out).
@@ -297,7 +299,9 @@ function WorkItemsSection({ session, snapshot }: Ctx) {
       <button type="button" onClick={() => setAssociating(true)} className="inline-flex items-center gap-1 self-start text-[12px] text-accent hover:underline">
         <Link2 className="size-3" /> Associate…
       </button>
-      {associating && <AssociateItemDialog projectId={session.projectId} target={{ sessionId: session.id }} open onOpenChange={setAssociating} />}
+      {associating && session.projectId && (
+        <AssociateItemDialog projectId={session.projectId} target={{ sessionId: session.id }} open onOpenChange={setAssociating} />
+      )}
     </>
   );
 }
@@ -331,6 +335,21 @@ function WorktreeSection(ctx: Ctx) {
   );
 }
 
+function ChatSection({ session, snapshot }: Ctx) {
+  const host = snapshot.hosts.find((h) => h.kind === "local");
+  return (
+    <>
+      <p className="text-[12px] text-muted">Not in a project. It runs on {hostLabel(host)}, in a folder of its own that is deleted with the chat.</p>
+      {session.agentCwd && (
+        <div className="flex min-w-0 items-start gap-1.5 text-faint">
+          <Folder className="mt-px size-3.5 shrink-0" />
+          <span className="min-w-0 font-mono text-[11px] break-all">{session.agentCwd}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
 function SessionSection({ session }: Ctx) {
   return (
     <>
@@ -342,7 +361,7 @@ function SessionSection({ session }: Ctx) {
           </span>
         </Row>
       )}
-      {session.agentCwd && (
+      {session.agentCwd && !isChat(session) && (
         <Row k="Works in">
           <span className="font-mono text-[11px] break-all text-faint">{session.agentCwd}</span>
         </Row>

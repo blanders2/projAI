@@ -1,11 +1,11 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { Menu } from "@base-ui/react/menu";
-import { Check, ChevronRight, CircleDot, Folder, FolderGit2, FolderPlus, House, Layers, MoreHorizontal, Pencil, Pin, Plus, Server, Settings, Trash2, X } from "lucide-react";
+import { Check, ChevronRight, CircleDot, Folder, FolderGit2, FolderPlus, House, Layers, MessageCircle, MoreHorizontal, Pencil, Pin, Plus, Server, Settings, Trash2, X } from "lucide-react";
 import { createContext, useContext, useState } from "react";
-import { activeIssues, isVersioned, type HubSettings, type Project, type ProjectGroup, type Session, type Snapshot } from "@projai/contracts";
+import { activeIssues, completedChats, isChat, isVersioned, type HubSettings, type Project, type ProjectGroup, type Session, type Snapshot } from "@projai/contracts";
 import { NewProjectDialog } from "./dialogs.tsx";
 import { AgentBadge, SessionStatusIcon } from "./session/meta.tsx";
-import { NewSessionDialog } from "./session/NewSessionDialog.tsx";
+import { NewChatDialog, NewSessionDialog } from "./session/NewSessionDialog.tsx";
 import { SessionMenu } from "./session/SessionMenu.tsx";
 import { TrackerIcon } from "./trackers.tsx";
 import { SidebarPluginSections } from "./plugins.tsx";
@@ -18,6 +18,7 @@ export function Sidebar() {
   const conn = useHub((s) => s.conn);
   const client = useHub((s) => s.client);
   const [newProject, setNewProject] = useState(false);
+  const [newChat, setNewChat] = useState(false);
   const [homeSession, setHomeSession] = useState<{ projectId: string; repoId: string } | null>(null);
   const params = useParams({ strict: false });
 
@@ -54,8 +55,8 @@ export function Sidebar() {
         </div>
         <Menu.Root>
           <Menu.Trigger
-            aria-label="New project, group or session"
-            title="New project, group or session"
+            aria-label="New session, chat, project or group"
+            title="New session, chat, project or group"
             className="inline-flex size-6 items-center justify-center rounded text-muted hover:bg-line hover:text-fg data-[popup-open]:bg-line [&_svg]:size-3.5"
           >
             <Plus />
@@ -65,6 +66,9 @@ export function Sidebar() {
               <Menu.Popup className="no-drag w-[220px] rounded-lg border border-line bg-panel p-1 shadow-2xl outline-none">
                 <Menu.Item className={menuItem} onClick={() => void openHomeSession()}>
                   <House /> New session in ~ (home)…
+                </Menu.Item>
+                <Menu.Item className={menuItem} onClick={() => setNewChat(true)}>
+                  <MessageCircle /> New chat…
                 </Menu.Item>
                 <Menu.Separator className="my-1 h-px bg-line" />
                 <Menu.Item className={menuItem} onClick={() => setNewProject(true)}>
@@ -89,12 +93,9 @@ export function Sidebar() {
             Create your first project
           </button>
         )}
-        {snapshot && snapshot.projects.length > 0 && (
-          <>
-            <ActiveWork snapshot={snapshot} />
-            <ProjectsSection snapshot={snapshot} />
-          </>
-        )}
+        {/* Chats have no project: their section is there without projects too. */}
+        {snapshot && (snapshot.projects.length > 0 || snapshot.sessions.some(isChat)) && <ActiveWork snapshot={snapshot} />}
+        {snapshot && snapshot.projects.length > 0 && <ProjectsSection snapshot={snapshot} />}
       </nav>
 
       <SidebarPluginSections scope={{ project: snapshot?.projects.find((p) => p.id === params.projectId) ?? null, repo: null, session: null }} />
@@ -127,6 +128,7 @@ export function Sidebar() {
         </div>
       </div>
       <NewProjectDialog open={newProject} onOpenChange={setNewProject} />
+      <NewChatDialog open={newChat} onOpenChange={setNewChat} />
       {homeSession && (
         <NewSessionDialog
           projectId={homeSession.projectId}
@@ -161,11 +163,15 @@ function newGroup(then?: (groupId: string) => Promise<unknown>) {
 type SidebarSection = HubSettings["sidebar"]["collapsed"][number];
 const NO_FOLDS: SidebarSection[] = [];
 
-/** Whether a sidebar section is unfolded, and a toggle; kept on the hub like the other folds. */
+/**
+ * Whether a sidebar section is unfolded, and a toggle; kept on the hub like the other folds. An "open:<id>" entry is
+ * for a part that is folded until opened: it is in the list while open.
+ */
 function useSectionFold(id: SidebarSection) {
   const folded = useHub((s) => s.snapshot?.settings.sidebar.collapsed ?? NO_FOLDS);
-  const open = !folded.includes(id);
-  const toggle = () => void attempt(() => call("settings.update", { sidebar: { collapsed: open ? [...folded, id] : folded.filter((x) => x !== id) } }));
+  const open = id.startsWith("open:") ? folded.includes(id) : !folded.includes(id);
+  const toggle = () =>
+    void attempt(() => call("settings.update", { sidebar: { collapsed: folded.includes(id) ? folded.filter((x) => x !== id) : [...folded, id] } }));
   return [open, toggle] as const;
 }
 
@@ -188,13 +194,16 @@ function SectionHeader({ label, count, open, onToggle, waiting }: { label: strin
 /**
  * Active work, for quick access: the issues that have active (not completed) sessions, each with those sessions under
  * it, then the active sessions without an issue (`activeIssues`: a session is listed under its main issue; ones waiting
- * for you come first). An issue opens its page; a session opens its issue's page with it selected. Completed sessions
- * are on their issue's and project's pages.
+ * for you come first; chats are among them). An issue opens its page; a session opens its issue's page with it
+ * selected. Completed sessions are on their issue's and project's pages, except chats, which have neither: they are
+ * listed at the bottom, folded until opened.
  */
 function ActiveWork({ snapshot }: { snapshot: Snapshot }) {
   const [open, toggle] = useSectionFold("sessions");
+  const [doneOpen, toggleDone] = useSectionFold("open:completedChats");
   const { issues, loose } = activeIssues(snapshot.sessions, snapshot.workItemLinks);
-  const projectName = (id: string) => snapshot.projects.find((p) => p.id === id)?.name ?? "";
+  const done = completedChats(snapshot.sessions);
+  const projectName = (id: string | null) => snapshot.projects.find((p) => p.id === id)?.name ?? "";
   const row = (s: Session, issueKey?: string) => (
     <SessionRow key={s.id} session={s} issueKey={issueKey} project={projectName(s.projectId)} repoName={snapshot.repos.find((r) => r.id === s.repoId)?.name ?? ""} />
   );
@@ -202,7 +211,9 @@ function ActiveWork({ snapshot }: { snapshot: Snapshot }) {
   return (
     <section aria-label="Active issues and sessions" className="mt-1.5">
       <SectionHeader label="Issues" count={issues.length + loose.length} open={open} onToggle={toggle} waiting={!open && waiting} />
-      {open && issues.length + loose.length === 0 && <p className="px-2.5 py-1 text-[12px] text-faint">Nothing active. Start a session from a project (+) or an issue.</p>}
+      {open && issues.length + loose.length === 0 && (
+        <p className="px-2.5 py-1 text-[12px] text-faint">Nothing active. Start a session from a project (+) or an issue, or a chat from the + above.</p>
+      )}
       {open &&
         issues.map((i) => (
           <div key={i.itemKey}>
@@ -226,6 +237,20 @@ function ActiveWork({ snapshot }: { snapshot: Snapshot }) {
         <>
           {issues.length > 0 && <p className="px-2 pt-1.5 text-[11px] text-faint">No issue · {loose.length}</p>}
           {loose.map((s) => row(s))}
+        </>
+      )}
+      {open && done.length > 0 && (
+        <>
+          <button
+            type="button"
+            onClick={toggleDone}
+            title={doneOpen ? "Fold up" : "Show completed chats"}
+            className="flex h-6 w-full items-center gap-1 rounded-md px-2 pt-1 text-left text-[11px] text-faint hover:text-muted"
+          >
+            <ChevronRight className={cx("size-3 shrink-0 transition-transform", doneOpen && "rotate-90")} />
+            Completed chats · {done.length}
+          </button>
+          {doneOpen && done.map((s) => row(s))}
         </>
       )}
     </section>
@@ -543,7 +568,8 @@ function SessionRow({ session: s, project, repoName, issueKey }: { session: Sess
       </span>
     </>
   );
-  const title = `${s.title} — ${project} · ${repoName}`;
+  // A chat's row has no project name.
+  const title = isChat(s) ? `${s.title} — chat` : `${s.title} — ${project} · ${repoName}`;
   return (
     <div className="group/session relative">
       {issueKey ? (

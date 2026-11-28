@@ -1,4 +1,4 @@
-import { mainIssueLink, type Session } from "@projai/contracts";
+import { isChat, mainIssueLink, type Session } from "@projai/contracts";
 import { Menu } from "@base-ui/react/menu";
 import { Navigate, useParams } from "@tanstack/react-router";
 import { ChevronDown, CircleCheck, ExternalLink, Link2, Loader2, PanelRightClose, PanelRightOpen, Pin, SquareTerminal } from "lucide-react";
@@ -25,7 +25,8 @@ export function SessionView() {
   const remote = useHub((s) => s.client?.remote ?? false);
   const session = snapshot?.sessions.find((s) => s.id === sessionId);
   const repo = snapshot?.repos.find((r) => r.id === session?.repoId) ?? null;
-  const host = snapshot?.hosts.find((h) => h.id === repo?.hostId);
+  // A chat runs on this computer (the hub's).
+  const host = snapshot?.hosts.find((h) => (session && isChat(session) ? h.kind === "local" : h.id === repo?.hostId));
   const project = snapshot?.projects.find((p) => p.id === session?.projectId) ?? null;
   const panel = useSessionPanel();
   const [phoneDetails, setPhoneDetails] = useState(false);
@@ -84,13 +85,18 @@ export function SessionView() {
             <div className="h-full overflow-y-auto">
               <div className="mx-auto flex max-w-[820px] flex-col gap-4 px-5 py-6">
                 <Where session={session} target={target} remote={remote} />
-                <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-line px-3 py-3 text-[13px] text-muted">
-                  <span className="min-w-0 flex-1">This session has no issue. Link it to one to see it with the issue's other sessions, time and worktrees.</span>
-                  <button type="button" onClick={() => setLinking(true)} className="inline-flex items-center gap-1 text-[12.5px] text-accent hover:underline">
-                    <Link2 className="size-3.5" /> Link to an issue…
-                  </button>
-                </div>
-                {linking && <AssociateItemDialog projectId={session.projectId} target={{ sessionId: session.id }} open onOpenChange={setLinking} />}
+                {/* A chat is in no project, so it has no issues. */}
+                {session.projectId && (
+                  <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-line px-3 py-3 text-[13px] text-muted">
+                    <span className="min-w-0 flex-1">This session has no issue. Link it to one to see it with the issue's other sessions, time and worktrees.</span>
+                    <button type="button" onClick={() => setLinking(true)} className="inline-flex items-center gap-1 text-[12.5px] text-accent hover:underline">
+                      <Link2 className="size-3.5" /> Link to an issue…
+                    </button>
+                  </div>
+                )}
+                {linking && session.projectId && (
+                  <AssociateItemDialog projectId={session.projectId} target={{ sessionId: session.id }} open onOpenChange={setLinking} />
+                )}
               </div>
             </div>
           </AgentWorkbench>
@@ -161,7 +167,7 @@ export function Where({ session, target, remote }: { session: Session; target: "
           ? `Not open. ${remote ? "Continue it on your computer." : "Continue picks up the same conversation."}`
           : remote
             ? "Not opened yet. Open it on your computer."
-            : `Open starts ${agent} in ${target === "app" ? "Claude's desktop app" : "your terminal"}, in this session's folder.`;
+            : `Open starts ${agent} in ${target === "app" ? "Claude's desktop app" : "your terminal"}, in ${isChat(session) ? "this chat's own folder" : "this session's folder"}.`;
     }
   })();
   return <p className={cx("rounded-lg border border-line bg-panel px-3 py-2.5 text-[13px]", session.status === "error" ? "text-bad" : "text-muted")}>{text}</p>;

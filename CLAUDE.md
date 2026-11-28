@@ -25,7 +25,9 @@ Use these terms (full table, relationships and open questions in `docs/ARCHITECT
 **Computer** (code: `Host`), **Project** (repository instances across computers, folders, sessions, later
 trackers), **Repository** (a codebase, by git remote), **Repository instance** (code: `Repo`; a repository on one
 computer at one path), **Folder** (a non-git directory in a project), **Location** (an instance or folder),
-**Session** (an agent conversation in one location; belongs to the project), **Tracker** (GitHub or Plan.io,
+**Session** (an agent conversation in one location; belongs to the project), **Chat** (a session in no project:
+`projectId`/`repoId` null, `isChat`; started only from the sidebar's +, in its own folder `<dataDir>/chats/<id>` on the
+hub's computer, kept as its `agentCwd`; no issues, worktrees or compare), **Tracker** (GitHub or Plan.io,
 planned), **Issue** (code: `WorkItem`, `workItems.*`; a bug/feature request/task from a tracker or the project's own
 list; say "issue" in everything users or Claude see: the UI, the plugin's `read_issue` / `comment_on_issue` /
 `set_issue_status` / `log_time_on_issue` tools, the `issue` skill, session context) and **Artifact** (a detected file of a known kind,

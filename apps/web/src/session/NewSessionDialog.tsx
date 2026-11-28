@@ -1,7 +1,7 @@
 import { AGENT_KINDS, AGENTS, normalizeRemote, validBranchName, workItemBranch, workItemPrompt, type WorkItemStart, type AgentAvailability, type AgentKind, type ClaudeHistorySession, type Repo, type Snapshot, type TrackerStatus, type WorkItem, isVersioned } from "@projai/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { GitBranch, History, Loader2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { InstallAgentButton } from "../agentInstall.tsx";
 import { call, useHub } from "../hub.ts";
 import { createWorktrees } from "../createWorktrees.ts";
@@ -44,12 +44,9 @@ export function NewSessionDialog({
 }) {
   const snapshot = useHub((s) => s.snapshot);
   const remote = useHub((s) => s.client?.remote ?? false);
-  const preferred = snapshot?.settings.defaultAgent ?? null;
   const repos = snapshot?.repos.filter((r) => r.projectId === projectId && !r.archived) ?? [];
   const [repoId, setRepoId] = useState(initialRepoId ?? "");
   const [agent, setAgent] = useState<AgentKind | null>(null);
-  const [avail, setAvail] = useState<AgentAvailability[] | null>(null);
-  const [detectError, setDetectError] = useState<string | null>(null);
   const navigate = useNavigate();
   const [message, setMessage] = useState("");
   /** From a work item: research and plan first (default from Settings), start working, or wait for you. */
@@ -82,26 +79,6 @@ export function NewSessionDialog({
     if (!open) return;
     setRepoId(initialRepoId ?? (fromItem ? locationFor(fromItem, snapshot) : undefined) ?? repos[0]?.id ?? "");
   }, [open, initialRepoId]);
-
-  // Ask the repo's machine which agents it has.
-  useEffect(() => {
-    if (!open || !repo) return;
-    let alive = true;
-    setAvail(null);
-    setDetectError(null);
-    call("agents.detect", { hostId: repo.hostId })
-      .then((r) => {
-        if (!alive) return;
-        setAvail(r.agents);
-        const ok = (k: AgentKind | null) => !!k && r.agents.some((a) => a.kind === k && a.available);
-        // Keep a choice made in this dialog; otherwise the default from Settings, then the first installed.
-        setAgent((cur) => (ok(cur) ? cur : ok(preferred) ? preferred : (r.agents.find((a) => a.available)?.kind ?? null)));
-      })
-      .catch((err: Error) => alive && setDetectError(err.message));
-    return () => {
-      alive = false;
-    };
-  }, [open, repo?.hostId]);
 
   return (
     <FormDialog
@@ -165,67 +142,7 @@ export function NewSessionDialog({
         </select>
       </Field>
 
-      <div className="flex flex-col gap-1.5">
-        <span className="text-[12px] font-medium text-muted">Agent on {hostLabel(host)}</span>
-        {detectError && <p className="text-[12px] text-bad">{detectError}</p>}
-        {!avail && !detectError && (
-          <p className="flex items-center gap-2 text-[12px] text-faint">
-            <Loader2 className="size-3.5 animate-spin" /> Checking installed agents…
-          </p>
-        )}
-        {avail && (
-          <div className="grid grid-cols-2 gap-2">
-            {AGENT_KINDS.map((kind) => {
-              const a = avail.find((x) => x.kind === kind);
-              const ok = a?.available ?? false;
-              if (!ok) {
-                // Not on that computer: offer to install it there.
-                return (
-                  <div key={kind} title={a?.hint ?? undefined} className="flex flex-col items-start gap-1 rounded-lg border border-line bg-bg px-3 py-2">
-                    <span className="flex items-center gap-2 font-medium opacity-60">
-                      <AgentBadge agent={kind} />
-                      {AGENTS[kind].label}
-                    </span>
-                    <span className="text-[11px] text-faint">Not installed</span>
-                    {repo && (
-                      <InstallAgentButton
-                        hostId={repo.hostId}
-                        hostName={hostLabel(host)}
-                        kind={kind}
-                        onInstalled={(agents) => {
-                          setAvail(agents);
-                          if (agents.some((x) => x.kind === kind && x.available)) setAgent(kind);
-                        }}
-                      />
-                    )}
-                  </div>
-                );
-              }
-              return (
-                <button
-                  key={kind}
-                  type="button"
-                  onClick={() => setAgent(kind)}
-                  title={a?.command.join(" ")}
-                  className={cx(
-                    "flex flex-col items-start gap-1 rounded-lg border px-3 py-2 text-left transition-colors",
-                    agent === kind ? "border-accent bg-accent/10" : "border-line bg-bg hover:border-faint",
-                  )}
-                >
-                  <span className="flex items-center gap-2 font-medium">
-                    <AgentBadge agent={kind} />
-                    {AGENTS[kind].label}
-                  </span>
-                  <span className="line-clamp-2 text-[11px] text-faint">{a?.command.join(" ")}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {avail && agent === null && (
-          <p className="text-[11.5px] text-faint">No supported agent found on {hostLabel(host)}. Install one here; you sign in to it once on that computer.</p>
-        )}
-      </div>
+      <AgentPicker open={open} hostId={repo?.hostId ?? null} hostName={hostLabel(host)} agent={agent} setAgent={setAgent} />
 
       {repo && isVersioned(repo) && (
         <div className="flex flex-col gap-1.5 rounded-lg border border-line px-3 py-2">
@@ -307,6 +224,141 @@ export function NewSessionDialog({
         </>
       )}
       {open && repo && agent === "claude" && !fromItem && <ClaudeHistory repo={repo} onOpened={() => onOpenChange(false)} />}
+    </FormDialog>
+  );
+}
+
+/**
+ * The agents installed on a computer, to pick one (preselected: a choice already made, else Settings' default agent,
+ * else the first installed); ones that aren't installed can be installed there.
+ */
+export function AgentPicker({
+  open,
+  hostId,
+  hostName,
+  agent,
+  setAgent,
+}: {
+  open: boolean;
+  hostId: string | null;
+  hostName: string;
+  agent: AgentKind | null;
+  setAgent: Dispatch<SetStateAction<AgentKind | null>>;
+}) {
+  const preferred = useHub((s) => s.snapshot?.settings.defaultAgent ?? null);
+  const [avail, setAvail] = useState<AgentAvailability[] | null>(null);
+  const [detectError, setDetectError] = useState<string | null>(null);
+
+  // Ask the computer which agents it has.
+  useEffect(() => {
+    if (!open || !hostId) return;
+    let alive = true;
+    setAvail(null);
+    setDetectError(null);
+    call("agents.detect", { hostId })
+      .then((r) => {
+        if (!alive) return;
+        setAvail(r.agents);
+        const ok = (k: AgentKind | null) => !!k && r.agents.some((a) => a.kind === k && a.available);
+        // Keep a choice made in this dialog; otherwise the default from Settings, then the first installed.
+        setAgent((cur) => (ok(cur) ? cur : ok(preferred) ? preferred : (r.agents.find((a) => a.available)?.kind ?? null)));
+      })
+      .catch((err: Error) => alive && setDetectError(err.message));
+    return () => {
+      alive = false;
+    };
+  }, [open, hostId]);
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[12px] font-medium text-muted">Agent on {hostName}</span>
+      {detectError && <p className="text-[12px] text-bad">{detectError}</p>}
+      {!avail && !detectError && (
+        <p className="flex items-center gap-2 text-[12px] text-faint">
+          <Loader2 className="size-3.5 animate-spin" /> Checking installed agents…
+        </p>
+      )}
+      {avail && (
+        <div className="grid grid-cols-2 gap-2">
+          {AGENT_KINDS.map((kind) => {
+            const a = avail.find((x) => x.kind === kind);
+            const ok = a?.available ?? false;
+            if (!ok) {
+              // Not on that computer: offer to install it there.
+              return (
+                <div key={kind} title={a?.hint ?? undefined} className="flex flex-col items-start gap-1 rounded-lg border border-line bg-bg px-3 py-2">
+                  <span className="flex items-center gap-2 font-medium opacity-60">
+                    <AgentBadge agent={kind} />
+                    {AGENTS[kind].label}
+                  </span>
+                  <span className="text-[11px] text-faint">Not installed</span>
+                  {hostId && (
+                    <InstallAgentButton
+                      hostId={hostId}
+                      hostName={hostName}
+                      kind={kind}
+                      onInstalled={(agents) => {
+                        setAvail(agents);
+                        if (agents.some((x) => x.kind === kind && x.available)) setAgent(kind);
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            }
+            return (
+              <button
+                key={kind}
+                type="button"
+                onClick={() => setAgent(kind)}
+                title={a?.command.join(" ")}
+                className={cx(
+                  "flex flex-col items-start gap-1 rounded-lg border px-3 py-2 text-left transition-colors",
+                  agent === kind ? "border-accent bg-accent/10" : "border-line bg-bg hover:border-faint",
+                )}
+              >
+                <span className="flex items-center gap-2 font-medium">
+                  <AgentBadge agent={kind} />
+                  {AGENTS[kind].label}
+                </span>
+                <span className="line-clamp-2 text-[11px] text-faint">{a?.command.join(" ")}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {avail && agent === null && (
+        <p className="text-[11.5px] text-faint">No supported agent found on {hostName}. Install one here; you sign in to it once on that computer.</p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A chat: an agent session in no project (only the sidebar's + starts one). It runs on this computer in a new folder
+ * of its own, so there is nothing to choose but the agent.
+ */
+export function NewChatDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const remote = useHub((s) => s.client?.remote ?? false);
+  const host = useHub((s) => s.snapshot?.hosts.find((h) => h.kind === "local"));
+  const [agent, setAgent] = useState<AgentKind | null>(null);
+  const navigate = useNavigate();
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="New chat"
+      description="A conversation with an agent outside any project. It runs on the computer running projAI, in a new folder of its own."
+      submitLabel={remote ? "Add chat" : "Start chat"}
+      onSubmit={async () => {
+        if (!agent) throw new Error("Pick an agent.");
+        const s = await call("sessions.createChat", { agent });
+        // Like any session, it runs in the agent's own app on this computer (a phone just adds it, to open later).
+        if (!remote) await openSession(s.id);
+        await navigate({ to: "/sessions/$sessionId", params: { sessionId: s.id } });
+      }}
+    >
+      <AgentPicker open={open} hostId={host?.id ?? null} hostName={hostLabel(host)} agent={agent} setAgent={setAgent} />
     </FormDialog>
   );
 }

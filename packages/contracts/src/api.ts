@@ -360,6 +360,11 @@ export const HubMethods = {
   /** A new session in a location (not opened yet: `sessions.open` does that, on this computer). */
   "sessions.create": { params: z.object({ repoId: z.string(), agent: AgentKind }), result: Session },
   /**
+   * A new chat: a session in no project, on the hub's computer, in a new folder of its own under the hub's data
+   * folder (not opened yet: `sessions.open` does that). Only the sidebar's + starts one.
+   */
+  "sessions.createChat": { params: z.object({ agent: AgentKind }), result: Session },
+  /**
    * Opens a session in its agent: Claude in its desktop app (on this computer, unless `in: "terminal"` or
    * `HubSettings.claudeOpenIn` says the terminal) or every agent's CLI in your terminal (`ssh -t` for other
    * computers). A session that ran before is continued. Returns what was opened.
@@ -374,7 +379,7 @@ export const HubMethods = {
   "sessions.claudeHistory": { params: z.object({ repoId: z.string() }), result: z.object({ sessions: z.array(ClaudeHistorySession) }) },
   /** Adds a Claude Code conversation to projAI as a session (opening it continues it). Returns the existing one if already added. */
   "sessions.importClaude": { params: z.object({ repoId: z.string(), claudeSessionId: z.string() }), result: Session },
-  /** Removes the session from projAI (the conversation stays in the agent's own history). */
+  /** Removes the session from projAI (the conversation stays in the agent's own history; a chat's folder is deleted). */
   "sessions.remove": { params: z.object({ sessionId: z.string() }), result: Ok },
   "sessions.rename": { params: z.object({ sessionId: z.string(), title: z.string().trim().min(1).max(200) }), result: Ok },
   /** Pins the session to the top of its project's list (or unpins it). */

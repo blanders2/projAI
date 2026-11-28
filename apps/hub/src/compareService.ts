@@ -87,6 +87,7 @@ export class CompareService {
   private sessionRepo(sessionId: string): Repo & { kind: VcsKind } {
     const session = this.store.getSession(sessionId);
     if (!session) throw new Error("No such session");
+    if (!session.repoId) throw new Error("A chat has no checkout to compare");
     const repo = this.store.getRepo(session.repoId);
     if (!repo) throw new Error("This session's location was removed");
     if (!isVersioned(repo)) throw new Error("This session runs in a folder, which has no version history to compare against");

@@ -77,8 +77,9 @@ export class LogService {
     const session = this.store.getSession(sessionId);
     const item = this.itemOf(sessionId);
     if (!session || !item) throw new Error("The session or its issue went away");
-    const project = this.store.getProject(session.projectId);
-    const r = this.store.getRepo(session.repoId);
+    // Chats can't have an issue, so they never get here; still, nothing below assumes a project.
+    const project = session.projectId ? this.store.getProject(session.projectId) : undefined;
+    const r = session.repoId ? this.store.getRepo(session.repoId) : undefined;
     const h = r ? this.store.getHost(r.hostId) : undefined;
     const where = r ? `${r.name} (${r.path} on ${h?.kind === "local" ? "this computer" : (h?.name ?? "?")})` : "a removed location";
     const head = `> Issue: ${item.ref === "local" ? "" : `${item.ref} `}${item.title}${item.url ? ` (${item.url})` : ""}\n> Project: ${project?.name ?? "?"}\n\n`;
