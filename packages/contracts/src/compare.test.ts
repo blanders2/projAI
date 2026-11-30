@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compareLabel, DIFF_TOOLS, diffCommand, diffPresetOf, safeName } from "./compare.ts";
-import { terminalArgv, terminalPresetOf, TERMINALS, terminalsFor } from "./terminal.ts";
+import { cmdExeLine, terminalArgv, terminalPresetOf, TERMINALS, terminalsFor, wtCommandArg } from "./terminal.ts";
 
 describe("diff tools", () => {
   it("fills placeholders, keeping each argument whole", () => {
@@ -42,5 +42,24 @@ describe("terminals", () => {
     expect(terminalPresetOf(["myterm", "{command}"])).toBeNull();
     expect(terminalsFor("linux")[0]!.id).toBe("terminalgoblin");
     expect(terminalsFor("win32").map((t) => t.id)).toContain("wt");
+  });
+  it("escapes the command for Windows Terminal, which splits at ';' and rejoins without escaping", () => {
+    const wt = TERMINALS.find((t) => t.id === "wt")!;
+    const remote = `cd '/srv/my api' && exec '/usr/bin/claude' '--' 'fix "a"; then b'`;
+    expect(terminalArgv(wt.command, { cwd: "C:\\Users\\me", title: "api; on lab", run: ["ssh", "-t", "lab", remote] })).toEqual([
+      "wt", "-d", "C:\\Users\\me", "--title", "api\\; on lab", "ssh", "-t", "lab",
+      `cd '/srv/my api' && exec '/usr/bin/claude' '--' 'fix \\"a\\"\\; then b'`,
+    ]);
+    expect(wtCommandArg("C:\\a b\\")).toBe("C:\\a b\\\\");
+    expect(wtCommandArg('x\\"y')).toBe('x\\\\\\"y');
+    expect(terminalArgv(["C:\\Tools\\WT.EXE", "{command}"], { cwd: "", title: "", run: ["a;b"] })).toEqual(["C:\\Tools\\WT.EXE", "a\\;b"]);
+    // Other terminals get the command as it is.
+    expect(terminalArgv(["alacritty", "-e", "{command}"], { cwd: "", title: "", run: ["a;b"] })).toEqual(["alacritty", "-e", "a;b"]);
+  });
+  it("quotes batch files' arguments so cmd.exe leaves them whole", () => {
+    expect(cmdExeLine("C:\\Program Files\\Microsoft VS Code\\bin\\code.cmd", ["--folder-uri", "x+me%40lab/a b"])).toBe(
+      'C:\\Program^ Files\\Microsoft^ VS^ Code\\bin\\code.cmd ^^^"--folder-uri^^^" ^^^"x+me^^^%40lab/a^^^ b^^^"',
+    );
+    expect(cmdExeLine("tool.cmd", ["a&b", 'say "hi"', "C:\\dir\\"])).toBe('tool.cmd ^^^"a^^^&b^^^" ^^^"say^^^ \\^^^"hi\\^^^"^^^" ^^^"C:\\dir\\\\^^^"');
   });
 });

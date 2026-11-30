@@ -1,6 +1,7 @@
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HostdMethods, HubFromHostdMethods, RpcPeer, createLineDecoder, type Handlers, type Host } from "@projai/contracts";
 
@@ -30,9 +31,9 @@ export function resolveHostdBundle(): string {
 // BatchMode: never prompt for a password; ssh keys or an agent are required.
 const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"];
 
-function run(cmd: string, args: string[], timeoutMs = 60_000): Promise<{ code: number; stdout: string; stderr: string }> {
+function run(cmd: string, args: string[], timeoutMs = 60_000, cwd?: string): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
+    execFile(cmd, args, { timeout: timeoutMs, windowsHide: true, cwd }, (err, stdout, stderr) => {
       const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
       resolve({ code, stdout: String(stdout), stderr: String(stderr || (err && !stdout ? err.message : "")) });
     });
@@ -66,7 +67,8 @@ async function ensureRemoteHostd(target: string, bundle: string, log: (m: string
 
   log(`uploading hostd to ${target}:${remoteFile}`);
   await run("ssh", [...SSH_OPTS, "-T", target, "mkdir", ".projai"], 30_000); // fails harmlessly if it exists
-  const copy = await run("scp", ["-q", ...SSH_OPTS, bundle, `${target}:${remoteFile}`], 120_000);
+  // The bundle by its bare name, from its folder: a Windows path's "C:" could be read as a host by scp.
+  const copy = await run("scp", ["-q", ...SSH_OPTS, path.basename(bundle), `${target}:${remoteFile}`], 120_000, path.dirname(bundle));
   if (copy.code !== 0) throw new Error(`Could not copy hostd to ${target}: ${copy.stderr.trim()}`);
   return remoteFile;
 }

@@ -37,15 +37,45 @@ export function terminalPresetOf(command: readonly string[] | null): TerminalPre
 
 /** The terminal command with its placeholders filled in; `run` null opens a shell in `cwd`. */
 export function terminalArgv(template: readonly string[], v: { cwd: string; title: string; run: string[] | null }): string[] {
+  const wt = isWindowsTerminal(template[0] ?? "");
+  const value = (s: string) => (wt ? s.replace(/;/g, "\\;") : s);
   const out: string[] = [];
   template.forEach((a, i) => {
     if (a === "{command}") {
-      if (v.run) out.push(...v.run);
+      if (v.run) out.push(...(wt ? v.run.map(wtCommandArg) : v.run));
       return;
     }
     // No command: leave out the flag that introduces it.
     if (!v.run && (a === "-e" || a === "--") && template[i + 1] === "{command}") return;
-    out.push(a.replace(/\{(cwd|title)\}/g, (_, k: "cwd" | "title") => v[k]));
+    out.push(a.replace(/\{(cwd|title)\}/g, (_, k: "cwd" | "title") => value(v[k])));
   });
   return out;
+}
+
+/** Windows Terminal: `wt`, `wt.exe` or a path to it. */
+export const isWindowsTerminal = (cmd: string) => /(^|[\\/])wt(\.exe)?$/i.test(cmd);
+
+/**
+ * One argument of the command Windows Terminal runs, escaped for how wt rebuilds that command: it splits its own
+ * command line at every ";" not written "\;" (each part is another tab), and joins the command's arguments with
+ * spaces, wrapping those that hold a space in quotes without escaping anything inside. So the quotes (and the
+ * backslashes before them) are escaped here as the program it starts (e.g. ssh) reads its arguments.
+ */
+export function wtCommandArg(a: string): string {
+  let s = a.replace(/(\\*)"/g, '$1$1\\"');
+  if (a.includes(" ")) s = s.replace(/(\\+)$/, "$1$1"); // wt adds the closing quote
+  return s.replace(/;/g, "\\;");
+}
+
+/**
+ * The line for `cmd.exe /d /s /c "<line>"` that runs a batch file (`code.cmd`, npm shims) with exactly these
+ * arguments: each one quoted as programs read their arguments, then everything cmd.exe would act on escaped with ^,
+ * the quotes too, so cmd never sees a quoted part and leaves "&", "%" and the like alone. The method of cross-spawn
+ * (https://qntm.org/cmd). Arguments are escaped twice: batch files pass them on with %* (code.cmd, npm's shims), and
+ * cmd reads that line again, where an argument's own `\"` would end a quoted part.
+ */
+export function cmdExeLine(file: string, args: readonly string[]): string {
+  const meta = /([()\][%!^"`<>&|;, *?])/g;
+  const arg = (a: string) => `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`.replace(meta, "^$1").replace(meta, "^$1");
+  return [file.replace(meta, "^$1"), ...args.map(arg)].join(" ");
 }

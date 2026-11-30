@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { remoteRunCommand, remoteShellCommand, terminalArgv, terminalsFor, vscodeArgs, type Host, type Repo } from "@projai/contracts";
+import { cmdExeLine, remoteRunCommand, remoteShellCommand, terminalArgv, terminalsFor, vscodeArgs, type Host, type Repo } from "@projai/contracts";
 
 /**
  * "Open in VS Code" and "Open in shell" run on the machine the hub runs on
@@ -13,17 +13,30 @@ function quoteForDisplay(a: string) {
   return /^[\w@%+=:,./\\-]+$/.test(a) ? a : JSON.stringify(a);
 }
 
-/** Starts a program on this computer, detached; resolves with the command as you could type it. */
-export function launch(cmd: string, args: string[], opts: { cwd?: string; shell?: boolean } = {}): Promise<string> {
+/**
+ * Starts a program on this computer, detached; resolves with the command as you could type it. Never through a
+ * shell, which would split arguments at spaces and act on "&&", ";" or "%" in them (an ssh command for another
+ * computer has all of these). Windows batch files (`code` is code.cmd) can only run in cmd.exe: their arguments are
+ * escaped for it (`cmdExeLine`).
+ */
+export function launch(cmd: string, args: string[], opts: { cwd?: string } = {}): Promise<string> {
   const display = [cmd, ...args].map(quoteForDisplay).join(" ");
+  let file = cmd;
+  let argv = args;
+  const batch = process.platform === "win32" ? findOnPath(cmd) : null;
+  const viaCmd = !!batch && /\.(cmd|bat)$/i.test(batch);
+  if (viaCmd) {
+    file = process.env.ComSpec || "cmd.exe";
+    argv = ["/d", "/s", "/c", `"${cmdExeLine(batch!, args)}"`];
+  }
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, {
+    const child = spawn(file, argv, {
       cwd: opts.cwd,
       detached: true,
       stdio: "ignore",
-      windowsHide: false,
-      // `code` is a .cmd shim on Windows, which needs a shell to run.
-      shell: opts.shell ?? process.platform === "win32",
+      // cmd.exe's own console window isn't wanted; the program it starts opens its own.
+      windowsHide: viaCmd,
+      windowsVerbatimArguments: viaCmd,
     });
     child.once("error", (err) => reject(new Error(`Could not run ${cmd}: ${err.message}`)));
     child.once("spawn", () => {
@@ -38,12 +51,25 @@ export function openInEditor(repo: Repo, host: Host): Promise<string> {
   return launch(editor, vscodeArgs(repo, host));
 }
 
-/** Is `cmd` an executable on this computer's PATH (Windows: with its extensions)? */
-export function onPath(cmd: string): boolean {
-  if (path.isAbsolute(cmd)) return fs.existsSync(cmd);
-  const exts = process.platform === "win32" ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
-  return (process.env.PATH ?? "").split(path.delimiter).some((d) => d && exts.some((e) => fs.existsSync(path.join(d, cmd + e))));
+/**
+ * The file `cmd` runs on this computer: a path as it is, else the first match on PATH. On Windows a name without an
+ * extension takes those of PATHEXT, as Windows does (VS Code's bin folder has both a `code` sh script and code.cmd).
+ */
+export function findOnPath(cmd: string): string | null {
+  const win = process.platform === "win32";
+  const names = win && !path.extname(cmd) ? (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean).map((e) => cmd + e) : [cmd];
+  const dirs = /[\\/]/.test(cmd) ? [""] : (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  for (const d of dirs) {
+    for (const n of names) {
+      const p = d ? path.join(d, n) : n;
+      if (fs.existsSync(p) && !fs.statSync(p).isDirectory()) return p;
+    }
+  }
+  return null;
 }
+
+/** Is `cmd` an executable on this computer's PATH (Windows: with its extensions)? */
+export const onPath = (cmd: string) => findOnPath(cmd) !== null;
 
 /** Terminal presets found on this computer. */
 export function installedTerminals(): string[] {
@@ -106,12 +132,11 @@ export function openUrl(url: string): Promise<string> {
   const override = process.env.PROJAI_OPENER?.trim();
   if (override) {
     const [cmd, ...pre] = override.split(/\s+/);
-    return launch(cmd!, [...pre, url], { shell: false });
+    return launch(cmd!, [...pre, url]);
   }
-  if (process.platform === "darwin") return launch("open", [url], { shell: false });
-  // No shell: the link's "&" would split the command in cmd.exe.
-  if (process.platform === "win32") return launch("rundll32", ["url.dll,FileProtocolHandler", url], { shell: false });
-  return launch("xdg-open", [url], { shell: false });
+  if (process.platform === "darwin") return launch("open", [url]);
+  if (process.platform === "win32") return launch("rundll32", ["url.dll,FileProtocolHandler", url]);
+  return launch("xdg-open", [url]);
 }
 
 /**
@@ -129,6 +154,7 @@ export function openFile(file: string, openWith: string[] | null): Promise<strin
     return launch(cmd!, [...pre, file]);
   }
   if (process.platform === "darwin") return launch("open", [file]);
-  if (process.platform === "win32") return launch("cmd", ["/c", "start", '""', file]);
+  // Explorer opens a file in its default app (cmd's `start` would need its own quoting).
+  if (process.platform === "win32") return launch("explorer", [file]);
   return launch("xdg-open", [file]);
 }
