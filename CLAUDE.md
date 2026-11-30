@@ -10,8 +10,9 @@ projects, repos with live git status, open in VS Code / shell, Electron shell, p
 devices over Tailscale, background service, phone layout, push notifications for approvals).
 
 **Sessions run in the agents' own apps** (decided after building in-app sessions): projAI organizes, opens and
-follows them, and never drives an agent itself. Claude opens in Claude's desktop app (`claude://code/new`) or the
-`claude` CLI in your terminal (`ssh -t` for other computers); Grok, Gemini and OpenCode open their CLI in a terminal.
+follows them, and never drives an agent itself. Claude opens in Claude's desktop app (`claude://code/new`; other
+Linux/macOS computers over the app's own SSH connection, `claudeSshNewLink`) or the `claude` CLI in your terminal
+(`ssh -t` for other computers); Grok, Gemini and OpenCode open their CLI in a terminal.
 projAI's integration is a Claude plugin, `projai`, that hostd installs per computer (`apps/hostd/src/integration.ts`,
 with `claude plugin marketplace add` / `claude plugin install`): the shared skills, hooks that note what every Claude
 session does (`hook.cjs` → `~/.projai/events/*.jsonl` → hostd's `EventPump` → hub `native.events`), and the `projai`

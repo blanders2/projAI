@@ -338,7 +338,7 @@ function GeneralSettings() {
 
       <Card
         title="Claude sessions"
-        hint="Sessions run in Claude's own app. Folders on other computers open in the terminal (over ssh), and so do Grok, Gemini and OpenCode."
+        hint="Sessions run in Claude's own app, which reaches folders on other Linux and macOS computers over its own SSH connection. Windows computers open in the terminal (over ssh), and so do Grok, Gemini and OpenCode."
       >
         <select value={settings.claudeOpenIn} onChange={(e) => save({ claudeOpenIn: e.target.value as "app" | "terminal" })} className={select}>
           <option value="app">Open in Claude's desktop app</option>

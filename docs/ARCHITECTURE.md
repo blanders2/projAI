@@ -89,7 +89,8 @@ Decided:
    (~/.projai/events) and answers its MCP server (local socket ~/.projai/hostd.sock)
 
  Sessions run in the agents' own apps, opened from projAI on this computer:
-   Claude's desktop app (claude://code/new?folder=…) or `claude` in your terminal (`ssh -t` for other computers);
+   Claude's desktop app (claude://code/new?folder=…, or ?ssh_host=…&ssh_folder=… for other computers) or `claude`
+   in your terminal (`ssh -t` for other computers);
    grok / gemini / opencode in your terminal
 ```
 
@@ -279,8 +280,11 @@ SDK, so projAI keeps the organization and hands the session to the agent.
 - **Opening** (`sessions.open`, this computer only). Claude on this computer opens in Claude's desktop app,
   `claude://code/new?folder=<location>&q=<first message>` (the app asks you to confirm the folder each time); a session
   that already has Claude's id uses `claude://code/continue?session=<id>` (not documented by Anthropic: the app's own
-  `.desktop` file uses `session=last`). `HubSettings.claudeOpenIn = "terminal"`, the menu's other choice, other
-  computers and the other agents open the agent's CLI in your terminal (Settings → Terminal), through `ssh -t` and
+  `.desktop` file uses `session=last`). Other Linux/macOS computers open in the app too, over its own SSH connection:
+  `claude://code/new?ssh_host=<sshTarget>&ssh_folder=<location>&q=…` (`claudeSshNewLink`; the app takes `[user@]host`
+  and an absolute Unix folder without `..`, quotes or backslashes, else the terminal), and the app keeps those
+  sessions in its local session files, so `continue` works for them as well. `HubSettings.claudeOpenIn = "terminal"`,
+  the menu's other choice, Windows computers and the other agents open the agent's CLI in your terminal (Settings → Terminal), through `ssh -t` and
   `remoteRunCommand` for other computers. The command comes from hostd on the session's computer (`native.prepare`:
   its executable found there plus `launchArgs`): Claude and Grok get a session id chosen by projAI (`--session-id`,
   later `--resume`), and Grok the skills as `--rules`.

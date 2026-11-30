@@ -4,8 +4,10 @@ import path from "node:path";
 import {
   AGENTS,
   isChat,
+  claudeAppReaches,
   claudeNewLink,
   claudeResumeLink,
+  claudeSshNewLink,
   hookEffect,
   knowsSessionIds,
   locationOf,
@@ -119,8 +121,9 @@ export class SessionManager {
   }
 
   /**
-   * Opens the session in its agent. Claude on this computer opens in its desktop app (unless you ask for the
-   * terminal), and the session is claimed when Claude reports it; everything else runs the agent's CLI in a terminal.
+   * Opens the session in its agent. Claude opens in its desktop app (unless you ask for the terminal): on this
+   * computer, or on another one over the app's own SSH connection (not Windows); the session is claimed when Claude
+   * reports it (through that computer's hostd). Everything else runs the agent's CLI in a terminal.
    * A Claude conversation that ran before is continued: in the app by the app's own id; in the terminal when the app
    * doesn't have it (started in a terminal, or removed from the app); and started afresh when it no longer exists.
    */
@@ -130,7 +133,7 @@ export class SessionManager {
     const place = this.place(session);
     const { host } = place;
     let cwd = session.agentCwd ?? place.home;
-    let inApp = session.agent === "claude" && host.kind === "local" && (where ?? this.store.getHubSettings().claudeOpenIn) === "app";
+    let inApp = session.agent === "claude" && claudeAppReaches(host) && (where ?? this.store.getHubSettings().claudeOpenIn) === "app";
     let note: string | null = null;
     let appId: string | null = null;
     if (session.agent === "claude" && session.agentSessionId) {
@@ -146,9 +149,18 @@ export class SessionManager {
         note = "Claude's app doesn't have this conversation (it was started in a terminal, or removed from the app), so it continues in your terminal.";
       }
     }
-    let command: string;
+    // Other computers: a new session opens in the app over its own SSH connection, if the link can carry the folder.
+    let link: string | null = null;
     if (inApp) {
-      command = await this.launcher.openUrl(appId ? claudeResumeLink(appId) : claudeNewLink(cwd, prompt));
+      link = appId ? claudeResumeLink(appId) : host.kind === "local" ? claudeNewLink(cwd, prompt) : claudeSshNewLink(host.sshTarget ?? "", cwd, prompt);
+      if (!link) {
+        inApp = false;
+        note = `${note ? `${note} ` : ""}Claude's app can't open this folder over SSH (its path has quotes, backslashes or too many spaces), so it opens in your terminal.`;
+      }
+    }
+    let command: string;
+    if (inApp && link) {
+      command = await this.launcher.openUrl(link);
       if (!session.agentSessionId) {
         this.claims = this.claims.filter((c) => c.sessionId !== sessionId);
         this.claims.push({ sessionId, hostId: place.hostId, path: cwd, at: Date.now() });

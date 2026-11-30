@@ -115,6 +115,48 @@ export function claudeNewLink(folder: string, prompt?: string | null): string {
 }
 
 /**
+ * Opens a new Claude Code session in Claude's desktop app on another computer, over the app's own SSH connection
+ * (Claude runs there; the app asks you to confirm the host). Null when the app's link can't carry it: the app takes
+ * `[user@]host` (an alias from ~/.ssh/config works) and an absolute Unix folder without `..`, quotes or backslashes.
+ */
+export function claudeSshNewLink(sshTarget: string, folder: string, prompt?: string | null): string | null {
+  if (!sshTargetForApp(sshTarget) || !folderForApp(folder)) return null;
+  return (
+    `claude://code/new?ssh_host=${encodeURIComponent(sshTarget)}&ssh_folder=${encodeURIComponent(folder)}` +
+    (prompt ? `&q=${encodeURIComponent(prompt.slice(0, 14_000))}` : "")
+  );
+}
+
+const sshTargetForApp = (t: string) => {
+  const at = t.indexOf("@");
+  const user = at === -1 ? null : t.slice(0, at);
+  const host = t.slice(at + 1);
+  return (
+    host.length <= 253 &&
+    /^[a-zA-Z0-9.:_][a-zA-Z0-9.:_-]*$/.test(host) &&
+    (user === null || (user.length <= 64 && /^[a-zA-Z0-9._][a-zA-Z0-9._-]*$/.test(user)))
+  );
+};
+
+const folderForApp = (f: string) =>
+  /^(?:\/(?!\/)|~(?:\/|$))/.test(f) &&
+  f.length <= 1024 &&
+  f === f.trim() &&
+  !/[\\'‘-‛\p{Cc}]/u.test(f) &&
+  !f.split("/").includes("..") &&
+  (f.match(/ /g)?.length ?? 0) <= 8;
+
+/**
+ * Whether Claude sessions on `host` can open in Claude's desktop app: this computer, or another one the app reaches
+ * over SSH (Linux and macOS; not Windows, whose folders the app's SSH link doesn't take). The folder may still be
+ * one the link can't carry (`claudeSshNewLink` returns null); the session then opens in the terminal.
+ */
+export function claudeAppReaches(host: { kind: "local" | "ssh"; sshTarget: string | null; platform: Platform | null }): boolean {
+  if (host.kind === "local") return true;
+  return host.platform !== "win32" && !!host.sshTarget && sshTargetForApp(host.sshTarget);
+}
+
+/**
  * Opens a session in Claude's desktop app. The app takes only its own ids here (`local_<uuid>`, or "last"), not
  * Claude Code's session id; the hub finds the app's id in the app's session files (claudeApp.ts).
  */

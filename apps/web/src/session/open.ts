@@ -1,10 +1,10 @@
-import type { Host, Session } from "@projai/contracts";
+import { claudeAppReaches, type Host, type Session } from "@projai/contracts";
 import { call } from "../hub.ts";
 import { attempt } from "../ui.tsx";
 
-/** Where Open takes a session: Claude's app (Claude, on this computer), else the agent's CLI in your terminal. */
+/** Where Open takes a session: Claude's app (Claude, here or over the app's SSH connection), else the agent's CLI in your terminal. */
 export function openTarget(session: Session, host: Host | undefined, claudeOpenIn: "app" | "terminal"): "app" | "terminal" {
-  return session.agent === "claude" && host?.kind === "local" && claudeOpenIn === "app" ? "app" : "terminal";
+  return session.agent === "claude" && !!host && claudeAppReaches(host) && claudeOpenIn === "app" ? "app" : "terminal";
 }
 
 /** Opens the session in its agent; `where` overrides the usual place. Says so when it went elsewhere or started over. */

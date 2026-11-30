@@ -1,8 +1,10 @@
 // Opening sessions in the agents' own apps: launch commands, links, quoting, hook handling and folder matching.
 import { describe, expect, it } from "vitest";
 import {
+  claudeAppReaches,
   claudeNewLink,
   claudeResumeLink,
+  claudeSshNewLink,
   commandLine,
   hookConfig,
   hookEffect,
@@ -46,6 +48,22 @@ describe("links", () => {
     expect(claudeNewLink("/home/me/my app")).toBe("claude://code/new?folder=%2Fhome%2Fme%2Fmy%20app");
     expect(claudeNewLink("C:\\src", "fix #1")).toBe("claude://code/new?folder=C%3A%5Csrc&q=fix%20%231");
     expect(claudeResumeLink("local_abc-1")).toBe("claude://code/continue?session=local_abc-1");
+  });
+
+  it("opens other computers in Claude's app over SSH, when the link can carry them", () => {
+    expect(claudeSshNewLink("me@box", "/home/me/my app", "go")).toBe(
+      "claude://code/new?ssh_host=me%40box&ssh_folder=%2Fhome%2Fme%2Fmy%20app&q=go",
+    );
+    expect(claudeSshNewLink("opi", "~/src")).toBe("claude://code/new?ssh_host=opi&ssh_folder=~%2Fsrc");
+    expect(claudeSshNewLink("opi", "C:\\src")).toBeNull();
+    expect(claudeSshNewLink("opi", "/home/me/it's")).toBeNull();
+    expect(claudeSshNewLink("opi", "/home/me/../x")).toBeNull();
+    expect(claudeSshNewLink("ssh://opi:22", "/x")).toBeNull();
+    const ssh = { kind: "ssh" as const, sshTarget: "me@box", platform: "linux" as const };
+    expect(claudeAppReaches(ssh)).toBe(true);
+    expect(claudeAppReaches({ ...ssh, platform: null })).toBe(true);
+    expect(claudeAppReaches({ ...ssh, platform: "win32" })).toBe(false);
+    expect(claudeAppReaches({ kind: "local", sshTarget: null, platform: "win32" })).toBe(true);
   });
 });
 

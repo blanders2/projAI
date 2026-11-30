@@ -365,9 +365,9 @@ export const HubMethods = {
    */
   "sessions.createChat": { params: z.object({ agent: AgentKind }), result: Session },
   /**
-   * Opens a session in its agent: Claude in its desktop app (on this computer, unless `in: "terminal"` or
-   * `HubSettings.claudeOpenIn` says the terminal) or every agent's CLI in your terminal (`ssh -t` for other
-   * computers). A session that ran before is continued. Returns what was opened.
+   * Opens a session in its agent: Claude in its desktop app (unless `in: "terminal"` or `HubSettings.claudeOpenIn`
+   * says the terminal; other computers over the app's SSH connection, not Windows ones) or every agent's CLI in your
+   * terminal (`ssh -t` for other computers). A session that ran before is continued. Returns what was opened.
    */
   "sessions.open": {
     /** `prompt`: a first message (prefilled in Claude's app, or sent at the start in a terminal). */
